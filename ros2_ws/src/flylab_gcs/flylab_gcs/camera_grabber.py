@@ -40,7 +40,7 @@ GRAB_HZ = 60        # AirSim 拉取频率上限 (实际帧率 = min(该值, 1/RP
 AIRSIM_FETCH_THREADS = 3
 LOCAL_HZ = 30       # 本机摄像头拉取频率上限
 
-DEFAULT_CAMERA = 'front_cam'   # 启动默认源 (AirSim)
+DEFAULT_CAMERA = 'front_cam'   # 兜底源: 自动选源未定/无源时抓取器继续等 AirSim
 LOCAL_PREFIX = 'local:'   # 本机摄像头在下拉框里的条目前缀, 如 local:/dev/video0
 FILE_PREFIX = 'file:'     # 视频文件源前缀, 如 file:/path/to/demo.mp4 (循环播放)
 
@@ -58,6 +58,38 @@ def _to_np(data, dtype):
     if isinstance(data, list):
         return np.asarray(data, dtype=dtype)
     return np.frombuffer(data, dtype=dtype)
+
+
+def probe_airsim_cameras(host, port, cameras):
+    """逐相机探测 UE 相机是否真的出图 (视频源菜单只列出有画面的源)。
+    连上 RPC 后对每个相机发一次取图请求, width>0 视为有效 (与拉图
+    _decode_response 的有效性判据一致); 相机名含 'depth' 走 DepthPlanar,
+    与拉图循环同款请求。包含当前在用的源 —— 没画面就不显示, UE 未启动/
+    未 play 时调用方拿到 [], UE 相机组 (含默认源) 整组不出现。
+    探测用独立短超时连接, 失败不影响拉图流水线。"""
+    if not cameras:
+        return []
+    try:
+        client = airsim.VehicleClient(
+            ip=host, port=int(port), timeout_value=2.0)
+        client.ping()
+    except Exception:
+        return []
+    ok = set()
+    for cam in cameras:
+        try:
+            if 'depth' in cam.lower():
+                req = airsim.ImageRequest(
+                    cam, airsim.ImageType.DepthPlanar, True, False)
+            else:
+                req = airsim.ImageRequest(
+                    cam, airsim.ImageType.Scene, False, False)
+            resp = client.simGetImages([req], VEHICLE)
+            if resp and resp[0].width > 0:
+                ok.add(cam)
+        except Exception:
+            pass    # 单相机探测失败 = 该相机暂无画面, 不列出
+    return [cam for cam in cameras if cam in ok]
 
 
 class Grabber(threading.Thread):

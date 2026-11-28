@@ -29,8 +29,8 @@ from PyQt5.QtWidgets import (QFileDialog, QFrame, QGridLayout,
 
 from . import config
 from .panels import ui_style
-from .camera_grabber import (DEFAULT_CAMERA, DEFAULT_CAMERAS, FILE_PREFIX,
-                           LOCAL_PREFIX, Grabber)
+from .camera_grabber import (DEFAULT_CAMERAS, FILE_PREFIX, LOCAL_PREFIX,
+                           Grabber, probe_airsim_cameras)
 from .camera_sources import colorize_depth, list_local_cameras
 from .teleop_pad import VirtualJoystick
 from .video_label import VideoLabel
@@ -43,6 +43,8 @@ FILE_SPEEDS = (0.5, 1.0, 2.0, 4.0)   # 播放倍速循环档位
 class CameraViewWidget(QWidget):
     # 本机摄像头扫描完成 (菜单在展开状态下也能即时补上新设备)
     cams_found = pyqtSignal()
+    # 启动自动选源结果 (raw 源名, ''=无任何可用源), GUI 线程落 UI
+    auto_selected = pyqtSignal(str)
     # 连接纪元 (0->1) 会话重置: 全体拉图 worker 断过再连上 (切机型/UE
     # 重启) 触发, main_window 据此清空旧飞机残留的界面状态
     session_reset = pyqtSignal()
@@ -58,10 +60,20 @@ class CameraViewWidget(QWidget):
         self._scanning = False
 
         # 输入源工具按钮 (VS Code 风格工具栏第一项): 点击弹出源菜单,
-        # 按钮文字跟随当前源。菜单展开时后台重扫本机摄像头 (热插拔可见)
+        # 按钮文字跟随当前源。菜单展开时后台重扫本机摄像头与 UE 相机,
+        # 启动时自动选源 (_auto_select_source)
         self._local_cams = list_local_cameras()
+        # UE 相机可用列表 (后台逐相机探测出图, 见 _scan_airsim_cams):
+        # 菜单只列有画面的源, 连不上 RPC 时整组不显示
+        self._airsim_cams = []
+        self._airsim_scanning = False
+        # 启动自动选源状态: 用户已手动选源则自动结果不覆盖 (_user_selected);
+        # 无任何可用源时画面提示 "没有视频源", 帧到来即清除 (_no_source)
+        self._user_selected = False
+        self._no_source = False
+        self._auto_selecting = False
         self.src_btn = QToolButton()
-        self.src_btn.setText(f'视频源: {DEFAULT_CAMERA}')
+        self.src_btn.setText('视频源: 扫描中...')
         self.src_btn.setPopupMode(QToolButton.InstantPopup)
         self.src_btn.setToolTip(
             '选择视频输入源: UE 相机 / 本机摄像头 / 视频文件')
@@ -70,6 +82,10 @@ class CameraViewWidget(QWidget):
         src_menu.aboutToShow.connect(self._rebuild_src_menu)
         src_menu.triggered.connect(self._on_src_action)
         self.cams_found.connect(self._rebuild_src_menu)
+        self.auto_selected.connect(self._on_auto_selected)
+        # 启动自动选源: 扫描 UE 相机与本机摄像头, UE 相机优先 (front_cam
+        # 优先, 否则第一个), 其次本机摄像头, 都没有则提示没有视频源
+        self._auto_select_source()
 
         self.video = VideoLabel()
         # 数字变焦: 滚轮放大缩小 / 双击复位 / 变焦后拖动平移 (裁切在
@@ -481,13 +497,14 @@ class CameraViewWidget(QWidget):
         return raw
 
     def _rebuild_src_menu(self):
-        """重建源菜单: UE 相机 + 本机摄像头 + 已打开文件 + 打开文件对话框。
-        展开时后台重扫本机摄像头, 热插拔即时可见。"""
+        """重建源菜单: UE 相机 (仅探测到出图的, 当前源也不例外) + 本机
+        摄像头 + 已打开文件 + 打开文件对话框。展开时后台重扫本机摄像头
+        与 UE 相机, 热插拔/UE 连接变化即时可见。"""
         menu = self.src_btn.menu()
         menu.clear()
         cur = self.grabber.camera
         groups = (
-            list(DEFAULT_CAMERAS),
+            self._airsim_cams,
             [f'{LOCAL_PREFIX}{d}' for d in self._local_cams],
             [f'{FILE_PREFIX}{p}' for p in self._file_map.values()],
         )
@@ -500,6 +517,7 @@ class CameraViewWidget(QWidget):
                 menu.addSeparator()
         menu.addAction(FILE_OPEN_ITEM)
         self._scan_local_cams()
+        self._scan_airsim_cams()
 
     def _scan_local_cams(self):
         """后台重扫 /dev/video*，新插入的摄像头即时出现在菜单里。
@@ -522,6 +540,76 @@ class CameraViewWidget(QWidget):
 
         threading.Thread(target=scan, daemon=True).start()
 
+    def _scan_airsim_cams(self):
+        """后台探测 UE 相机是否出图: 每个相机 (含当前在用的) 经独立短超时
+        RPC 连接发一次取图请求, 有帧才在菜单里列出 —— UE 未启动/未 play
+        时整组不显示 (默认源 front_cam 也不出现), 与本机摄像头"探测到才
+        显示"同一交互。结果变化时 cams_found 触发菜单刷新 (菜单展开状态
+        下也能即时补上/移除)。"""
+        if self._airsim_scanning:
+            return
+        self._airsim_scanning = True
+
+        def scan():
+            try:
+                cams = probe_airsim_cameras(
+                    self.grabber.host, self.grabber.port, DEFAULT_CAMERAS)
+            finally:
+                self._airsim_scanning = False   # 异常也不卡死后续重扫
+            if cams != self._airsim_cams:
+                self._airsim_cams = cams
+                self.cams_found.emit()   # GUI 线程触发菜单刷新
+
+        threading.Thread(target=scan, daemon=True).start()
+
+    def _auto_select_source(self):
+        """启动自动选源 (后台线程): 扫描 UE 相机与本机摄像头 —— UE 相机
+        可用即优先 (front_cam 优先, 否则探测列表第一个), UE 相机全无而有
+        本机摄像头时取第一个摄像头, 两者皆无时经 auto_selected('') 提示
+        没有视频源 (抓取器保持默认源 front_cam 继续等 AirSim, UE 后连上
+        画面自动出现, 菜单选项随重扫补上)。探测结果同时回填菜单的两个
+        可用列表; 用户已手动选源时不覆盖 (_user_selected)。"""
+        if self._auto_selecting:
+            return
+        self._auto_selecting = True
+
+        def scan():
+            try:
+                airsim_cams = probe_airsim_cameras(
+                    self.grabber.host, self.grabber.port, DEFAULT_CAMERAS)
+                local_cams = list_local_cameras()
+            finally:
+                self._auto_selecting = False   # 异常也不卡死重试路径
+            if airsim_cams != self._airsim_cams:
+                self._airsim_cams = airsim_cams
+                self.cams_found.emit()
+            if local_cams != self._local_cams:
+                self._local_cams = local_cams
+                self.cams_found.emit()
+            if airsim_cams:
+                raw = 'front_cam' if 'front_cam' in airsim_cams \
+                    else airsim_cams[0]
+            elif local_cams:
+                raw = f'{LOCAL_PREFIX}{local_cams[0]}'
+            else:
+                raw = ''
+            self.auto_selected.emit(raw)
+
+        threading.Thread(target=scan, daemon=True).start()
+
+    def _on_auto_selected(self, raw):
+        """自动选源结果落 UI (GUI 线程): 有源即切换 (清屏 + 云台同步 +
+        按钮文字), 无源时画面明确提示。用户已手动选源则不覆盖。"""
+        if self._user_selected:
+            return
+        if not raw:
+            self._no_source = True
+            self.src_btn.setText('视频源: 无')
+            self.video.set_waiting('没有视频源 (未发现 UE 相机 / 本机摄像头)')
+            return
+        self._switch_source(raw)
+        self.src_btn.setText(f'视频源: {self._src_display(raw)}')
+
     def _on_src_action(self, act):
         """菜单点击: 切到所选源; "打开视频文件..." 延迟弹对话框
         (见 _open_video_file)。"""
@@ -538,8 +626,7 @@ class CameraViewWidget(QWidget):
         raw = act.data()
         if raw is None:
             return
-        self._switch_source(raw)
-        self.src_btn.setText(f'视频源: {self._src_display(raw)}')
+        self._apply_source(raw)
 
     def _open_video_file(self):
         """弹文件对话框登记视频文件源并切换 (原 _on_src_action 内联逻辑)。
@@ -551,12 +638,18 @@ class CameraViewWidget(QWidget):
         if not path:
             return
         self._file_map[f'{FILE_PREFIX}{os.path.basename(path)}'] = path
-        raw = f'{FILE_PREFIX}{path}'
+        self._apply_source(f'{FILE_PREFIX}{path}')
+
+    def _apply_source(self, raw):
+        """用户手动选定源 (菜单/文件对话框): 记手动选源标志 (启动自动
+        选源不再覆盖) + 切源 + 按钮文字跟随。"""
+        self._user_selected = True
         self._switch_source(raw)
         self.src_btn.setText(f'视频源: {self._src_display(raw)}')
 
     def _switch_source(self, name):
         """切换抓取源并立即清屏: 新源暂时无帧时不残留上一源定格画面。"""
+        self._no_source = False   # 换了源, "没有视频源" 提示不再适用
         self.video.clear_frame()
         self.grabber.set_camera(name)
 
@@ -618,10 +711,21 @@ class CameraViewWidget(QWidget):
                 self._fov_sync_label(int(round(fov)))
         frame, src, fps = self.grabber.get()
         if frame is None:
-            # 无信号提示直接写在画面中央 (带源名), 右栏状态条不再重复
-            self.video.set_waiting(f'[{src}] 等待图像...')
+            # 无信号提示直接写在画面中央: 启动扫描中 / 无任何源 / UE 未
+            # 连通 / 等待图像, 四级状态各自明确 (右栏状态条不再重复)
+            if self._auto_selecting:
+                self.video.set_waiting('正在扫描视频源 (UE 相机 / 本机摄像头)...')
+            elif self._no_source:
+                self.video.set_waiting(
+                    '没有视频源 (未发现 UE 相机 / 本机摄像头)')
+            elif not src.startswith((LOCAL_PREFIX, FILE_PREFIX)) \
+                    and not self.grabber.airsim_connected():
+                self.video.set_waiting(f'[{src}] AirSim 未连接')
+            else:
+                self.video.set_waiting(f'[{src}] 等待图像...')
             self.status.setText('')
             return
+        self._no_source = False   # 帧已到来, "没有视频源" 提示自动失效
         arr, is_depth = frame
         if is_depth:
             arr = colorize_depth(arr)
