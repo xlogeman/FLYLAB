@@ -59,3 +59,4 @@ dotnet "D:\UE_5.8\Engine\Binaries\DotNET\UnrealBuildTool\UnrealBuildTool.dll" `
 3. **物理异常**：`PhysicsParams` 段与 WSL 端 `configs/vehicles/<机型>.json` 是否一致；改过 Mass 是否同步了 PX4 `MPC_THR_HOVER`
 4. **机型切换异常**：settings_<机型>.json 命名匹配？BP 蓝图是否 `AFlyingPawn` 子类且在 `/Game/UAV` 下？反复切换变卡 → `Tools/monitor_perf.py` 采样分析
 5. **改了插件代码不生效**：是否改在 AirLib（走重编流程）？AirLib.lib 时间戳？
+6. **首次启动相机位置不对、Tab 切机型再切回才正常**：检查 `PawnSimApi::createCamerasFromSettings()` 首次 spawn 分支是否在 `AttachToComponent(..., KeepRelativeTransform)` 后显式 `SetRelativeLocationAndRotation`；没有该步时 Pawn 起始位置非原点会污染相机相对偏移。改完重编 UE 插件并重启。

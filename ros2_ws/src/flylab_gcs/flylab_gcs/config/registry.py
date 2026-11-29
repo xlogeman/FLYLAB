@@ -11,7 +11,6 @@ PX4_MODELS = [
     {'name': '70003_fucker_coax_x050',  'target': 'none_fucker_coax_x050'},
     {'name': '70004_fucker_coax_x100',  'target': 'none_fucker_coax_x100'},
     {'name': '70005_fucker_coax_x300',  'target': 'none_fucker_coax_x300'},
-    {'name': '70006_fucker_x450',       'target': 'none_fucker_x450'},
 ]
 
 # ---------- 视觉算法选择 (下拉菜单: 一级=任务分组, 二级=具体算法/模型) ----------

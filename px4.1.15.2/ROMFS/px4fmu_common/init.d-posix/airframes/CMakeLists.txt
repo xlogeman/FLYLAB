@@ -109,5 +109,4 @@ px4_add_romfs_files(
 	70003_fucker_coax_x050
 	70004_fucker_coax_x100
 	70005_fucker_coax_x300
-	70006_fucker_x450
 )

@@ -1,220 +1,243 @@
 {
-  "SettingsVersion": 2.0,
-  "SimMode": "Multirotor",
-  "ClockType": "SteppableClock",
-  "ClockSpeed": 1,
-  "ViewMode": "SpringArmChase",
-  "ApiServerPort": 41451,
-  "LogMessagesVisible": true,
-  "EngineSound": false,
-  "SubWindows": [],
-  "OriginGeopoint": {
-    "Latitude": 47.641468,
-    "Longitude": -122.140165,
-    "Altitude": 122
-  },
-  "TimeOfDay": {
-    "Enabled": false,
-    "StartDateTime": "",
-    "CelestialClockSpeed": 1,
-    "StartDateTimeDst": false,
-    "UpdateIntervalSecs": 60
-  },
-  "CameraDefaults": {
-    "CaptureSettings": [
-      {
-        "ImageType": 0,
-        "Width": 640,
-        "Height": 480,
-        "FOV_Degrees": 90,
-        "TargetGamma": 1.0,
-        "MotionBlurAmount": 0,
-        "AutoExposureMethod": 0,
-        "AutoExposureCompensation": 0
-      }
-    ],
-    "NoiseSettings": [
-      {
-        "Enabled": false,
-        "ImageType": 0
-      }
-    ]
-  },
-  "Vehicles": {
-    "PX4": {
-      "VehicleType": "PX4Multirotor",
-      "DefaultVehicleState": "Disarmed",
-      "AllowAPIAlways": true,
-      "UseSerial": false,
-      "LockStep": true,
-      "UseTcp": true,
-      "TcpPort": 4560,
-      "UdpPort": 14560,
-      "ControlIp": "172.23.65.219",
-      "ControlPortLocal": 14540,
-      "ControlPortRemote": 14580,
-      "UdpIp": "172.26.53.153",
-      "LocalHostIp": "0.0.0.0",
-      "LogViewerHostIp": "127.0.0.1",
-      "LogViewerPort": 14388,
-      "QgcHostIp": "127.0.0.1",
-      "QgcPort": 14550,
-      "OffboardSysID": 134,
-      "OffboardCompID": 1,
-      "VehicleSysID": 135,
-      "VehicleCompID": 1,
-      "SimSysID": 142,
-      "SimCompID": 42,
-      "RC": {
-        "RemoteControlID": -1,
-        "AllowAPIWhenDisconnected": true
-      },
-      "PhysicsParams": {
-        "Mass": 3.120,
-        "MotorAssemblyWeight": 0.090,
-        "RotorCount": 4,
-        "ArmLengths": 0.225,
-        "RotorZ": 0.030,
-        "BodyBoxX": 0.200,
-        "BodyBoxY": 0.200,
-        "BodyBoxZ": 0.100,
-        "CT": 0.130,
-        "CP": 0.055,
-        "MaxRPM": 6800,
-        "PropDiameter": 0.3048,
-        "DragCoefficient": 0.4
-      },
-      "Sensors": {
-        "Imu": {
-          "SensorType": 2,
-          "Enabled": true,
-          "AngularRandomWalk": 0,
-          "GyroBiasStabilityTau": 500,
-          "GyroBiasStability": 0,
-          "VelocityRandomWalk": 0,
-          "AccelBiasStabilityTau": 800,
-          "AccelBiasStability": 0
-        },
-        "Gps": {
-          "SensorType": 3,
-          "Enabled": true,
-          "EPH_TimeConstant": 0.001,
-          "EPV_TimeConstant": 0.001,
-          "EphInitial": 0.01,
-          "EpvInitial": 0.01,
-          "EphFinal": 0.01,
-          "EpvFinal": 0.01,
-          "EphMin3d": 0.01,
-          "EphMin2d": 0.01,
-          "UpdateLatency": 0.0,
-          "UpdateFrequency": 100,
-          "StartupDelay": 0
-        },
-        "Barometer": {
-          "SensorType": 1,
-          "Enabled": true,
-          "PressureFactorSigma": 0.0001825,
-          "PressureFactorTau": 3600
-        },
-        "Magnetometer": {
-          "SensorType": 4,
-          "Enabled": true
-        },
-        "Lidar1": {
-          "SensorType": 12,
-          "Enabled": true,
-          "NumberOfChannels": 64,
-          "MeasurementsPerCycle": 320,
-          "RotationsPerSecond": 10,
-          "UpdateFrequency": 10,
-          "HorizontalFOVStart": 0,
-          "HorizontalFOVEnd": 360,
-          "VerticalFOVUpper": 52,
-          "VerticalFOVLower": -7,
-          "Range": 40,
-          "GenerateNoise": true,
-          "MinNoiseStandardDeviation": 0.02,
-          "NoiseDistanceScale": 1.0,
-          "X": 0.0,
-          "Y": 0.0,
-          "Z": 0.0,
-          "Roll": 0,
-          "Pitch": 0,
-          "Yaw": 0,
-          "DrawSensor": false
-        }
-      },
-      "Cameras": {
-        "depth_cam": {
-          "CaptureSettings": [
-            {
-              "ImageType": 1,
-              "Width": 640,
-              "Height": 480,
-              "FOV_Degrees": 90
-            }
-          ],
-          "X": 0.0,
-          "Y": 0.0,
-          "Z": 0.1,
-          "Pitch": 0.0,
-          "Roll": 0.0,
-          "Yaw": 0.0
-        },
-        "left_cam": {
-          "CaptureSettings": [
-            {
-              "ImageType": 0,
-              "Width": 640,
-              "Height": 480,
-              "FOV_Degrees": 90
-            }
-          ],
-          "X": 0.0,
-          "Y": -0.15,
-          "Z": 0.1,
-          "Pitch": 0.0,
-          "Roll": 0,
-          "Yaw": 0
-        },
-        "front_cam": {
-          "CaptureSettings": [
-            {
-              "ImageType": 0,
-              "Width": 640,
-              "Height": 480,
-              "FOV_Degrees": 90
-            }
-          ],
-          "X": 0.0,
-          "Y": 0.0,
-          "Z": 0.1,
-          "Pitch": 0.0,
-          "Roll": 0,
-          "Yaw": 0
-        },
-        "right_cam": {
-          "CaptureSettings": [
-            {
-              "ImageType": 0,
-              "Width": 640,
-              "Height": 480,
-              "FOV_Degrees": 90
-            }
-          ],
-          "X": 0.0,
-          "Y": 0.15,
-          "Z": 0.1,
-          "Pitch": 0.0,
-          "Roll": 0,
-          "Yaw": 0
-        }
-      },
-      "Parameters": {
-        "NAV_RCL_ACT": 0,
-        "NAV_DLL_ACT": 0,
-        "COM_OBL_RC_ACT": 0
-      }
-    }
-  }
+	"SettingsVersion": 2,
+	"SimMode": "Multirotor",
+	"ClockType": "SteppableClock",
+	"ClockSpeed": 1,
+	"ViewMode": "SpringArmChase",
+	"ApiServerPort": 41451,
+	"LogMessagesVisible": true,
+	"EngineSound": false,
+	"SubWindows": [],
+	"OriginGeopoint":
+	{
+		"Latitude": 47.641468000000003,
+		"Longitude": -122.140165,
+		"Altitude": 122
+	},
+	"TimeOfDay":
+	{
+		"Enabled": false,
+		"StartDateTime": "",
+		"CelestialClockSpeed": 1,
+		"StartDateTimeDst": false,
+		"UpdateIntervalSecs": 60
+	},
+	"CameraDefaults":
+	{
+		"CaptureSettings": [
+			{
+				"ImageType": 0,
+				"Width": 960,
+				"Height": 540,
+				"FOV_Degrees": 90,
+				"TargetGamma": 1,
+				"MotionBlurAmount": 0,
+				"AutoExposureMethod": 0,
+				"AutoExposureCompensation": 0
+			}
+		],
+		"NoiseSettings": [
+			{
+				"Enabled": false,
+				"ImageType": 0
+			}
+		]
+	},
+	"Vehicles":
+	{
+		"PX4":
+		{
+			"VehicleType": "PX4Multirotor",
+			"DefaultVehicleState": "Disarmed",
+			"AllowAPIAlways": true,
+			"UseSerial": false,
+			"LockStep": true,
+			"UseTcp": true,
+			"TcpPort": 4560,
+			"UdpPort": 14560,
+			"ControlIp": "172.23.65.219",
+			"ControlPortLocal": 14540,
+			"ControlPortRemote": 14580,
+			"UdpIp": "172.23.65.219",
+			"LocalHostIp": "0.0.0.0",
+			"LogViewerHostIp": "127.0.0.1",
+			"LogViewerPort": 14388,
+			"QgcHostIp": "127.0.0.1",
+			"QgcPort": 14550,
+			"OffboardSysID": 134,
+			"OffboardCompID": 1,
+			"VehicleSysID": 135,
+			"VehicleCompID": 1,
+			"SimSysID": 142,
+			"SimCompID": 42,
+			"RC":
+			{
+				"RemoteControlID": -1,
+				"AllowAPIWhenDisconnected": true
+			},
+			"PhysicsParams":
+			{
+  				"Mass": 1.0,
+  				"MotorAssemblyWeight": 0.055,
+ 				"RotorCount": 4,
+  				"ArmLengths": 0.2275,
+  				"RotorZ": 0.025,
+  				"BodyBoxX": 0.180,
+  				"BodyBoxY": 0.110,
+  				"BodyBoxZ": 0.040,
+  				"CT": 0.109919,
+ 				"CP": 0.040164,
+  				"MaxRPM": 6396.667,
+  				"PropDiameter": 0.2286,
+  				"DragCoefficient": 0.325
+			},
+			"Sensors":
+			{
+				"Imu":
+				{
+					"SensorType": 2,
+					"Enabled": true,
+					"AngularRandomWalk": 0,
+					"GyroBiasStabilityTau": 500,
+					"GyroBiasStability": 0,
+					"VelocityRandomWalk": 0,
+					"AccelBiasStabilityTau": 800,
+					"AccelBiasStability": 0
+				},
+				"Gps":
+				{
+					"SensorType": 3,
+					"Enabled": true,
+					"EPH_TimeConstant": 0.001,
+					"EPV_TimeConstant": 0.001,
+					"EphInitial": 0.01,
+					"EpvInitial": 0.01,
+					"EphFinal": 0.01,
+					"EpvFinal": 0.01,
+					"EphMin3d": 0.01,
+					"EphMin2d": 0.01,
+					"UpdateLatency": 0,
+					"UpdateFrequency": 100,
+					"StartupDelay": 0
+				},
+				"Barometer":
+				{
+					"SensorType": 1,
+					"Enabled": true,
+					"PressureFactorSigma": 0.00018249999999999999,
+					"PressureFactorTau": 3600
+				},
+				"Magnetometer":
+				{
+					"SensorType": 4,
+					"Enabled": true
+				},
+				"Lidar1":
+				{
+					"SensorType": 12,
+					"Enabled": true,
+					"NumberOfChannels": 32,
+					"MeasurementsPerCycle": 320,
+					"RotationsPerSecond": 10,
+					"UpdateFrequency": 10,
+					"HorizontalFOVStart": 0,
+					"HorizontalFOVEnd": 360,
+					"VerticalFOVUpper": 52,
+					"VerticalFOVLower": -7,
+					"Range": 40,
+					"GenerateNoise": true,
+					"MinNoiseStandardDeviation": 0.02,
+					"NoiseDistanceScale": 1,
+					"X": 0,
+					"Y": 0,
+					"Z": 0,
+					"Roll": 0,
+					"Pitch": 0,
+					"Yaw": 0,
+					"DrawSensor": false
+				}
+			},
+			"Cameras":
+			{
+				"depth_cam":
+				{
+					"CaptureSettings": [
+						{
+							"ImageType": 1,
+							"Width": 960,
+							"Height": 540,
+							"FOV_Degrees": 70
+						}
+					],
+					"X": 0,
+					"Y": 0,
+					"Z": 0,
+					"Pitch": 0,
+					"Roll": 0,
+					"Yaw": 0,
+					"Enabled": false
+				},
+				"left_cam":
+				{
+					"CaptureSettings": [
+						{
+							"ImageType": 0,
+							"Width": 960,
+							"Height": 540,
+							"FOV_Degrees": 70
+						}
+					],
+					"X": 0,
+					"Y": 0,
+					"Z": 0,
+					"Pitch": 0,
+					"Roll": 0,
+					"Yaw": 0,
+					"Enabled": false
+				},
+				"front_cam":
+				{
+					"CaptureSettings": [
+						{
+							"ImageType": 0,
+							"Width": 960,
+							"Height": 540,
+							"FOV_Degrees": 70
+						}
+					],
+					"X": 1.2,
+					"Y": 0,
+					"Z": 0,
+					"Pitch": 0,
+					"Roll": 0,
+					"Yaw": 0,
+					"Enabled": true
+				},
+				"right_cam":
+				{
+					"CaptureSettings": [
+						{
+							"ImageType": 0,
+							"Width": 960,
+							"Height": 540,
+							"FOV_Degrees": 70
+						}
+					],
+					"X": 0,
+					"Y": 0,
+					"Z": 0,
+					"Pitch": 0,
+					"Roll": 0,
+					"Yaw": 0,
+					"Enabled": false
+				}
+			},
+			"Parameters":
+			{
+				"NAV_RCL_ACT": 0,
+				"NAV_DLL_ACT": 0,
+				"COM_OBL_RC_ACT": 0
+			}
+		}
+	}
 }

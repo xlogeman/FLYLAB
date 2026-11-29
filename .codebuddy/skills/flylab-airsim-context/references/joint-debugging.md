@@ -29,6 +29,7 @@
 | 点云去畸变拖影 / FAST-LIO 反复 reset | WSL 时钟漂移 + timesyncd 步进纠偏导致时间戳跳变 | WSL：确认 chrony slew 模式生效，`chronyc tracking` 的 System time 应为毫秒级 |
 | `ros2 topic hz` min 为负 / max 秒级 | min 负 = 时钟被步进；max 飙高 = 发布端真断流 | 分别对应时钟问题 / Windows 侧 UE 卡顿或断流 |
 | 相机话题存在但画面黑/错 | UE 端该相机未在 settings.json 定义，或 IMU/相机模式不匹配 | Windows：对照 WSL 端 `configs/settings.json` 模板检查对应 Sensor 段 |
+| 相机画面停在旧位置、Tab 切机型再切回才正常（与 UE/GCS 启动顺序相关） | UE 首次 spawn 相机时世界变换 + `KeepRelative` 挂接把 Pawn 起始位置带进相对偏移；Tab 重建走复用分支才纠正 | Windows：`PawnSimApi::createCamerasFromSettings()` 首次 spawn 后显式写 `SetRelativeLocationAndRotation`；重编插件并重启 UE |
 | 换机型后物理参数不对 / 增益怪异 | Tab 切换用的 `settings_<机型>.json` 不存在或与 BP 蓝图名不匹配，**静默回退**默认 settings.json | Windows：检查 `Documents\AirSim\settings_<机型>.json` 存在且与 `Content/UAV/BP_<机型>` 命名一致；蓝图须为 AFlyingPawn 子类 |
 | 改了 AirSim 插件代码不生效、行为原样复现 | 改的是 `Plugins/AirSim/Source/AirLib/`（预编译静态库，UBT 不重编） | Windows：走 README 的 MSBuild 三步重编流程（Rebuild AirLib → 删 AirSim 中间产物 → 重编 UE） |
 

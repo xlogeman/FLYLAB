@@ -39,7 +39,7 @@
 |---|---|
 | `SimHUD` | 运行时重建 SimMode（机型切换用）：切生效 settings 文件、防重入延迟重建、起飞位姿记录/恢复、CVar SetByConsole |
 | `SimModeBase` | 重建时的世界级清理：按 `kAirSimBeaconTag` 销毁旧信标/世界灯、RPC server 异步安全关停、移除加载屏 |
-| `PawnSimApi` | 相机跨轮复用（稳定名 `BEIMING_Cam_<载具>_<键>`）、Enabled=false 相机隐藏、灯光记录销毁 |
+| `PawnSimApi` | 相机跨轮复用（稳定名 `BEIMING_Cam_<载具>_<键>`）、首次 spawn 与复用路径统一写相对位姿（避免首次启动停在旧相机位）、Enabled=false 相机隐藏、灯光记录销毁 |
 | `PIPCamera` / `AirBlueprintLib` | 相机重建防重复追加；输入绑定 append 防重复（重建 SimMode 时） |
 | `Weather/WeatherLib` | 移除 F10 天气菜单（改由 O 键配置面板接管） |
 | `RpcLibServerBase` / `ApiServerBase` | RPC server 异步安全关停 |
