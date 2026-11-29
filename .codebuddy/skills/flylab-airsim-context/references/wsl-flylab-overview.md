@@ -40,6 +40,7 @@ PyQt5 地面站（`ros2 run flylab_gcs ground_station`）：视频源切换（UE
 - `configs/settings.json` — AirSim 全量场景模板（全部相机/IMU/LiDAR/GPS/载具 PhysicsParams），**复制到 Windows 端 `Documents\AirSim\settings.json` 重启 UE 生效**
 - `configs/vehicles/*.json` — 每架自研机型一份档案（PhysicsParams + PX4 侧配套参数），如 `fucker_coax_x050/x100/x300`、`fucker_x450`
 - `configs/<链路>/` — 各算法链路的场景参数（ego_planner、super_planner、openvins、fast_lio 等）
+- `configs/super_planner/<机型>.yaml` — SUPER 机型专用配置（如 `fucker_x450.yaml`，文件名 = 机型 target 去掉 `none_` 前缀，`flatness.mass` 与 vehicles 档案一致）。地面站启动「SUPER 避障」时按当前 PX4 机型自动注入 `config:=<机型>.yaml`（`fly_super.launch.py` 的 `config` 参数），无对应文件或未启动 PX4 时回退默认 `flylab_flight_super.yaml`。为机型调参：复制默认 yaml 改名即可，注册表机制在 flylab_gcs `config/registry.py` 的 `vehicle_config_args`
 
 ### PhysicsParams ↔ PX4 参数联动（改质量必读）
 

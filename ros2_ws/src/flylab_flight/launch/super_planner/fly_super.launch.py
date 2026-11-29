@@ -23,6 +23,9 @@ from launch_ros.actions import Node
 #   mavros:=false           不随 launch 启动 MAVROS (已手动启动时用)
 #   fcu_url:=udp://:14542@  MAVROS 连接串 (默认 MAVROS 专属实例)
 #   rviz:=false             不启动 RViz
+#   config:=<文件名>        SUPER 配置文件 (configs/super_planner/ 下的文件名,
+#                           默认 flylab_flight_super.yaml; 地面站按机型注入
+#                           机型专用配置 <机型>.yaml)
 
 
 def generate_launch_description():
@@ -36,6 +39,9 @@ def generate_launch_description():
     start_mavros = LaunchConfiguration('mavros', default='true')
     fcu_url = LaunchConfiguration('fcu_url', default='udp://:14542@')
     gpu_lidar = LaunchConfiguration('gpu_lidar', default='true')
+    # SUPER 配置文件名 (configs/super_planner/ 下), 地面站按机型传
+    # <机型>.yaml, 未传时用默认 flylab_flight_super.yaml
+    super_config = LaunchConfiguration('config', default='flylab_flight_super.yaml')
 
     # MAVROS 启动条件: tracker 选了 mavros 且 mavros 参数未关闭
     need_mavros = PythonExpression([
@@ -51,6 +57,8 @@ def generate_launch_description():
         DeclareLaunchArgument('fcu_url', default_value='udp://:14542@', description='MAVROS 飞控连接串'),
         DeclareLaunchArgument('gpu_lidar', default_value='true',
                               description='UE 端是否使用 GPULidar (需 settings.json 中 Lidar1 SensorType=8)'),
+        DeclareLaunchArgument('config', default_value='flylab_flight_super.yaml',
+                              description='SUPER 配置文件名 (configs/super_planner/ 下), 可按机型选择'),
 
         # 可选: MicroXRCEAgent (PX4 与 ROS2 的 uXRCE-DDS 桥)
         ExecuteProcess(
@@ -89,15 +97,16 @@ def generate_launch_description():
             output='screen',
         ),
 
-        # 2. SUPER 规划器 (配置真源: flylab_flight/configs/super_planner/flylab_flight_super.yaml,
-        #    编译后安装到 share, 此处以绝对路径传入, 绕过 fsm_node 的源码树默认查找)
+        # 2. SUPER 规划器 (配置真源: flylab_flight/configs/super_planner/<config>.yaml,
+        #    编译后安装到 share, 此处以绝对路径传入, 绕过 fsm_node 的源码树默认查找;
+        #    config:= 可按机型选机型专用配置)
         Node(
             package='super_planner',
             executable='fsm_node',
             name='super_fsm_node',
             output='screen',
-            parameters=[{'config_name': os.path.join(
-                pkg_share, 'configs', 'super_planner', 'flylab_flight_super.yaml')}],
+            parameters=[{'config_name': [
+                pkg_share, '/configs/super_planner/', super_config]}],
         ),
 
         # 3. SUPER 输出桥接: /super/pos_cmd (mars) -> /planning/pos_cmd (标准, tracker 订阅)

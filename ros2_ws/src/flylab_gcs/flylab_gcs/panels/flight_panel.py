@@ -48,10 +48,30 @@ class FlightPanelMixin:
             act = menu.addAction(link['name'])
             act.setData(link['name'])
             ui_style.set_menu_icon(act, link['name'] == cur)
-            act.setToolTip(' '.join(link['cmd']))
+            act.setToolTip(' '.join(link['cmd']
+                                    + config.vehicle_config_args(
+                                        link, self._px4_target())))
             if link.get('need_link') and not link_ok:
                 act.setEnabled(False)
                 act.setToolTip('需先开启通信链路, 且手动遥控未接管')
+
+    def _px4_target(self):
+        """当前 PX4 机型的 target (机型未启动时为 None), 供机型专用配置解析。"""
+        return self.px4_model['target'] if self.px4_model else None
+
+    def _flight_start_cmd(self, link):
+        """链路启动命令 + 机型专用配置注入 (如 SUPER 的 config:=<机型>.yaml)。
+        无机型专用配置时回退 launch 默认配置, 并在日志说明选择结果。"""
+        args = config.vehicle_config_args(link, self._px4_target())
+        if link.get('config_arg'):
+            if args:
+                self.log.info(f'{link["name"]}: 使用机型专用配置 '
+                              f'{args[0].split(":=")[1]}')
+            else:
+                who = (self.px4_model['name'] if self.px4_model else '未启动 PX4')
+                self.log.info(f'{link["name"]}: {who} 无机型专用配置, '
+                              f'使用默认配置')
+        return link['cmd'] + args
 
     def _on_flight_action(self, act):
         """菜单点击: 未运行 → 启动; 点运行中的链路 → 停止;
@@ -66,7 +86,7 @@ class FlightPanelMixin:
             if was is link:                  # 刚才运行的就是它 → 纯停止
                 return
         self.running_flight = link
-        self.flight_proc.start(link['cmd'], capture_output=True)
+        self.flight_proc.start(self._flight_start_cmd(link), capture_output=True)
         self._update_flight_state()
 
     def _stop_flight(self):

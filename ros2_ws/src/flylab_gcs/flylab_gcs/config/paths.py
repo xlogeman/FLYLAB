@@ -9,6 +9,11 @@ from ament_index_python.packages import get_package_share_directory
 VISION_CONFIG_DIR = os.path.join(get_package_share_directory('flylab_vision'), 'configs')
 ARUCO_PARAMS_FILE = os.path.join(VISION_CONFIG_DIR, 'aruco.yaml')
 
+# ---------- flylab_flight SUPER 配置目录 (机型专用配置 <机型>.yaml 在此查找,
+# 供飞行链路启动 SUPER 避障时按机型注入, 见 registry.vehicle_config_args) ----------
+SUPER_CONFIG_DIR = os.path.join(
+    get_package_share_directory('flylab_flight'), 'configs', 'super_planner')
+
 # ---------- 地面站窗口大小 ----------
 # 初始窗口大小 = 屏幕可用区域 × 比例（仅初始值，窗口可拖拽调整）
 WINDOW_SIZE_RATIO = (0.63, 0.75)   # (宽, 高)

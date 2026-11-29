@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """算法/飞行链路/机型注册表 —— 新增算法、链路、机型变体改这里。"""
 
-from .paths import ARUCO_PARAMS_FILE
+import os
+
+from .paths import ARUCO_PARAMS_FILE, SUPER_CONFIG_DIR
 
 # ---------- PX4 SITL 机型 (工具栏一键启停, target 与 PX4_SYS_AUTOSTART 对应) ----------
 PX4_MODELS = [
@@ -169,7 +171,13 @@ FLIGHT_LINKS = [
      'need_link': True},
     {'name': 'SUPER 避障',
      'cmd': ['ros2', 'launch', 'flylab_flight', 'fly_super.launch.py', 'mavros:=false'],
-     'need_link': True},
+     'need_link': True,
+     # 机型专用 SUPER 配置: 启动时按当前 PX4 机型注入 config:=<机型>.yaml
+     # (configs/super_planner/<机型>.yaml, 文件名 = 机型 target 去掉 none_ 前缀);
+     # 未启动 PX4 或无对应文件时用 launch 默认配置 flylab_flight_super.yaml。
+     # 为新机型调参: 复制 flylab_flight_super.yaml 改名为 <机型>.yaml 即可。
+     'config_arg': 'config',
+     'config_dir': SUPER_CONFIG_DIR},
     {'name': 'OpenVINS',
      'cmd': ['ros2', 'launch', 'flylab_flight', 'openvins_msckf.launch.py']},
     {'name': 'VINS 单目',
@@ -181,3 +189,18 @@ FLIGHT_LINKS = [
     {'name': 'FAST-LIO',
      'cmd': ['ros2', 'launch', 'flylab_flight', 'fast_lio.launch.py']},
 ]
+
+
+def vehicle_config_args(link, vehicle_target=None):
+    """解析链路的机型专用配置注入参数 (纯查询, 不落日志)。
+
+    带 'config_arg' 的链路 (如 SUPER 避障) 在 link['config_dir'] 下存在
+    <机型>.yaml (机型 target 去掉 none_ 前缀) 时返回 [f'{arg}:=<机型>.yaml'],
+    否则返回 [] —— launch 端回退默认配置。vehicle_target 为 None
+    (PX4 未启动) 同样返回 []。"""
+    arg = link.get('config_arg')
+    if not arg or not vehicle_target:
+        return []
+    name = vehicle_target.removeprefix('none_') + '.yaml'
+    path = os.path.join(link['config_dir'], name)
+    return [f'{arg}:={name}'] if os.path.isfile(path) else []
