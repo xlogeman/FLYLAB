@@ -8,9 +8,13 @@
 //         生成时刻位姿)。仿真时间基准 = getMultirotorState 服务器时钟
 //         (与 LidarData.time_stamp 同源), 每 10 次采样同步一次, 各样本按
 //         估计速率外推, 不依赖 WSL/Windows 时钟对齐。
+// 时钟基准广播: 发布 /sim_clock_offset (本节点映射 offset), airsim_lidar
+//         订阅后锁定同一基准, 消除各节点 EMA 各自吸收轮询延迟造成的轴间偏差
+//         (否则点云帧被安放到"未来位姿"上, 跟随飞机运动漂移)。
 // 参数: odom_period_ms (默认 10ms=100Hz), enable_tf, vehicle_name
 #include <rclcpp/rclcpp.hpp>
 #include <nav_msgs/msg/odometry.hpp>
+#include <std_msgs/msg/float64.hpp>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2_ros/transform_broadcaster.h>
 #include <geometry_msgs/msg/transform_stamped.hpp>
@@ -31,6 +35,10 @@ public:
 
         auto qos = rclcpp::QoS(rclcpp::KeepLast(5)).reliable();
         pub_odom_ = this->create_publisher<nav_msgs::msg::Odometry>("/airsim/odom", qos);
+        // 时钟基准广播: 本节点轮询最快 (10ms), RPC 延迟最小, 其 offset 作为
+        // 各传感器节点的共享时间轴基准 (消除各自 EMA 吸收的轮询延迟差)
+        pub_offset_ = this->create_publisher<std_msgs::msg::Float64>(
+            "/sim_clock_offset", rclcpp::QoS(rclcpp::KeepLast(1)).reliable());
 
         const std::string ip = flylab::airsim_host();
         RCLCPP_INFO(this->get_logger(), "真值里程计节点启动 (IP: %s, TF: %s)",
@@ -81,6 +89,14 @@ private:
             const auto stamp = rclcpp::Time(static_cast<int64_t>(
                 clock_sync_.to_ros(sample_sim_s, this->now().seconds()) * 1e9), RCL_ROS_TIME);
 
+            // 广播时钟基准 (已标定才有意义): 供 airsim_lidar 等节点锁定
+            double offset_s;
+            if (clock_sync_.get_offset(offset_s)) {
+                std_msgs::msg::Float64 offset_msg;
+                offset_msg.data = offset_s;
+                pub_offset_->publish(offset_msg);
+            }
+
             // ---- 里程计消息 (NED -> ENU) ----
             nav_msgs::msg::Odometry msg;
             msg.header.stamp = stamp;
@@ -130,6 +146,7 @@ private:
 
     std::unique_ptr<flylab::AirSimClient> client_;
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_odom_;
+    rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr pub_offset_;
     rclcpp::TimerBase::SharedPtr timer_;
     std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
     std::string vehicle_name_;

@@ -15,12 +15,17 @@
 //     时刻, 走 CPU 雷达同款快照时间模型; 首次调用失败自动回退 GPU 雷达。
 // 时间戳: header 经 SimClockSync 统一映射, 与 airsim_imu/airsim_odom
 // 同一时间轴 (详见 airsim_common.hpp)。
+// 时钟基准共享: 订阅 airsim_odom 广播的 /sim_clock_offset 并锁定为本节点
+//   映射基准 —— 本节点 100ms 轮询的 RPC 延迟若被自身 EMA 吸收, 点云时间轴
+//   会偏"未来"数十 ms, bridge_super 拿未来位姿安放帧 -> 点云跟随飞机漂移。
+//   锁定后 to_ros 只做线性映射; 未收到广播时回退自校准。
 // 参数 (须与 UE 端 settings.json 的 Lidar1 配置一致):
 //   lidar_name, use_gpu_lidar, num_channels, rotation_frequency,
 //   intensity, lidar_period_ms, vehicle_name
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/msg/point_field.hpp>
+#include <std_msgs/msg/float64.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -48,6 +53,19 @@ public:
         auto qos = rclcpp::QoS(rclcpp::KeepLast(2)).reliable();
         pub_cloud_ = this->create_publisher<sensor_msgs::msg::PointCloud2>(
             "/airsim/lidar/points_raw", qos);
+
+        // 锁定 odom 节点广播的时钟基准 (QoS 匹配其 reliable KeepLast(1))
+        sub_offset_ = this->create_subscription<std_msgs::msg::Float64>(
+            "/sim_clock_offset", rclcpp::QoS(rclcpp::KeepLast(1)).reliable(),
+            [this](std_msgs::msg::Float64::ConstSharedPtr msg) {
+                clock_sync_.lock_offset(msg->data);
+                if (!offset_locked_) {
+                    offset_locked_ = true;
+                    RCLCPP_INFO(this->get_logger(),
+                                "已锁定共享时钟基准 offset=%.3fs (来自 airsim_odom)",
+                                msg->data);
+                }
+            });
 
         const std::string ip = flylab::airsim_host();
         RCLCPP_INFO(this->get_logger(), "LiDAR 采集节点启动 (IP: %s, 传感器: %s, %s)",
@@ -267,6 +285,8 @@ private:
 
     std::unique_ptr<flylab::AirSimClient> client_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_cloud_;
+    rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr sub_offset_;
+    bool offset_locked_ = false;
     rclcpp::TimerBase::SharedPtr timer_;
     std::string vehicle_name_, lidar_name_, cloud_frame_;
     bool use_gpu_lidar_ = false;

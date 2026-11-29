@@ -70,7 +70,10 @@ def generate_launch_description():
             executable='airsim_lidar',
             name='airsim_lidar',
             output='screen',
-            parameters=[{'use_gpu_lidar': LaunchConfiguration('gpu_lidar')}],
+            # lidar_period_ms=25: 缩小帧龄抖动 (0~100ms -> 0~25ms), 降低点云
+            # 安放误差; 40Hz 轻量 RPC 只读 UE 缓存帧, 重复帧由节点内去重过滤
+            parameters=[{'use_gpu_lidar': LaunchConfiguration('gpu_lidar'),
+                         'lidar_period_ms': 25}],
         ),
         Node(
             package='flylab_flight',

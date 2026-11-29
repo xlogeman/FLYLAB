@@ -50,8 +50,12 @@ inline std::unique_ptr<AirSimClient> connect_airsim(const std::string& ip) {
 // AirSim 传感器 time_stamp (仿真时钟) 与本机时钟不同源; 若部分数据用墙钟、
 // 部分用仿真钟, 仿真慢于实时时下游会系统性过积分 -> 平移漂移。
 // 约定: 所有 airsim_* 传感器节点统一用本类做线性映射 (ros = offset + sim),
-// 使各节点 header.stamp 落在同一条时间轴 (各节点独立估 offset, 残差仅
-// ms 级)。仿真卡顿时时间轴暂停, 不产生数据空洞。
+// 使各节点 header.stamp 落在同一条时间轴。
+// offset 共享模式 (推荐): 各节点独立估 offset 时, EMA 会把各自的 RPC 轮询
+// 延迟吸收进时间轴基准 (如 lidar 100ms 轮询 vs odom 10ms), 轴间残差达数十
+// ms, 点云/位姿插值错配。由 airsim_odom (延迟最小) 广播其 offset, 其余节点
+// 经 lock_offset() 锁定同一基准, to_ros 只做线性映射不再自校准。
+// 仿真卡顿时时间轴暂停, 不产生数据空洞。
 // =========================================================================
 class SimClockSync {
 public:
@@ -59,6 +63,9 @@ public:
     // 返回映射后的 ROS 时间戳 (秒)
     double to_ros(double sim_s, double wall_s) {
         std::lock_guard<std::mutex> lk(mutex_);
+        if (locked_) {
+            return offset_ + sim_s;  // 已锁定到共享基准, 忽略本节点 wall-sim 采样
+        }
         if (!calibrated_) {
             offset_ = wall_s - sim_s;
             calibrated_ = true;
@@ -73,10 +80,28 @@ public:
         return offset_ + sim_s;
     }
 
+    // 锁定到外部共享基准 (airsim_odom 广播的 offset): 之后 to_ros 不再 EMA
+    // 自校准; 可重复调用以跟随基准节点的慢速跟踪
+    void lock_offset(double offset) {
+        std::lock_guard<std::mutex> lk(mutex_);
+        offset_ = offset;
+        calibrated_ = true;
+        locked_ = true;
+    }
+
+    // 当前 offset (本节点自估或被锁定的共享值); 未标定时返回 false
+    bool get_offset(double& offset_out) const {
+        std::lock_guard<std::mutex> lk(mutex_);
+        if (!calibrated_) return false;
+        offset_out = offset_;
+        return true;
+    }
+
 private:
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     double offset_ = 0.0;
     bool calibrated_ = false;
+    bool locked_ = false;
 };
 
 // =========================================================================
