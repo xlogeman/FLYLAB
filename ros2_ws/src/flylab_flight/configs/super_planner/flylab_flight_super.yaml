@@ -43,7 +43,7 @@ super_planner:
   sensing_horizon: -1
   receding_dis: 4.0
   # 机体安全半径 (米): 传感器节点已过滤 0.8m 内机身回波, 此处取 0.25
-  robot_r: 0.25
+  robot_r: 0.5
   yaw_dot_max: 3.0
   # Yaw mode: 1 heading to velocity, 2 heading to goal
   yaw_mode: 1

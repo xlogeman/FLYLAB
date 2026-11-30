@@ -662,6 +662,24 @@ class GimbalController(threading.Thread):
                 if (lcam == cam_cur and lyaw == yaw_deg and lpitch == pitch_deg
                         and dot >= math.cos(math.radians(APPLY_TOL_DEG) / 2.0)):
                     return
+            # 偏航前馈外推 (消机头转动时的画面小跳动): simSetCameraPose 用
+            # 测量时刻的机体姿态, 到 UE 渲染出图隔 RPC+重渲染延迟, 期间机头
+            # 又转过 ω×T —— 相机指令按"渲染时刻"的外推姿态反算, 把欠补偿
+            # 提前补掉。角速率由上拍→本拍测量差分 (与 quat_yaw_el 的 yaw
+            # 定义自洽, 无坐标约定风险); 目标世界方位仍钉在测量时刻锚点,
+            # 外推只作用于反算侧 —— 否则视线方位会恒定超前锚点
+            q_b_ext = q_b
+            if last is not None and config.GIMBAL_PREDICT_SEC > 0:
+                dt = time.monotonic() - self._gimbal_apply_t
+                if 0.0 < dt <= 1.0:
+                    w = _wrap180(quat_yaw_el(q_b)[0]
+                                 - quat_yaw_el(last[0])[0]) / dt
+                    # 超过物理可达角速率的 1.5 倍视为测量毛刺 (跳变/卡顿),
+                    # 本拍放弃外推
+                    if abs(w) <= config.GIMBAL_FOLLOW_YAW_RATE_DEG_S * 1.5:
+                        delta = _wrap180(w * config.GIMBAL_PREDICT_SEC)
+                        if abs(delta) > 1e-4:
+                            q_b_ext = quat_mul(gimbal_yaw_quat(delta), q_b)
             applied = {}
             for cam in DEFAULT_CAMERAS:
                 if cam != cam_cur and cam in self._gimbal_last:
@@ -688,7 +706,7 @@ class GimbalController(threading.Thread):
                 q_des_world = quat_mul(
                     gimbal_yaw_quat(yaw_b + yaw_deg + yaw_m),
                     gimbal_pitch_quat(el_m + pitch_deg))
-                q_cmd = quat_mul(quat_conj(q_b), q_des_world)
+                q_cmd = quat_mul(quat_conj(q_b_ext), q_des_world)
                 try:
                     client.simSetCameraPose(cam, airsim.Pose(pos, q_cmd), VEHICLE)
                     applied[cam] = q_cmd
@@ -696,10 +714,13 @@ class GimbalController(threading.Thread):
                     self.log(f'云台: {cam} 下发失败: {e}')
             if applied:
                 # 下发记录仅在成功后更新 (供切相机后的补发判定);
-                # 指纹同步更新 (悬停抖动容差内据此跳过下发)
+                # 指纹同步更新 (悬停抖动容差内据此跳过下发);
+                # 下发时刻在此记录 (外推差分的 dt 用真实测量间隔, 而非
+                # run() 里 RPC 前的节拍时刻)
                 with self.lock:
                     self._gimbal_last = applied
                     self._gimbal_apply_key = (q_b, yaw_deg, pitch_deg, cam_cur)
+                    self._gimbal_apply_t = time.monotonic()
                     for c, q in applied.items():
                         # 下发位置 = 基准位置 (云台只转姿态), 记录供基准校验参照
                         self._gimbal_applied_all[c] = (self._gimbal_mount[c][0], q)
@@ -806,7 +827,6 @@ class GimbalController(threading.Thread):
                     apply_due = apply_due or gim_dirty
                 if apply_due:
                     self._apply_gimbal(client, *gim, cam, q_b=qb)
-                    self._gimbal_apply_t = now
                 # 视场角: dirty 时按当前相机记忆值对齐一次
                 if self._fov_dirty:
                     self._apply_fov(client, cam)
