@@ -17,6 +17,7 @@
 //       frame_id: <相机名>_optical_frame (相机光学坐标系)
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/image.hpp>
+#include <std_msgs/msg/float64.hpp>
 #include <cv_bridge/cv_bridge.h>
 #include <opencv2/opencv.hpp>
 
@@ -64,7 +65,23 @@ public:
                 "/airsim/cam/" + name + "/image_raw", qos));
         }
 
-        // 3. 连接 AirSim
+        // 3. 锁定 odom 节点广播的时钟基准 (与 airsim_lidar 同一机制):
+        //    若依赖本节点 EMA 自校准, 相机 RPC 轮询延迟 (几十 ms, 随负载波动)
+        //    会被逐渐吸收进 offset, 深度图时间轴与 odom 慢慢分叉, 跑一段时间后
+        //    grid_map 的 ApproximateTime 配对失败 -> "Depth Lost!" EMERGENCY_STOP
+        sub_offset_ = this->create_subscription<std_msgs::msg::Float64>(
+            "/sim_clock_offset", rclcpp::QoS(rclcpp::KeepLast(1)).reliable(),
+            [this](std_msgs::msg::Float64::ConstSharedPtr msg) {
+                clock_sync_.lock_offset(msg->data);
+                if (!offset_locked_) {
+                    offset_locked_ = true;
+                    RCLCPP_INFO(this->get_logger(),
+                                "已锁定共享时钟基准 offset=%.3fs (来自 airsim_odom)",
+                                msg->data);
+                }
+            });
+
+        // 4. 连接 AirSim
         const std::string ip = flylab::airsim_host();
         RCLCPP_INFO(this->get_logger(), "相机采集节点启动 (IP: %s, 相机: [%s], image_type=%d%s)",
                     ip.c_str(), names_str.c_str(), image_type,
@@ -76,7 +93,7 @@ public:
             throw std::runtime_error("AirSim Connection Failed");
         }
 
-        // 4. 图像请求: 所有相机打包进同一次 simGetImages 调用 (硬件同步)
+        // 5. 图像请求: 所有相机打包进同一次 simGetImages 调用 (硬件同步)
         for (const auto& name : camera_names_) {
             requests_.push_back(msr::airlib::ImageCaptureBase::ImageRequest(
                 name,
@@ -84,7 +101,7 @@ public:
                 as_float, false));
         }
 
-        // 5. 采集定时器
+        // 6. 采集定时器
         timer_ = this->create_wall_timer(std::chrono::milliseconds(period_ms),
                                          std::bind(&AirsimCameraNode::grab_images, this));
     }
@@ -140,6 +157,8 @@ private:
 
     std::unique_ptr<flylab::AirSimClient> client_;
     std::vector<rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr> pubs_;
+    rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr sub_offset_;
+    bool offset_locked_ = false;
     std::vector<msr::airlib::ImageCaptureBase::ImageRequest> requests_;
     std::vector<std::string> camera_names_;
     rclcpp::TimerBase::SharedPtr timer_;

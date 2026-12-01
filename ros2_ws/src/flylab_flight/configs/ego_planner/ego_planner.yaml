@@ -16,7 +16,7 @@
   ros__parameters:
     # ============================= FSM (有限状态机) 参数 =============================
     fsm/flight_type: 1                      # 飞行模式：1为目标点飞行，2为预设航点巡航 (launch 传入的 flight_type 参数会覆盖此值)
-    fsm/thresh_replan_time: 0.3333          # 触发重规划的时间阈值（当前轨迹执行时间超过此值且未达终点时重规划），即 1/max_vel
+    fsm/thresh_replan_time: 0.6667          # 触发重规划的时间阈值（当前轨迹执行时间超过此值且未达终点时重规划），即 1/max_vel。原 0.3333，随 max_vel 3.0→1.5 同步改
     fsm/thresh_no_replan_meter: 1.0         # 距离终点小于此距离（米）时，不再进行重规划
     fsm/planning_horizon: 10.5              # 每次 A* 搜索和轨迹优化的最大前瞻距离(米)（必须小于局部地图 x/y 大小）
     fsm/planning_horizen_time: -1.0         # 每次局部规划的前瞻时间（秒）
@@ -90,7 +90,7 @@
 
     # ========== 相机到机身的外参 (Extrinsic) ==========
     # 平移: 相机在 X 轴(正前方) 0.4 米处
-    grid_map/extrinsic_T: [0.4, 0.0, 0.0]
+    grid_map/extrinsic_T: [0.12, 0.0, 0.0]
     # 旋转: 将光学坐标系(Z前, X右, Y下) 映射为 机身坐标系(X前, Y左, Z上)
     # Row 1: 光学 Z 映射为 机身 X (1.0)
     # Row 2: 光学 X 映射为 机身 -Y (-1.0)
@@ -99,10 +99,10 @@
 
     # ============================= Planner Manager (规划器管理器) 运动学限制 =============================
     # 轨迹不能超过飞机的物理极限，该极限由 PX4 和 AirSim 共同决定
-    manager/max_vel: 3.0                     # 全局最大速度限制 (m/s)
-    manager/max_acc: 3.0                     # 全局最大加速度限制 (m/s^2)
+    manager/max_vel: 1.5                     # 全局最大速度限制 (m/s)。原 3.0，因撞障碍降速（none_iris 0.3m 机型，PX4 跟踪滞后）
+    manager/max_acc: 2.0                     # 全局最大加速度限制 (m/s^2)。原 3.0，随降速调整
     manager/max_jerk: 7.0                    # 最大加加速度 (Jerk, m/s^3)，控制平滑度。PX4 上限 8.0，为适应高速转向可设 6.0~7.0
-    manager/control_points_distance: 0.3     # B 样条控制点平均间距(米)，即 0.1*max_vel，对应约 0.1~0.3 秒的时间间隔
+    manager/control_points_distance: 0.15    # B 样条控制点平均间距(米)，即 0.1*max_vel。原 0.3，随 max_vel 3.0→1.5 同步改
     manager/feasibility_tolerance: 0.0       # 动力学可行性检查的容差。若 max_vel/max_acc 放大，此值不能超过 0.11，建议 0.08~0.10
     manager/planning_horizon: 10.5           # 管理器前瞻距离，与 fsm/planning_horizon 保持一致
     manager/use_distinctive_trajs: true      # 是否生成拓扑不同的备选轨迹（应对局部死胡同，多条绕行路线选最优）
@@ -110,18 +110,18 @@
 
     # ============================= 轨迹优化 (Trajectory Optimization) 权重参数 =============================
     optimization/lambda_smooth: 1.0          # 平滑项权重（惩罚过大的速度、加速度、Jerk）
-    optimization/lambda_collision: 5.0       # 避障项权重（惩罚轨迹侵入障碍物膨胀区）
+    optimization/lambda_collision: 8.0       # 避障项权重（惩罚轨迹侵入障碍物膨胀区）。原 5.0，撞障碍加强排斥力
     optimization/lambda_feasibility: 1.0     # 动力学可行性权重（惩罚超速、超加速度）
     optimization/lambda_fitness: 1.0         # 目标牵引权重（保证轨迹不要偏离初始 A* 路径太远）
-    optimization/dist0: 0.975                # 安全距离余量（当轨迹距离障碍物小于此值时产生排斥力），即 inflation*1.5
+    optimization/dist0: 1.2                  # 安全距离余量（当轨迹距离障碍物小于此值时产生排斥力）。原 0.975 (inflation*1.5)，随避障加强上调
     optimization/swarm_clearance: 0.5        # 多机集群时的机间安全避让距离
-    optimization/max_vel: 3.0                # 优化器使用的最大速度
-    optimization/max_acc: 3.0                # 优化器使用的最大加速度
+    optimization/max_vel: 1.5                # 优化器使用的最大速度。与 manager/max_vel 保持一致
+    optimization/max_acc: 2.0                # 优化器使用的最大加速度。与 manager/max_acc 保持一致
 
     # ============================= B-Spline (B样条) 参数 =============================
-    bspline/limit_vel: 3.0                   # B 样条速度硬约束
-    bspline/limit_acc: 3.0                   # B 样条加速度硬约束
-    bspline/limit_ratio: 1.1                 # 速度/加速度松弛比例（允许瞬间超出限制的 10%）
+    bspline/limit_vel: 1.5                   # B 样条速度硬约束。与 max_vel 保持一致
+    bspline/limit_acc: 2.0                   # B 样条加速度硬约束。与 max_acc 保持一致
+    bspline/limit_ratio: 1.0                 # 速度/加速度松弛比例。原 1.1，收紧为不允许轨迹瞬间超出限制
 
     # ============================= 动态障碍物预测参数 =============================
     prediction/obj_num: 0                    # 假设环境中最多有多少个动态障碍物/其他无人机。单机静态场景设为 0

@@ -21,7 +21,7 @@
             scan_line: 64                # settings.json 中 NumberOfChannels = 64 (Mid-360 仿真垂直采样数)
             scan_rate: 10                # RotationsPerSecond / UpdateFrequency = 10Hz
             timestamp_unit: 0            # time 字段单位: 0-秒 (统一 sweep_dur 值, 单时刻瞬时快照)
-            blind: 0.1                   # 近距离盲区 (米), Mid-360 最小量程 0.1m
+            blind: 0.8                   # 近距离盲区 (米), 过滤机身/螺旋桨回波 (与 bridge_super body_filter_radius 一致)
 
         mapping:
             acc_cov: 0.1

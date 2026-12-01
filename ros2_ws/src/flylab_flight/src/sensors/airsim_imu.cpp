@@ -18,6 +18,7 @@
 //   vehicle_name 默认 PX4
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
+#include <std_msgs/msg/float64.hpp>
 
 #include <chrono>
 #include <memory>
@@ -39,6 +40,20 @@ public:
         auto qos = rclcpp::QoS(rclcpp::KeepLast(5)).reliable();
         pub_raw_ = this->create_publisher<sensor_msgs::msg::Imu>("/airsim/imu/data_raw", qos);
         pub_flu_ = this->create_publisher<sensor_msgs::msg::Imu>("/airsim/imu/data", qos);
+
+        // 锁定 odom 节点广播的时钟基准 (与 airsim_lidar/airsim_camera 同一机制):
+        // 避免本节点 EMA 自校准吸收 200Hz 轮询延迟, 导致 IMU 时间轴与 odom/相机分叉
+        sub_offset_ = this->create_subscription<std_msgs::msg::Float64>(
+            "/sim_clock_offset", rclcpp::QoS(rclcpp::KeepLast(1)).reliable(),
+            [this](std_msgs::msg::Float64::ConstSharedPtr msg) {
+                clock_sync_.lock_offset(msg->data);
+                if (!offset_locked_) {
+                    offset_locked_ = true;
+                    RCLCPP_INFO(this->get_logger(),
+                                "已锁定共享时钟基准 offset=%.3fs (来自 airsim_odom)",
+                                msg->data);
+                }
+            });
 
         // 3. 连接 AirSim
         const std::string ip = flylab::airsim_host();
@@ -179,6 +194,8 @@ private:
 
     std::unique_ptr<flylab::AirSimClient> client_;
     rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr pub_raw_, pub_flu_;
+    rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr sub_offset_;
+    bool offset_locked_ = false;
     rclcpp::TimerBase::SharedPtr timer_;
     std::string vehicle_name_, imu_name_;
     bool inject_bias_ = false;
