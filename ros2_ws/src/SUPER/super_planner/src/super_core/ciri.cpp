@@ -152,6 +152,11 @@ namespace super_planner {
                         Vec3f close_pt_e;
                         E_pe.pointDistaceToEllipsoid(Vec3f(0, 0, 0), close_pt_e);
                         Vec3f c_pt_w = E.toWorldFrame(close_pt_e);
+                        // Guard: if the obstacle point coincides with its projection,
+                        // normalized() produces NaN which propagates into hPoly.
+                        if ((pt_w - c_pt_w).norm() < 1e-6) {
+                            return FAILED;
+                        }
                         temp_plane_w.head(3) = (pt_w - c_pt_w).normalized();
                         temp_plane_w(3) = -temp_plane_w.head(3).dot(c_pt_w);
 
@@ -312,6 +317,11 @@ namespace super_planner {
         Eigen::Vector3d Q;
         double r2 = r * r;
         double p1p2n = P.head(2).squaredNorm();
+        // Guard: when the pass point is within robot_r of the center (xy plane),
+        // sqrt of a negative number yields NaN which propagates into hPoly.
+        if (p1p2n < r2 + 1e-6) {
+            p1p2n = r2 + 1e-6;
+        }
         double d = sqrt(p1p2n - r2);
         double rp1p2n = r / p1p2n;
         double q11 = rp1p2n * (P(0) * r - P(1) * d);

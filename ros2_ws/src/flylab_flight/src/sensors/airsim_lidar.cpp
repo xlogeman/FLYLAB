@@ -11,8 +11,9 @@
 //     用插件逐段上报的真实渲染时刻生成逐点时间, 下游据此去畸变;
 //     无段数据时回退 CPU 雷达快照模型。
 //   未命中的 (0,0,0) 占位点被过滤。
-//   - 自研碰撞射线雷达 (SensorType 12, getRaycastLidarData): 无段级渲染
-//     时刻, 走 CPU 雷达同款快照时间模型; 首次调用失败自动回退 GPU 雷达。
+//   - 自研碰撞射线雷达 (SensorType 12, getRaycastLidarData): 点云自带逐点圈内
+//     时间 (第 6 个 float, 0..sweep_dur 秒), header = 快照时刻 - sweep_dur
+//     (帧首), time 直接采用真实值; 首次调用失败自动回退 GPU 雷达。
 // 时间戳: header 经 SimClockSync 统一映射, 与 airsim_imu/airsim_odom
 // 同一时间轴 (详见 airsim_common.hpp)。
 // 时钟基准共享: 订阅 airsim_odom 广播的 /sim_clock_offset 并锁定为本节点
@@ -208,8 +209,9 @@ private:
                     return;
                 }
             }
-            // 每点 float 数: CPU 雷达 3 (x,y,z); GPU 雷达 5 (x,y,z,分割rgb,intensity)
-            const size_t point_stride = use_gpu_lidar_ ? 5 : 3;
+            // 每点 float 数: CPU 雷达 3 (x,y,z); GPU 雷达 5 (x,y,z,分割rgb,intensity);
+            // BEIMING patch: 自研射线雷达 6 (x,y,z,rgb,intensity,逐点圈内时间秒)
+            const size_t point_stride = (raycast_mode_ == 1) ? 6 : (use_gpu_lidar_ ? 5 : 3);
             const size_t total = points.size() / point_stride;
             if (total == 0) {
                 return;
@@ -240,7 +242,12 @@ private:
                 }
                 const uint16_t ring = static_cast<uint16_t>(i % num_channels_);
                 float time_s = kPointTime;
-                if (use_seg_times) {
+                if (raycast_mode_ == 1) {
+                    // BEIMING patch: 自研射线雷达携带真实逐点圈内时间, 直接采用;
+                    // 最小值避开 FAST-LIO "按方位角反推时间" 特判
+                    time_s = points[i * point_stride + 5];
+                    if (time_s < 1e-3f) time_s = 1e-3f;
+                } else if (use_seg_times) {
                     double theta = std::atan2(py, px);  // [-pi, pi], 与激光角同坐标系
                     if (theta < 0.0) theta += 2.0 * M_PI;
                     const uint64_t t_seg =
@@ -251,7 +258,10 @@ private:
                         if (time_s < 1e-3f) time_s = 1e-3f;
                     }
                 }
-                pts.push_back({px, py, pz, static_cast<float>(intensity_), ring, time_s});
+                pts.push_back({px, py, pz,
+                               (raycast_mode_ == 1) ? points[i * point_stride + 4]
+                                                    : static_cast<float>(intensity_),
+                               ring, time_s});
             }
             if (pts.empty()) {
                 return;

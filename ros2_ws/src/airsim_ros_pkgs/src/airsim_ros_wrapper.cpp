@@ -919,18 +919,58 @@ airsim_interfaces::msg::StringArray AirsimROSWrapper::get_lidar_labels_msg_from_
     return lidar_labels_msg;
 }
 
-sensor_msgs::msg::PointCloud2 AirsimROSWrapper::get_gpulidar_msg_from_airsim(const msr::airlib::GPULidarData& gpulidar_data, const std::string& vehicle_name, const std::string& sensor_name) const
+// BEIMING patch: raycast_layout=true 时按自研雷达 6 floats/点布局解析
+// (x,y,z,rgb,intensity,time)，发布的 PointCloud2 额外携带 time 字段
+// (圈内相对秒，0..sweep_dur)，供 FAST-LIO 逐点去畸变。
+sensor_msgs::msg::PointCloud2 AirsimROSWrapper::get_gpulidar_msg_from_airsim(const msr::airlib::GPULidarData& gpulidar_data, const std::string& vehicle_name, const std::string& sensor_name, bool raycast_layout) const
 {
-    sensor_msgs::msg::PointCloud2 gpulidar_msg;    
+    sensor_msgs::msg::PointCloud2 gpulidar_msg;
     gpulidar_msg.header.stamp = rclcpp::Time(gpulidar_data.time_stamp);
     gpulidar_msg.header.frame_id = vehicle_name + "/" + sensor_name;
 
-    if (gpulidar_data.point_cloud.size() > 5) {    
-        
-        std::vector<float> data_std = gpulidar_data.point_cloud;
-        fixPointCloud(data_std, 5, {1});
+    const size_t stride = raycast_layout ? 6 : 5;
 
-        size_t num_points = data_std.size() / 5;
+    if (gpulidar_data.point_cloud.size() > stride) {
+
+        std::vector<float> data_std = gpulidar_data.point_cloud;
+        fixPointCloud(data_std, stride, {1});
+
+        size_t num_points = data_std.size() / stride;
+
+        if (raycast_layout) {
+            // velodyne 风格: x,y,z,intensity(float32), rgb(float32 打包), time(float32 秒)
+            gpulidar_msg.height = 1;
+            gpulidar_msg.width = static_cast<uint32_t>(num_points);
+            gpulidar_msg.is_dense = true;
+            gpulidar_msg.is_bigendian = false;
+            gpulidar_msg.fields.resize(6);
+            gpulidar_msg.fields[0].name = "x";            gpulidar_msg.fields[0].offset = 0;  gpulidar_msg.fields[0].datatype = sensor_msgs::msg::PointField::FLOAT32;
+            gpulidar_msg.fields[1].name = "y";            gpulidar_msg.fields[1].offset = 4;  gpulidar_msg.fields[1].datatype = sensor_msgs::msg::PointField::FLOAT32;
+            gpulidar_msg.fields[2].name = "z";            gpulidar_msg.fields[2].offset = 8;  gpulidar_msg.fields[2].datatype = sensor_msgs::msg::PointField::FLOAT32;
+            gpulidar_msg.fields[3].name = "intensity";    gpulidar_msg.fields[3].offset = 12; gpulidar_msg.fields[3].datatype = sensor_msgs::msg::PointField::FLOAT32;
+            gpulidar_msg.fields[4].name = "rgb";          gpulidar_msg.fields[4].offset = 16; gpulidar_msg.fields[4].datatype = sensor_msgs::msg::PointField::FLOAT32;
+            gpulidar_msg.fields[5].name = "time";         gpulidar_msg.fields[5].offset = 20; gpulidar_msg.fields[5].datatype = sensor_msgs::msg::PointField::FLOAT32;
+            gpulidar_msg.fields[0].count = gpulidar_msg.fields[1].count = gpulidar_msg.fields[2].count =
+            gpulidar_msg.fields[3].count = gpulidar_msg.fields[4].count = gpulidar_msg.fields[5].count = 1;
+            gpulidar_msg.point_step = 24;
+            gpulidar_msg.row_step = gpulidar_msg.point_step * gpulidar_msg.width;
+            gpulidar_msg.data.resize(static_cast<size_t>(gpulidar_msg.row_step));
+
+            // fixPointCloud 已对每点 y/z 取反 (NED->ROS)，与 5 floats 分支语义一致
+            for (size_t i = 0; i < num_points; ++i) {
+                float* p = reinterpret_cast<float*>(gpulidar_msg.data.data() + i * 24);
+                p[0] = data_std[i * stride + 0];
+                p[1] = data_std[i * stride + 1];
+                p[2] = data_std[i * stride + 2];
+                p[3] = data_std[i * stride + 4];  // intensity
+                p[4] = data_std[i * stride + 3];  // rgb packed
+                p[5] = data_std[i * stride + 5];  // time (s)
+            }
+            gpulidar_msg.header.stamp = rclcpp::Time(gpulidar_data.time_stamp);
+            gpulidar_msg.header.frame_id = vehicle_name + "/" + sensor_name;
+            return gpulidar_msg;
+        }
+
         pcl::PointCloud<PointXYZRGBI> cloud;   
         cloud.points.resize(num_points); 
         cloud.width = static_cast<uint32_t>(num_points);
@@ -1884,7 +1924,8 @@ void AirsimROSWrapper::gpulidar_timer_cb()
                     }
                     gpulidar_last_timestamps_[key] = gpulidar_data.time_stamp;
 
-                    sensor_msgs::msg::PointCloud2 gpulidar_msg = get_gpulidar_msg_from_airsim(gpulidar_data, vehicle_name_ptr_pair.first, gpulidar_publisher.sensor_name);
+                    sensor_msgs::msg::PointCloud2 gpulidar_msg = get_gpulidar_msg_from_airsim(gpulidar_data, vehicle_name_ptr_pair.first, gpulidar_publisher.sensor_name,
+                        raycast_lidar_names_.count(vehicle_name_ptr_pair.first + "/" + gpulidar_publisher.sensor_name) > 0);
                     gpulidar_publisher.publisher->publish(gpulidar_msg);
                 }
             }

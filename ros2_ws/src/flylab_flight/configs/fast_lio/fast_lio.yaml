@@ -3,9 +3,9 @@
         # FAST-LIO 建图参数 —— 适配 flylab 仿真链路 (configs/fast_lio/settings.json + airsim_sensor_lidar 节点)
         feature_extract_enable: false      # 直接法 (scan-to-map), 默认关闭特征提取
         point_filter_num: 1                # 每 N 点取 1, Mid-360 仿真单帧 ~2 万点, 全量使用
-        max_iteration: 3
+        max_iteration: 4
         filter_size_surf: 0.5
-        filter_size_map: 0.5
+        filter_size_map: 0.25
         cube_side_length: 1000.0
         runtime_pos_log_enable: false
         map_file_path: "./fastlio_map.pcd"
@@ -19,8 +19,8 @@
         preprocess:
             lidar_type: 2                # 2 = Velodyne (标准 PointCloud2 路径), airsim_lidar 输出 velodyne 风格字段
             scan_line: 64                # settings.json 中 NumberOfChannels = 64 (Mid-360 仿真垂直采样数)
-            scan_rate: 10                # RotationsPerSecond / UpdateFrequency = 10Hz
-            timestamp_unit: 0            # time 字段单位: 0-秒 (统一 sweep_dur 值, 单时刻瞬时快照)
+            scan_rate: 20                # RotationsPerSecond / UpdateFrequency = 20Hz
+            timestamp_unit: 0            # time 字段单位: 0-秒 (射线雷达为逐点真实圈内时间; 其余模式统一填 sweep_dur)
             blind: 0.8                   # 近距离盲区 (米), 过滤机身/螺旋桨回波 (与 bridge_super body_filter_radius 一致)
 
         mapping:

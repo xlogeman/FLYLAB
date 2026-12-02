@@ -49,7 +49,7 @@ def generate_launch_description():
             'num_channels', default_value='64',
             description='UE 端 Lidar1 NumberOfChannels (settings.json)')
     declare_rotation_hz = DeclareLaunchArgument(
-            'rotation_frequency', default_value='10.0',
+            'rotation_frequency', default_value='20.0',
             description='UE 端 Lidar1 RotationsPerSecond (settings.json)')
     run_fast_lio = Node(
             package='fast_lio',
@@ -72,7 +72,8 @@ def generate_launch_description():
             output='screen',
             parameters=[{'use_gpu_lidar': LaunchConfiguration('gpu_lidar'),
                          'num_channels': LaunchConfiguration('num_channels'),
-                         'rotation_frequency': LaunchConfiguration('rotation_frequency')}])
+                         'rotation_frequency': LaunchConfiguration('rotation_frequency'),
+                         'lidar_period_ms': 50}])
     airsim_imu = Node(
             package='flylab_flight',
             executable='airsim_imu',
