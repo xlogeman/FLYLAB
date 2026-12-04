@@ -48,7 +48,7 @@ class VehicleController(threading.Thread):
         self._tele_t = 0.0        # 上次遥测采样时刻 (monotonic, 0=未采样)
         self._tele_prev = None    # 上次采样水平位置 (x, y)
         self._z_ground = 0.0      # 起飞点 z (NED), 高度基准
-        self._track = []          # 航迹 [(north, east), ...] 米, 飞行中每拍记录
+        self._track = []          # 航迹 [(north, east, alt), ...] 米, 每拍记录
         self._home = None         # 起飞点水平位置 (north, east)
         self._client = None     # 持久 RPC 客户端 (ping 失败时重建)
         self.running = True
@@ -191,9 +191,9 @@ class VehicleController(threading.Thread):
             self._tele_prev = None
             self._tele_t = 0.0
             tele['alt'] = tele['hs'] = tele['vs'] = 0.0
-        # 航迹记录 (NED x=北 y=东), 地面连通也记录, 起飞瞬间清零
-        if not self._track or self._track[-1] != (pos.x_val, pos.y_val):
-            self._track.append((pos.x_val, pos.y_val))
+        # 航迹记录 (NED x=北 y=东 + 相对起飞点高度), 地面连通也记录, 起飞瞬间清零
+        if not self._track or self._track[-1][:2] != (pos.x_val, pos.y_val):
+            self._track.append((pos.x_val, pos.y_val, tele['alt']))
             if len(self._track) > 2000:
                 del self._track[:500]   # 超上限丢最旧一批 (省得每拍裁剪)
         # 航向连接 PX4 即有效, PX4 未跑时保持 None (界面显示 "--")

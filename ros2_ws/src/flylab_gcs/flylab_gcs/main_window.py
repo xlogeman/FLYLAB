@@ -312,9 +312,9 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
             # 速率 (未跟随/过期发 NaN, 算法侧不注入)
             self.node.publish_gimbal_yaw_err(
                 self.camera_tab.grabber.get_follow_error())
-        # 视场角同步: 用户调整过 FOV 时变化即发布 (滑杆拖动靠轮询节流);
-        # 未调整过时抓取线程连上 AirSim 后已采纳相机真实 FOV (见
-        # Grabber._adopt_camera_fov), 这里照常发布, ArUco 等算法节点启动即同步。
+        # 视场角同步: 接通 AirSim 画面后即采纳相机真实 FOV (见
+        # Grabber._adopt_camera_fov), 拖动滑杆的新值也照常发布,
+        # ArUco 等算法节点启动即同步。
         # 每 2s 周期重发兜底: latched 只在匹配瞬间投递一次, 任何漏收
         # (DDS 匹配前发布/订阅端短暂掉线) 都会让节点停留在 yaml 默认 FOV
         fov = self.camera_tab.grabber.get_fov_applied()

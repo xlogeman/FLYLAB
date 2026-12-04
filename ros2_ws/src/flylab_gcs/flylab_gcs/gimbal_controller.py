@@ -368,13 +368,10 @@ class GimbalController(threading.Thread):
             return self._fov
 
     def get_fov_applied(self):
-        """实际生效的全局视场角 (度); 用户从未调整过返回 None
-        (视场角同步发布依据: 不拿界面默认值冒充相机真实 FOV)。
-        本机/视频文件源返回 None。"""
-        with self.lock:
-            if not self._airsim_src:
-                return None
-            return self._fov
+        """实际生效的视场角 (度), 与 get_fov 同值 (采纳后即真实 FOV,
+        视场角同步发布依据: 不拿默认值冒充相机真实 FOV)。
+        本机/图片/视频源返回 None。"""
+        return self.get_fov()
 
     def get_cam_orientation(self):
         """当前显示相机的机体系姿态四元数 (x, y, z, w)；非 AirSim 源返回 None。

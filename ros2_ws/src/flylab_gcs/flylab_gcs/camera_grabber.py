@@ -259,15 +259,15 @@ class Grabber(threading.Thread):
         return self.gimbal.get_follow_error()
 
     def set_fov(self, deg):
-        """设置全局视场角 (度), 下一拍经 RPC 下发。"""
+        """设置当前相机视场角 (度), 下一拍经 RPC 下发。"""
         self.gimbal.set_fov(deg)
 
     def get_fov(self):
-        """全局视场角 (度); 未调整过返回默认, 本机/文件源返回 None。"""
+        """当前相机视场角 (度); 未采纳返回 None, 本机/图片/视频源返回 None。"""
         return self.gimbal.get_fov()
 
     def get_fov_applied(self):
-        """实际生效 FOV; 用户从未调整过返回 None (同步发布依据)。"""
+        """实际生效 FOV; 未采纳返回 None (同步发布依据)。"""
         return self.gimbal.get_fov_applied()
 
     def get_cam_orientation(self):
