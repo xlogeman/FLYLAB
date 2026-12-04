@@ -30,8 +30,7 @@ class LinkPanelMixin:
         self.link_btn.setPopupMode(QToolButton.InstantPopup)
         self.link_btn.setStyleSheet(self._TOOL_BTN_STYLE)
         self.link_btn.setToolTip(
-            '起/停通信链路 (互斥): uXRCE-DDS Agent / MAVROS 桥, '
-            '悬停菜单项可看启动命令')
+            'uXRCE-DDS Agent / MAVROS 桥, 二者互斥')
         menu = QMenu(self.link_btn)
         self.link_btn.setMenu(menu)
         menu.aboutToShow.connect(self._rebuild_link_menu)

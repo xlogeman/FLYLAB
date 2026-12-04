@@ -25,10 +25,7 @@ class AlgoPanelMixin:
         self.algo_btn.setPopupMode(QToolButton.InstantPopup)
         self.algo_btn.setStyleSheet(self._TOOL_BTN_STYLE)
         self.algo_btn.setToolTip(
-            '视觉算法 (flylab_vision): 一级菜单=任务分组, 二级=具体算法/模型。'
-            '选择即运行 (拉起进程 + 发启动指令, 结果叠加到画面); '
-            '再点运行中的算法即停止, 选其他停旧换新; '
-            '菜单末尾"停止算法"一键停止运行中的算法')
+            '择之即运, 复点即止, 择他则易')
         menu = QMenu(self.algo_btn)
         self.algo_btn.setMenu(menu)
         menu.aboutToShow.connect(self._rebuild_algo_menu)

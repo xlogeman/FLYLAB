@@ -32,12 +32,8 @@ class TrackTakeoverPanelMixin:
         跟随子项前提 = 悬停跟拍运行中)。"""
         self.gimbal_act, self.gimbal_disp = self._make_pair(
             landing_menu, '悬停跟拍',
-            '需先: 目标追踪算法运行中 (yolo26s-track/ORTrack) + 已解锁升空 '
-            '+ 通信链路已开。接管 offboard 拿到飞机控制权: 原地悬停跟拍 '
-            '(云台伺服保持目标在画面中央 + 机头跟随视线方向, 机头跟随可由'
-            '云台面板"跟随"按钮开关, 机体可经"机体跟随"子菜单保持距离'
-            '跟随目标); '
-            '可先开再框选目标; 再点取消或停止算法即交还')
+            '先决: 追踪算法既运, 机既升空, 链路既通。悬停而摄其标, '
+            '可先启后框之; 复点或罢算法则还权')
         self.gimbal_act.toggled.connect(self._on_track_takeover_toggled)
         # 俯冲打击 = 子菜单, 两个下级项互斥 (同一打击状态机的两种制导律):
         # 曲线打击 = 两相制导 (拉角段收敛到撞击带, 漏斗曲线, 末段全速);
@@ -46,19 +42,15 @@ class TrackTakeoverPanelMixin:
         landing_menu.addMenu(self.dive_menu)
         self.dive_act, self.dive_disp = self._make_pair(
             self.dive_menu, '曲线打击',
-            '需先: 悬停跟拍运行中 (上级菜单"悬停跟拍"项)。两相制导沿云台 '
-            '目标方向撞击: 拉角段垂直压满收敛视线角, 进撞击带后全速收口 '
-            '(漏斗曲线, 末段全速); 与直线打击/机体跟随互斥; 再点本项切回 '
-            '悬停跟拍')
+            '先决: 悬停跟拍既启。循曲而进以击之, 与他式不相容; '
+            '复点复归跟拍')
         self.dive_act.toggled.connect(
             lambda checked: self._on_track_submode_toggled(
                 '曲线打击', self.dive_act, config.TRACK_TAKEOVER_DIVE_CURVE))
         self.straight_act, self.straight_disp = self._make_pair(
             self.dive_menu, '直线打击',
-            '需先: 悬停跟拍运行中 (上级菜单"悬停跟拍"项)。全程沿云台目标 '
-            '视线方向飞, 不分相: 合速度 = min(撞击速度, 垂直域/sinθ), 航迹 '
-            '始终贴合视线近似直线收口, 陡角时自动降速; 与曲线打击/机体跟随 '
-            '互斥; 再点本项切回悬停跟拍')
+            '先决: 悬停跟拍既启。循直线而疾击, 隅角自缓; '
+            '与他式不相容; 复点复归跟拍')
         self.straight_act.toggled.connect(
             lambda checked: self._on_track_submode_toggled(
                 '直线打击', self.straight_act, config.TRACK_TAKEOVER_DIVE_STRAIGHT))
@@ -69,11 +61,8 @@ class TrackTakeoverPanelMixin:
         landing_menu.addMenu(self.bodyfollow_menu)
         self.bodyfollow_act, self.bodyfollow_disp = self._make_pair(
             self.bodyfollow_menu, '水平跟随',
-            '需先: 悬停跟拍运行中 (上级菜单"悬停跟拍"项)。机体保持与目标的 '
-            '设定水平距离跟随目标移动: 水平速度按水平距离误差 P 律收放, '
-            '方向沿视线方位, 高度环维持俯视角度; 与打击项/直线跟随互斥 '
-            '(点另一项自动取消本项); 启动时自动按下云台面板"跟随"按钮 '
-            '(飞机跟着云台转); 再点本项切回悬停跟拍')
+            '先决: 悬停跟拍既启。平随其标而保距, 与他式不相容; '
+            '复点复归跟拍')
         self.bodyfollow_act.toggled.connect(
             lambda checked: self._on_track_submode_toggled(
                 '水平跟随', self.bodyfollow_act,
@@ -81,11 +70,8 @@ class TrackTakeoverPanelMixin:
         self.bodyfollow_slant_act, self.bodyfollow_slant_disp = \
             self._make_pair(
                 self.bodyfollow_menu, '直线跟随',
-                '需先: 悬停跟拍运行中 (上级菜单"悬停跟拍"项)。机体以"跟随 '
-                '距离"为斜距半径、"俯视角度"为观察角度跟随目标移动: 高度环 '
-                '维持俯视角, 水平环保持半径折算的水平距离, 调整俯视角度时 '
-                '飞机沿半径球面滑动到新观察点 (俯角未设 = 保持当前角度只锁 '
-                '半径); 与其他子模式互斥, 再点本项切回悬停跟拍')
+                '先决: 悬停跟拍既启。依距依角斜随之, 与他式不相容; '
+                '复点复归跟拍')
         self.bodyfollow_slant_act.toggled.connect(
             lambda checked: self._on_track_submode_toggled(
                 '直线跟随', self.bodyfollow_slant_act,

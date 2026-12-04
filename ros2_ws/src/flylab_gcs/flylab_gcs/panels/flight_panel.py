@@ -25,9 +25,7 @@ class FlightPanelMixin:
         self.flight_btn.setPopupMode(QToolButton.InstantPopup)
         self.flight_btn.setStyleSheet(self._TOOL_BTN_STYLE)
         self.flight_btn.setToolTip(
-            '飞行链路 (flylab_flight): 选择即运行感知建图/避障/VIO/SLAM '
-            '整链路; 再点运行中的链路即停止, 选其他停旧换新。'
-            '避障/跟踪类链路需先在工具栏开启通信链路')
+            '择之则运, 复点则止, 择他则易')
         menu = QMenu(self.flight_btn)
         self.flight_btn.setMenu(menu)
         menu.aboutToShow.connect(self._rebuild_flight_menu)
@@ -53,7 +51,7 @@ class FlightPanelMixin:
                                         link, self._px4_target())))
             if link.get('need_link') and not link_ok:
                 act.setEnabled(False)
-                act.setToolTip('需先开启通信链路, 且手动遥控未接管')
+                act.setToolTip('链路未通, 遥控未还, 故不得行')
 
     def _px4_target(self):
         """当前 PX4 机型的 target (机型未启动时为 None), 供机型专用配置解析。"""

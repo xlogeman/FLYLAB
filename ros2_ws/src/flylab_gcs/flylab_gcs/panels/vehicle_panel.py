@@ -23,8 +23,7 @@ class VehiclePanelMixin:
         self.veh_btn.setPopupMode(QToolButton.InstantPopup)
         self.veh_btn.setStyleSheet(self._TOOL_BTN_STYLE)
         self.veh_btn.setToolTip(
-            'AirSim 飞控命令: 解锁/起飞/降落/悬停/返航/上锁 '
-            '(需先启动 PX4 SITL 且 UE 端 AirSim 已连通; 异步下发, 结果看 QGC / mavros state)')
+            '解锁/起飞/降落/悬停/返航/上锁')
         menu = QMenu(self.veh_btn)
         self.veh_btn.setMenu(menu)
         menu.aboutToShow.connect(self._rebuild_vehicle_menu)

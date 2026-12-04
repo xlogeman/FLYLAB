@@ -32,8 +32,7 @@ class TeleopPanelMixin:
         勾选/弹起联动启停流程 _on_teleop_toggle。"""
         logic, disp = make_action_pair(
             menu, '手动遥控',
-            '需先开启通信链路。开启后接管 offboard, 右栏摇杆控速度 '
-            '(回中=悬停); 再点交还控制权')
+            '启则御机, 摇杆控速, 复点则还权')
         logic.toggled.connect(self._on_teleop_toggle)
         return logic, disp
 
@@ -43,8 +42,7 @@ class TeleopPanelMixin:
         """右栏摇杆遥控板: 只放双摇杆 (开关在工具栏 接管控制 菜单)。
         同时启动航向跟随外环定时器 (云台偏航误差 → 偏航角速率并入遥控量)。"""
         box = QGroupBox('手动遥控')
-        box.setToolTip('开启方式: 工具栏 接管控制 → 手动遥控 '
-                       '(需先开启通信链路)')
+        box.setToolTip('自工具栏「接管控制」入「手动遥控」')
         lay = QVBoxLayout(box)
         lay.setContentsMargins(6, 4, 6, 6)
         # 双摇杆 (同真实遥控器): 左 = 升降/偏航, 右 = 平移 (力度=偏离圆心距离)
@@ -77,10 +75,7 @@ class TeleopPanelMixin:
         gp_row = QHBoxLayout()
         self._gamepad_btn = QPushButton('手柄控制')
         self._gamepad_btn.setCheckable(True)
-        self._gamepad_btn.setToolTip(
-            '游戏手柄双摇杆驱动界面摇杆 (左手柄杆=高度/偏航, 右=平移, 同布局)。\n'
-            'WSL 需先 usbipd 直通: usbipd attach --busid <busid> --wsl <发行版>\n'
-            '轴号不对手柄时改 config.GAMEPAD_AXES (xpad 原始轴序默认)')
+        self._gamepad_btn.setToolTip('以手柄之双杆驭屏上摇杆')
         self._gamepad_status = QLabel('未检测手柄')
         self._gamepad_status.setStyleSheet('color: #888; font-size: 11px;')
         gp_row.addWidget(self._gamepad_btn)

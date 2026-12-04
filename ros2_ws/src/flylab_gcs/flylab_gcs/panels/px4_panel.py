@@ -24,8 +24,7 @@ class Px4PanelMixin:
         self.px4_btn.setPopupMode(QToolButton.InstantPopup)
         self.px4_btn.setStyleSheet(self._TOOL_BTN_STYLE)
         self.px4_btn.setToolTip(
-            '启动 PX4 SITL: 选机型即启动 (经 scripts/run-px4.sh, 需先开 '
-            'Windows 端 UE/AirSim); 再点运行中的机型即停止, 选其他机型停旧换新')
+            '择机型即启, 复点则止, 择他则易')
         menu = QMenu(self.px4_btn)
         self.px4_btn.setMenu(menu)
         menu.aboutToShow.connect(self._rebuild_px4_menu)

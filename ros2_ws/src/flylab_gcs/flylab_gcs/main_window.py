@@ -345,8 +345,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.ulg_btn.setText('日志分析')
         self.ulg_btn.setStyleSheet(self._TOOL_BTN_STYLE)
         self.ulg_btn.setToolTip(
-            '打开 ULG 飞行日志分析窗口 (自动扫描 PX4 SITL 日志目录; '
-            '预置悬停振荡 FFT 诊断/高度/姿态/油门模板, 话题字段勾选出图)')
+            '启 ULG 析览之窗, 自寻 PX4 飞行之录')
         self.ulg_btn.clicked.connect(self._open_ulg_window)
         return self.ulg_btn
 

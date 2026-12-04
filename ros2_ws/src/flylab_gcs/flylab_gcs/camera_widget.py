@@ -79,8 +79,7 @@ class CameraViewWidget(QWidget):
         self.src_btn = QToolButton()
         self.src_btn.setText('视频源: 扫描中...')
         self.src_btn.setPopupMode(QToolButton.InstantPopup)
-        self.src_btn.setToolTip(
-            '选择视频输入源: UE 相机 / 本机摄像头 / 视频文件')
+        self.src_btn.setToolTip('UE 相机 / 本机摄像头 / 视频文件')
         src_menu = QMenu(self.src_btn)
         self.src_btn.setMenu(src_menu)
         src_menu.aboutToShow.connect(self._rebuild_src_menu)
@@ -107,11 +106,11 @@ class CameraViewWidget(QWidget):
         self._scrub = False      # 用户正在拖动进度条时, 定时器不回写进度
         self.btn_play = QPushButton('暂停')
         self.btn_play.setFixedWidth(56)
-        self.btn_play.setToolTip('播放 / 暂停 (空格)')
+        self.btn_play.setToolTip('播/罢')
         self.btn_play.clicked.connect(self._on_play_clicked)
         self.btn_stop = QPushButton('停止')
         self.btn_stop.setFixedWidth(56)
-        self.btn_stop.setToolTip('停止并回到开头')
+        self.btn_stop.setToolTip('止而复归于始')
         self.btn_stop.clicked.connect(self.grabber.stop_file)
         self.slider = QSlider(Qt.Horizontal)
         self.slider.setRange(0, 1000)
@@ -121,9 +120,7 @@ class CameraViewWidget(QWidget):
         self.slider.sliderReleased.connect(self._on_slider_released)
         self.btn_speed = QPushButton(f'{self.grabber.file_speed:g}x')
         self.btn_speed.setFixedWidth(44)
-        self.btn_speed.setToolTip(
-            '播放倍速: 点击切换 ' + '/'.join(
-                f'{s:g}' for s in FILE_SPEEDS))
+        self.btn_speed.setToolTip('倍速')
         self.btn_speed.clicked.connect(self._on_speed_clicked)
         self.time_label = QLabel('00:00 / 00:00')
         self.time_label.setStyleSheet(
@@ -211,12 +208,12 @@ class CameraViewWidget(QWidget):
 
         self._joy = VirtualJoystick()
         self._joy.setToolTip(
-            '拖动转动云台: 方向=偏转方向, 偏离中心越远转得越快, 松手停')
+            '曳之则台转, 愈离中愈疾, 弛手乃止')
         self._joy.changed.connect(self._on_gimbal_joy)
 
         btn_center = QPushButton('回中')
         btn_center.setFixedWidth(40)
-        btn_center.setToolTip('云台回中 (平滑转动到挂载原始姿态, 摇杆可打断)')
+        btn_center.setToolTip('使台归中, 曳杆可止之')
         btn_center.clicked.connect(self.grabber.gimbal_reset)
         self._btn_center = btn_center
 
@@ -227,9 +224,7 @@ class CameraViewWidget(QWidget):
         btn_stab.setStyleSheet(
             'QPushButton:checked { background-color: #2d8a3e; color: white; }')
         btn_stab.setToolTip(
-            '云台稳定 (follow 模式): 开启后持续按世界系重下发视角, '
-            '俯仰/横滚不随机体晃动, 偏航跟随机头; 关闭则相机刚性随机体 '
-            '(FPV 手感)')
+            '启则俯仰横滚不随机身而动, 偏航随其首; 阙则刚附机身')
         btn_stab.toggled.connect(self.grabber.set_gimbal_stab)
         self._btn_stab = btn_stab
 
@@ -240,12 +235,7 @@ class CameraViewWidget(QWidget):
         btn_follow.setStyleSheet(
             'QPushButton:checked { background-color: #2d8a3e; color: white; }')
         btn_follow.setToolTip(
-            '航向跟随 (机头跟随): 手动遥控中默认开启且锁定 (转动云台偏航'
-            '时机头跟着转向视线方向, 追上后云台偏航自动回中, 限位变为最大'
-            '超前角, 指令走遥控 offboard 通道), 退出接管自动关闭; 目标追踪'
-            '反控中 = 机头是否跟随视线方向的可点开关 (关闭时机头保持航向, '
-            '仅云台伺服转动保持目标居中, 云台偏航 ±45° 限位内)。需先开启'
-            '通信链路; 视觉反控降落中由算法节点自己跟随, 此按钮不可用')
+            '遥控则恒启而锁之, 追踪反控则听君启闭')
         btn_follow.toggled.connect(self._on_follow_toggle)
         self.btn_follow = btn_follow
         self._follow_avail = False
@@ -265,9 +255,7 @@ class CameraViewWidget(QWidget):
             lab = QLabel(f'{name} +0°')
             lab.setStyleSheet('color: #444; font-family: monospace;')
             lab.setToolTip(
-                f'限位: 航向 ±{config.GIMBAL_YAW_LIMIT_DEG:.0f}°, '
-                f'俯仰 {config.GIMBAL_PITCH_MIN_DEG:.0f}°'
-                f'~+{config.GIMBAL_PITCH_MAX_DEG:.0f}° (被限位卡住时标红)')
+                f'{name}: 触界则赤')
             self._gimbal_labels[axis] = lab
         # 云台本体 (摇杆/按钮/读数) 独立成子面板: AirSim 门控只置灰它和
         # 视场, 变焦与源无关 (见 _apply_gimbal_enabled)
@@ -302,11 +290,7 @@ class CameraViewWidget(QWidget):
                                  int(config.GIMBAL_FOV_MAX_DEG))
         self.fov_slider.setValue(int(config.GIMBAL_FOV_DEFAULT_DEG))
         self.fov_slider.setMinimumHeight(96)
-        self.fov_slider.setToolTip(
-            f'相机视场角 ({config.GIMBAL_FOV_MIN_DEG:.0f}~'
-            f'{config.GIMBAL_FOV_MAX_DEG:.0f}°): 实时调整 UE 相机, '
-            '滑条初值/换源后自动对准该相机当前真实 FOV (settings.json '
-            '配置值); 拖动即时生效')
+        self.fov_slider.setToolTip('视场之广, 引之即变')
         self.fov_slider.valueChanged.connect(self._on_fov_slider)
         self.fov_value = QLabel()
         self.fov_value.setStyleSheet('color: #444; font-family: monospace;')
@@ -333,10 +317,7 @@ class CameraViewWidget(QWidget):
                                   int(config.DISPLAY_ZOOM_MAX * 100))
         self.zoom_slider.setValue(int(config.DISPLAY_ZOOM_MIN * 100))
         self.zoom_slider.setMinimumHeight(96)
-        self.zoom_slider.setToolTip(
-            f'数字变焦 (×{config.DISPLAY_ZOOM_MIN:g}~×{config.DISPLAY_ZOOM_MAX:g}): '
-            '画面裁切放大, 不改 UE 相机真实视场; 滚轮/双击画面复位; '
-            '变焦后拖动画面可平移观看其他区域')
+        self.zoom_slider.setToolTip('焦可放, 剪影而大; 滚轮双击可复, 曳画可移')
         self.zoom_slider.valueChanged.connect(self._on_zoom_slider)
         self.zoom_value = QLabel()
         self.zoom_value.setStyleSheet('color: #444; font-family: monospace;')

@@ -282,10 +282,7 @@ class LandingPanelMixin:
         self.takeover_btn.setPopupMode(QToolButton.InstantPopup)
         self.takeover_btn.setStyleSheet(self._TOOL_BTN_STYLE)
         self.takeover_btn.setToolTip(
-            '接管飞机控制权 (offboard): 视觉反控 = 子菜单随运行中算法切换 '
-            '(码检测: 图像空间/3D 姿态; 目标追踪: 悬停跟拍/俯冲打击子菜单 '
-            '[曲线/直线打击]/机体跟随子菜单 [水平/直线跟随]); '
-            '手动遥控 = 摇杆控速度。均需先开启通信链路')
+            '反控之式随算法而殊, 遥控则以杆御之')
         menu = QMenu(self.takeover_btn)
         self.takeover_btn.setMenu(menu)
 
@@ -295,17 +292,15 @@ class LandingPanelMixin:
         # 形态一: 码检测模式子项 (声明多个 landing_modes 的算法运行时显示)
         self.landing_img_act, self.landing_img_disp = make_action_pair(
             self.landing_menu, '图像空间',
-            '需先: 反控算法运行中 (ArUco检测/fractal检测) + 已解锁升空 '
-            '+ 通信链路已开。按图像空间量 (对中/面积) 对准码下降并自动降落; '
-            '再点取消')
+            '先决: 算法既运, 机既升空, 链路既通。'
+            '依图像之量对码而降, 自落于地, 复点则罢')
         self.landing_img_act.toggled.connect(
             lambda checked: self._on_landing_mode_toggled(
                 config.LANDING_MODE_IMAGE))
         self.landing_pose_act, self.landing_pose_disp = make_action_pair(
             self.landing_menu, '3D 姿态',
-            '需先: 反控算法运行中 + 已解锁升空 + 通信链路已开 + 码边长准确 '
-            '(位姿尺度可信)。按码的 3D 位姿换算机体系米级误差: 水平 P 对中, '
-            '下降速度随离码高度调度, 近地自动切 AUTO.LAND; 再点取消')
+            '先决: 算法既运, 机既升空, 链路既通, 码长既准。'
+            '依码之三维位姿闭环而降, 临地自切 AUTO.LAND, 复点则罢')
         self.landing_pose_act.toggled.connect(
             lambda checked: self._on_landing_mode_toggled(
                 config.LANDING_MODE_POSE3D))
