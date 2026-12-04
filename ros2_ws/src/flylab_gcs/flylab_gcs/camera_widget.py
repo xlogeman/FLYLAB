@@ -29,8 +29,8 @@ from PyQt5.QtWidgets import (QFileDialog, QFrame, QGridLayout,
 
 from . import config
 from .panels import ui_style
-from .camera_grabber import (DEFAULT_CAMERAS, FILE_PREFIX, LOCAL_PREFIX,
-                           Grabber, probe_airsim_cameras)
+from .camera_grabber import (DEFAULT_CAMERAS, FILE_PREFIX, IMAGE_PREFIX,
+                           LOCAL_PREFIX, Grabber, probe_airsim_cameras)
 from .camera_sources import colorize_depth, list_local_cameras
 from .teleop_pad import VirtualJoystick
 from .video_label import VideoLabel
@@ -38,6 +38,9 @@ from .video_label import VideoLabel
 FILE_OPEN_ITEM = '打开视频文件...'
 VIDEO_FILTER = '视频 (*.mp4 *.avi *.mkv *.mov *.webm);;所有文件 (*)'
 FILE_SPEEDS = (0.5, 1.0, 2.0, 4.0)   # 播放倍速循环档位
+IMG_OPEN_ITEM = '打开图片文件...'
+IMAGE_FILTER = ('图片 (*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.webp);;'
+                '所有文件 (*)')
 
 
 class CameraViewWidget(QWidget):
@@ -57,6 +60,7 @@ class CameraViewWidget(QWidget):
         self.grabber.session_hook = self.session_reset.emit
         self.grabber.start()
         self._file_map = {}    # 显示名 -> 视频文件完整路径
+        self._image_map = {}   # 显示名 -> 静态图片完整路径 (image: 源)
         self._scanning = False
 
         # 输入源工具按钮 (VS Code 风格工具栏第一项): 点击弹出源菜单,
@@ -494,6 +498,8 @@ class CameraViewWidget(QWidget):
             return raw[len(LOCAL_PREFIX):]
         if raw.startswith(FILE_PREFIX):
             return os.path.basename(raw[len(FILE_PREFIX):])
+        if raw.startswith(IMAGE_PREFIX):
+            return os.path.basename(raw[len(IMAGE_PREFIX):])
         return raw
 
     def _rebuild_src_menu(self):
@@ -507,6 +513,7 @@ class CameraViewWidget(QWidget):
             self._airsim_cams,
             [f'{LOCAL_PREFIX}{d}' for d in self._local_cams],
             [f'{FILE_PREFIX}{p}' for p in self._file_map.values()],
+            [f'{IMAGE_PREFIX}{p}' for p in self._image_map.values()],
         )
         for group in groups:
             for raw in group:
@@ -516,6 +523,7 @@ class CameraViewWidget(QWidget):
             if group:
                 menu.addSeparator()
         menu.addAction(FILE_OPEN_ITEM)
+        menu.addAction(IMG_OPEN_ITEM)
         self._scan_local_cams()
         self._scan_airsim_cams()
 
@@ -623,6 +631,9 @@ class CameraViewWidget(QWidget):
             # 延迟 100ms 弹出, 避开 grab 释放窗口期。
             QTimer.singleShot(100, self._open_video_file)
             return
+        if act.text() == IMG_OPEN_ITEM:   # 同上: 延迟弹图片对话框
+            QTimer.singleShot(100, self._open_image_file)
+            return
         raw = act.data()
         if raw is None:
             return
@@ -639,6 +650,17 @@ class CameraViewWidget(QWidget):
             return
         self._file_map[f'{FILE_PREFIX}{os.path.basename(path)}'] = path
         self._apply_source(f'{FILE_PREFIX}{path}')
+
+    def _open_image_file(self):
+        """弹文件对话框登记静态图片源并切换 (image: 前缀, 供单图跑视觉
+        算法)。同 _open_video_file: 强制 Qt 自绘对话框 (见其注释)。"""
+        path, _ = QFileDialog.getOpenFileName(
+            self, '选择图片', os.path.expanduser('~'), IMAGE_FILTER,
+            options=QFileDialog.DontUseNativeDialog)
+        if not path:
+            return
+        self._image_map[f'{IMAGE_PREFIX}{os.path.basename(path)}'] = path
+        self._apply_source(f'{IMAGE_PREFIX}{path}')
 
     def _apply_source(self, raw):
         """用户手动选定源 (菜单/文件对话框): 记手动选源标志 (启动自动
@@ -718,7 +740,8 @@ class CameraViewWidget(QWidget):
             elif self._no_source:
                 self.video.set_waiting(
                     '没有视频源 (未发现 UE 相机 / 本机摄像头)')
-            elif not src.startswith((LOCAL_PREFIX, FILE_PREFIX)) \
+            elif not src.startswith((LOCAL_PREFIX, FILE_PREFIX,
+                                     IMAGE_PREFIX)) \
                     and not self.grabber.airsim_connected():
                 self.video.set_waiting(f'[{src}] AirSim 未连接')
             else:
@@ -726,6 +749,11 @@ class CameraViewWidget(QWidget):
             self.status.setText('')
             return
         self._no_source = False   # 帧已到来, "没有视频源" 提示自动失效
+        # 按钮文字跟随实际出图源: 启动时自动选源失败被定格为 "视频源: 无"
+        # (如 UE 后启动, 抓取线程保持默认源等到画面), 此处补同步
+        disp = f'视频源: {self._src_display(src)}'
+        if self.src_btn.text() != disp:
+            self.src_btn.setText(disp)
         arr, is_depth = frame
         if is_depth:
             arr = colorize_depth(arr)

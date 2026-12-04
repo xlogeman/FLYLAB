@@ -82,12 +82,14 @@ class LocalFileReader:
         self.speed = 1.0         # 播放倍速
         self.pos, self.total = 0.0, 0.0
         self.fps = 30.0
+        self._img = None         # 静态图片缓存 (read_image 打开一次复用)
 
     def close(self):
         """释放当前设备 (若有)。"""
         if self.cap is not None:
             self.cap.release()
             self.cap = self.dev = None
+        self._img = None
 
     def release(self):
         """释放设备 (须在抓取线程 join 之后调用)。"""
@@ -168,6 +170,28 @@ class LocalFileReader:
             return None
         self.pos = self.cap.get(cv2.CAP_PROP_POS_FRAMES)
         return frame
+
+    def read_image(self, path):
+        """读静态图片 (BGR): 打开一次缓存, 之后重复返回同一帧 —— 界面
+        画面持续有效, 显示帧转发让算法端能不断收到这张图。换源/切回
+        AirSim 时经 close() 清缓存重读。失败返回 None。"""
+        if cv2 is None:
+            self.log('未安装 OpenCV，无法打开图片')
+            time.sleep(5.0)
+            return None
+        if self.dev == path and self._img is not None:
+            return self._img       # 已缓存: 直接复用
+        self.close()
+        img = cv2.imread(path)
+        if img is None:
+            self.log(f'无法打开图片 {path}')
+            time.sleep(1.0)
+            return None
+        h, w = img.shape[:2]
+        self.log(f'已打开图片 {path} {w}x{h}')
+        self.dev = path            # 不开 VideoCapture, 仅记录当前源
+        self._img = img
+        return img
 
     def progress(self):
         """(当前帧, 总帧数, 是否暂停, 文件fps)；无已打开设备返回 None。"""

@@ -43,11 +43,13 @@ LOCAL_HZ = 30       # 本机摄像头拉取频率上限
 DEFAULT_CAMERA = 'front_cam'   # 兜底源: 自动选源未定/无源时抓取器继续等 AirSim
 LOCAL_PREFIX = 'local:'   # 本机摄像头在下拉框里的条目前缀, 如 local:/dev/video0
 FILE_PREFIX = 'file:'     # 视频文件源前缀, 如 file:/path/to/demo.mp4 (循环播放)
+IMAGE_PREFIX = 'image:'   # 静态图片源前缀, 如 image:/path/to/pic.jpg (低频重提交)
+IMAGE_RESUBMIT_INTERVAL = 1.0 / 30   # 静态图片重提交间隔 (30fps, 与图传一致)
 
 
 def _is_airsim_src(name):
-    """源名 -> 是否 AirSim 相机 (本机摄像头/视频文件无云台与 FOV)。"""
-    return not name.startswith((LOCAL_PREFIX, FILE_PREFIX))
+    """源名 -> 是否 AirSim 相机 (本机摄像头/视频/图片文件无云台与 FOV)。"""
+    return not name.startswith((LOCAL_PREFIX, FILE_PREFIX, IMAGE_PREFIX))
 
 
 def _to_np(data, dtype):
@@ -398,6 +400,14 @@ class Grabber(threading.Thread):
                 if arr is not None:
                     self._commit(arr, False, gen)
                 time.sleep(max(0.0, self.reader.interval - (time.monotonic() - t_start)))
+                continue
+            if cam.startswith(IMAGE_PREFIX):    # 静态图片: 低频重提交 (读一次缓存),
+                arr = self.reader.read_image(   # 让算法端持续收到这张图
+                    cam[len(IMAGE_PREFIX):])
+                if arr is not None:
+                    self._commit(arr, False, gen)
+                time.sleep(max(0.0, IMAGE_RESUBMIT_INTERVAL
+                               - (time.monotonic() - t_start)))
                 continue
             self.reader.close()                 # 切回 AirSim 相机时释放本机设备
             # AirSim 源的连接与拉取在 _airsim_fetch_* 线程, 这里只等待
