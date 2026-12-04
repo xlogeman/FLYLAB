@@ -43,6 +43,9 @@ DEFAULT_CAMERAS = ['left_cam', 'front_cam', 'right_cam', 'depth_cam']
 # 云台线程循环节拍: 摇杆步进/回中动画的推进频率 (下发频率仍由
 # GIMBAL_HOLD_HZ 节流; RPC 与拉图分离, 姿态跟随重下发不占抓取往返)
 GIMBAL_LOOP_HZ = 50
+# 相机真实 FOV 轮询周期 (秒): UE 侧机型热换装/配置改动原地重建相机,
+# RPC 连接不断 (连接纪元不触发), 只能靠周期比对 simGetCameraInfo 察觉
+FOV_POLL_INTERVAL = 1.0
 
 # 安装基准校验阈值 (连接纪元后判定相机是否被重建): 新采位姿与参照
 # (缓存基准 / 最近一次成功下发位姿) 姿态差 ≤2° 且位置差 ≤5cm 视为一致。
@@ -91,11 +94,12 @@ class GimbalController(threading.Thread):
         # 云台状态, 相机重建才复位回中; 裁决期间暂停下发 (见 _classify_epoch)
         self._epoch_pending = True
         self._epoch_retry_t = 0.0     # 裁决重试退避 (MountNotReady 时 1s 重试)
-        self._fov = None           # 全局视场角 (度): 所有相机共用
-        # (None=尚未采纳; 连接后查询相机真实 FOV 采纳, 见 _adopt_camera_fov)
-        self._fov_user = False     # 用户手动设定过 FOV (True=重连保留用户值)
+        self._fov = None           # 当前相机的视场角 (度)
+        # (None=尚未采纳; 每次接通画面/换源都查询相机真实 FOV 重采纳,
+        # 见 _adopt_camera_fov / on_connected / on_camera_changed)
         self._fov_dirty = False       # 视场角待下发/待采纳标记
         self._fov_adopt_t = 0.0       # 最近一次 FOV 采纳尝试时刻 (失败重试退避)
+        self._fov_poll_t = 0.0        # 最近一次 FOV 轮询时刻 (热换装检测)
         self._gimbal_anim = None   # 回中动画目标 (yaw, pitch), None=无动画
         self._anim_t_prev = 0.0
         # 摇杆连续转动: 当前角速度 (°/s) 与上次帧时刻 (None=未在转动)
@@ -131,11 +135,15 @@ class GimbalController(threading.Thread):
     def on_camera_changed(self, name, airsim_src):
         """源切换通知: 更新相机镜像并置双 dirty (切源后视角/视场已过时,
         下一拍立即补下发)。与原实现同语义: 帧提交前的视角状态先于
-        新源画面就绪。"""
+        新源画面就绪。
+        FOV 清空重采纳: 不同 AirSim 相机的 FOV 可能不同 (settings.json
+        按相机配置), 切回 AirSim 源后按新相机真实 FOV 采纳, 界面滑条
+        跟随画面刷新; 非 AirSim 源 run 循环跳过, 不触发查询。"""
         with self.lock:
             self._camera = name
             self._airsim_src = airsim_src
             self._gimbal_dirty = True
+            self._fov = None
             self._fov_dirty = True
 
     def set_connected(self, ok):
@@ -151,12 +159,12 @@ class GimbalController(threading.Thread):
         安装位 (画面突变)。故置 _epoch_pending, 由云台线程下一拍用相机
         位姿比对裁决 (_classify_epoch): 相机未重建则原样保留云台角/跟随/
         锚点并恢复下发, 判定重建才复位回中。
-        FOV 置 dirty 触发 _apply_fov —— 用户未动过滑杆时清空 _fov 走
-        查询相机真实 FOV 采纳路径 (机型切换重建 SimMode 后新相机 FOV
-        可能不同, 必须重采纳), 动过则保留用户值重下发; 算法节点启动即同步。"""
+        FOV 置 dirty 触发 _apply_fov —— 每次接通画面都清空 _fov 重采纳
+        相机真实 FOV (UE 重启/SimMode 重建后 FOV 可能被改, 滑条须跟随
+        画面刷新, 不保留旧值); 拖滑杆的新值仍即时生效 (set_fov)。算法
+        节点启动即同步。"""
         with self.lock:
-            if not self._fov_user:
-                self._fov = None
+            self._fov = None
             self._fov_dirty = True
             self._epoch_pending = True
 
@@ -337,8 +345,9 @@ class GimbalController(threading.Thread):
     # ---------- 视场角 (界面线程调用, 由云台线程经 RPC 写入相机) ----------
 
     def set_fov(self, deg):
-        """设置全局视场角 (度): 记忆 + 置 dirty, 下一拍下发到当前相机。
-        滑杆高频调用, 节流靠抓取帧率 (每拍最多一次 RPC)。"""
+        """设置当前相机视场角 (度): 记忆 + 置 dirty, 下一拍下发到当前相机。
+        滑杆高频调用, 节流靠抓取帧率 (每拍最多一次 RPC)。换源/重连后
+        会被重采纳覆盖 (滑条以相机真实 FOV 为准)。"""
         with self.lock:
             if not self._airsim_src:
                 return
@@ -347,17 +356,16 @@ class GimbalController(threading.Thread):
             if self._fov == deg:
                 return
             self._fov = deg
-            self._fov_user = True
             self._fov_dirty = True
 
     def get_fov(self):
-        """全局视场角 (度); 未调整过返回默认 (界面滑杆显示用)。
-        本机/视频文件源返回 None (界面置灰依据)。"""
+        """当前相机视场角 (度); 未采纳 (接通/换源后待查询) 返回 None ——
+        界面滑杆保持原值, 采纳后刷新为真实值, 不闪跳默认 90。
+        本机/图片/视频源返回 None (界面置灰依据)。"""
         with self.lock:
             if not self._airsim_src:
                 return None
-            return self._fov if self._fov is not None \
-                else config.GIMBAL_FOV_DEFAULT_DEG
+            return self._fov
 
     def get_fov_applied(self):
         """实际生效的全局视场角 (度); 用户从未调整过返回 None
@@ -732,9 +740,35 @@ class GimbalController(threading.Thread):
         finally:
             self._gimbal_dirty = False
 
+    @staticmethod
+    def _query_fov(client, cam):
+        """查询相机当前真实 FOV (度); 失败/越界返回 None。"""
+        try:
+            info = client.simGetCameraInfo(cam, VEHICLE)
+            fov = float(info['fov'] if isinstance(info, dict) else info.fov)
+        except Exception:
+            return None
+        return fov if 0.0 < fov <= 180.0 else None
+
+    def _poll_fov(self, client, cam):
+        """周期比对相机真实 FOV 与记忆值, 变化即采纳 (热换装检测):
+        UE 侧机型热换装原地重建相机且 FOV 可能不同, RPC 连接不断、
+        连接纪元不触发, 只能轮询 simGetCameraInfo 察觉 —— 滑条/算法
+        同步随画面实际 FOV 刷新。用户刚拖动 (dirty) 时跳过防竞态
+        (读到的还是下发前旧值, 会把用户新值改回去)。"""
+        fov = self._query_fov(client, cam)
+        if fov is None:
+            return
+        with self.lock:
+            if self._fov_dirty or self._fov == fov:
+                return
+            self._fov = fov
+        self.log(f'视场角: 检测到相机 {cam} FOV 变为 {fov:.0f}° '
+                 '(滑条/算法节点同步)')
+
     def _apply_fov(self, client, cam):
-        """把全局视场角经 simSetCameraFov 写入当前相机 (走云台专用 RPC)。
-        只在 dirty 时对齐一次, 不逐帧重发; 从未调过 (None) 则查询相机
+        """把当前相机的视场角经 simSetCameraFov 写入相机 (走云台专用 RPC)。
+        只在 dirty 时对齐一次, 不逐帧重发; 接通/换源后为 None 则查询相机
         真实 FOV 采纳为当前值 (见 _adopt_camera_fov), 不改动相机。"""
         with self.lock:
             fov = self._fov
@@ -756,18 +790,14 @@ class GimbalController(threading.Thread):
             raise   # _fov_dirty 保持 True, 云台线程重连后自动重试
 
     def _adopt_camera_fov(self, client, cam):
-        """从未调整过 FOV 时查询当前相机真实 FOV (settings.json 配置值)
-        采纳为当前值: 只读不改相机, 不落盘 (下次连接按当时真实值重取,
+        """接通画面/换源后查询当前相机真实 FOV (settings.json 配置值)
+        采纳为当前值: 只读不改相机, 不落盘 (下次接通按当时真实值重取,
         不拿旧值覆盖 settings.json 的改动)。采纳后 get_fov_applied 有值,
         视场角话题即发布, ArUco 等算法节点启动即同步, 无需先拖一次滑杆;
         界面滑杆也直接显示真实 FOV。"""
-        try:
-            info = client.simGetCameraInfo(cam, VEHICLE)
-            fov = float(info['fov'] if isinstance(info, dict) else info.fov)
-        except Exception as e:
-            self.log(f'视场角查询失败 ({cam}): {e}')
-            return
-        if not 0.0 < fov <= 180.0:
+        fov = self._query_fov(client, cam)
+        if fov is None:
+            self.log(f'视场角查询失败 ({cam})')
             return
         with self.lock:
             if self._fov is None:
@@ -830,6 +860,11 @@ class GimbalController(threading.Thread):
                 # 视场角: dirty 时按当前相机记忆值对齐一次
                 if self._fov_dirty:
                     self._apply_fov(client, cam)
+                # 视场角轮询: UE 侧热换装/配置改动原地重建相机且连接不断,
+                # 周期比对真实 FOV, 变化即采纳 (滑条/算法同步跟随画面)
+                if now - self._fov_poll_t >= FOV_POLL_INTERVAL:
+                    self._fov_poll_t = now
+                    self._poll_fov(client, cam)
                 time.sleep(max(0.0, 1.0 / GIMBAL_LOOP_HZ
                                - (time.monotonic() - t_start)))
             except Exception as e:

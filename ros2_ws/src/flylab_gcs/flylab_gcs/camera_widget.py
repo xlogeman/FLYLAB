@@ -305,8 +305,8 @@ class CameraViewWidget(QWidget):
         self.fov_slider.setToolTip(
             f'相机视场角 ({config.GIMBAL_FOV_MIN_DEG:.0f}~'
             f'{config.GIMBAL_FOV_MAX_DEG:.0f}°): 实时调整 UE 相机, '
-            '所有相机共用一个值, 重启/重连自动恢复; '
-            '未动过时保持 settings.json 原值')
+            '滑条初值/换源后自动对准该相机当前真实 FOV (settings.json '
+            '配置值); 拖动即时生效')
         self.fov_slider.valueChanged.connect(self._on_fov_slider)
         self.fov_value = QLabel()
         self.fov_value.setStyleSheet('color: #444; font-family: monospace;')
