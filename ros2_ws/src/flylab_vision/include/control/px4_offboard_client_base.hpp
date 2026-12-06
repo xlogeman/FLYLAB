@@ -47,6 +47,14 @@ public:
     double w = 1.0, x = 0.0, y = 0.0, z = 0.0;
   };
 
+  /// 速度快照, NED 语义 (z 下正)。MAVROS 侧由 ENU 速度换算, uXRCE 侧取
+  /// VehicleLocalPosition 的 vx/vy/vz; valid=false = 尚无 (新鲜) 速度数据
+  struct VelocityNED
+  {
+    bool valid = false;
+    double x = 0.0, y = 0.0, z = 0.0;
+  };
+
   virtual ~Px4OffboardClientBase() = default;
 
   // ---------------- 状态查询 ----------------
@@ -59,6 +67,7 @@ public:
   virtual std::string modeName() const = 0;
   virtual LocalPosNED localPosition() const = 0;
   virtual AttitudeNED attitudeNED() const = 0;
+  virtual VelocityNED velocityNED() const = 0;
 
   // ---------------- offboard 接管状态机 ----------------
   virtual void takeoverReset(const rclcpp::Time & now) = 0;

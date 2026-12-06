@@ -160,10 +160,19 @@ class TeleopPanelMixin:
 
     def _on_safety_toggle(self, on):
         """安全模式开关: 开启即启用 CBF 遥控安全滤波。
-        TODO(cbf): 对接 cbf_safety 滤波链路 —— 拉起 cbf_pc_selector +
-        composite_cbf 进程, 遥控量改道滤波器 (/flylab/teleop_cmd →
-        cmd_in → safe_cmd_twist → 下发), 失效时直通。当前仅记状态。"""
-        self.log.info(f'安全模式: {"开启 (CBF 接入待接, 暂不干预)" if on else "关闭"}')
+        滤波器本体已内嵌 teleop_node (composite_cbf/cbf_filter), 这里只负责:
+        发布 latched 开关 (/flylab/cbf_enable) + 拉起/回收障碍降采样节点
+        cbf_pc_selector。滤波失效 (点云超时/速度无效) 时节点端自动直通。"""
+        self.node.publish_cbf_enable(on)
+        if on:
+            if self.safety_proc.exited() is not None:
+                self.safety_proc.clear()
+            self.safety_proc.start(list(config.CBF_PC_SELECTOR_CMD),
+                                   capture_output=True)
+            self.log.info('安全模式: 开启 (CBF 防碰撞偏转生效, 障碍数据不可用时自动直通)')
+        else:
+            self.log.info('安全模式: 关闭 (指令直通)')
+            QTimer.singleShot(500, self.safety_proc.stop)   # 留订阅方收尾
 
     # ---------- 游戏手柄输入 (gamepad.py 线程 → 双摇杆联动) ----------
 

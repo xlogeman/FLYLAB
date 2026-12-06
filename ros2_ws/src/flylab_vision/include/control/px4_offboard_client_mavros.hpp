@@ -16,6 +16,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/twist_stamped.hpp>
 #include <mavros_msgs/msg/position_target.hpp>
 #include <mavros_msgs/msg/state.hpp>
 #include <mavros_msgs/srv/set_mode.hpp>
@@ -61,6 +62,16 @@ public:
         current_pose_ = *msg;
         got_pose_ = true;
         last_update_ = node_.now();
+      });
+    // 速度 (ENU local 系, m/s): CBF 安全滤波的机体速度来源; 1s 未更新视为
+    // 速度无效 (滤波器退化为指令直通, 见 teleop_node.applyTwist)。
+    // 注: mavros 2.x 无 ~/velocity, 只有 velocity_local (ENU) / velocity_body
+    vel_sub_ = node_.create_subscription<geometry_msgs::msg::TwistStamped>(
+      "/mavros/local_position/velocity_local", rclcpp::SensorDataQoS(),
+      [this](const geometry_msgs::msg::TwistStamped::SharedPtr msg) {
+        current_vel_ = *msg;
+        got_vel_ = true;
+        last_vel_time_ = node_.now();
       });
 
     set_mode_client_ = node_.create_client<mavros_msgs::srv::SetMode>("/mavros/set_mode");
@@ -111,6 +122,20 @@ public:
     a.z =  s * (q.w - q.z);
     a.valid = true;
     return a;
+  }
+
+  /// 速度 (ENU map 系 → NED 语义: x_NED = y_ENU, y_NED = x_ENU, z_NED = -z_ENU)
+  VelocityNED velocityNED() const override
+  {
+    VelocityNED v;
+    if (!got_vel_ || (node_.now() - last_vel_time_).seconds() > kVelFreshSec) {
+      return v;
+    }
+    v.valid = true;
+    v.x = current_vel_.twist.linear.y;
+    v.y = current_vel_.twist.linear.x;
+    v.z = -current_vel_.twist.linear.z;
+    return v;
   }
 
   // ---------------- 控制指令 ----------------
@@ -224,6 +249,7 @@ public:
   }
 
 private:
+  static constexpr double kVelFreshSec = 1.0;   // 速度数据新鲜度上限 (过期判无效)
   /// 模式切换: /mavros/set_mode 服务 (custom_mode 字符串, 与 tracker_mavros 一致)
   void requestMode(const std::string & mode)
   {
@@ -265,14 +291,18 @@ private:
   rclcpp::Publisher<mavros_msgs::msg::PositionTarget>::SharedPtr setpoint_pub_;
   rclcpp::Subscription<mavros_msgs::msg::State>::SharedPtr state_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
+  rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr vel_sub_;
   rclcpp::Client<mavros_msgs::srv::SetMode>::SharedPtr set_mode_client_;
 
   mavros_msgs::msg::State state_;
   geometry_msgs::msg::PoseStamped current_pose_;   // 当前位置 (ENU)
+  geometry_msgs::msg::TwistStamped current_vel_;   // 当前速度 (ENU map 系)
   std::string last_mode_;
   bool got_status_ = false;
   bool got_pose_ = false;
+  bool got_vel_ = false;
   rclcpp::Time last_update_{0, 0, RCL_ROS_TIME};   // state/pose 任一到达即刷新 (断链判定)
+  rclcpp::Time last_vel_time_{0, 0, RCL_ROS_TIME}; // 速度新鲜度判定
 
   // 接管状态机
   rclcpp::Time takeover_start_{0, 0, RCL_ROS_TIME};

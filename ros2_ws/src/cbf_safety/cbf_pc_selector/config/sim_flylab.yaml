@@ -1,0 +1,33 @@
+# flylab 仿真 (AirSim) 专用降采样配置 —— 供地面站"安全模式"经
+# commands.CBF_PC_SELECTOR_CMD 拉起。CBF 滤波器本体内嵌 teleop_node,
+# 本节点只把 /airsim/lidar/points_raw 压缩成 ~k 级障碍点云。
+#
+# 坐标系: points_raw 为传感器局部 NED (x 前 y 右 z 下, FRD 语义, 与
+# teleop_node 的 CBF 输入约定一致); frame_body == frame == lidar_ned
+# → TF 恒等变换, 不依赖 TF 树。降采样按方位角/俯仰角分 bin, 极角映射
+# 自洽 (z 轴符号进出一致), NED 点云直进直出。
+#
+# 视场对齐 Windows 端 settings.json 的 Lidar1 (RaycastLidar, SensorType 12):
+# HorizontalFOV 0~360 全向, VerticalFOVUpper=52 / VerticalFOVLower=-7。
+# UE 侧射线 pitch 为正朝下 (FRD), 点云 z 下正 → 俯仰实际覆盖
+# [-7°, +52°] (下正), 按此填 elevation_range (bin 只影响量化精度,
+# 输出为原始 NED 三维点)。
+cbf_pc_selector:
+    ros__parameters:
+        frame_body: lidar_ned
+        frame_mavros: ""   # 置空 = 不发布 mavros 侧点云
+        sensors:
+            0:  # 自研碰撞射线雷达 (SensorType 12)
+                topic: /airsim/lidar/points_raw
+                frame: lidar_ned
+                bins_w: 48
+                bins_h: 12
+                percentile: 20  # [%] 每 bin 取分位值 (取小值 = 贴近最近障碍)
+                min_per_bin: 0
+                min_range: 0.5  # [m] 机体尺寸余量
+                max_range: 15.0  # [m] (雷达 Range=40, CBF 只需近场)
+                is_pointcloud: true
+                is_polar: true
+                azimuth_range: [-180.0, 180.0]  # [deg]
+                elevation_range: [-7.0, 52.0]  # [deg] 下正, 对齐 Lidar1 VFOV
+                nb_pts: 65536  # 仅预分配用

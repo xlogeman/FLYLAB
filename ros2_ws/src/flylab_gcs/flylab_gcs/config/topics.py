@@ -99,3 +99,6 @@ TRACK_DIST_TOPIC = '/flylab/track_dist'
 # linear.z=升降(升+) angular.z=偏航(左转+)；teleop_node 换算成机体系 FRD 速度
 TELEOP_CMD_TOPIC = '/flylab/teleop_cmd'
 TELEOP_STATUS_TOPIC = '/flylab/teleop_status'
+# CBF 安全滤波开关 (latched Bool): teleop_panel"安全模式"按钮下发,
+# teleop_node 内嵌 CbfSafetyFilter 收 True 即对速度指令做防碰撞偏转
+CBF_ENABLE_TOPIC = '/flylab/cbf_enable'

@@ -108,6 +108,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.flight_proc = ManagedProcess(self.log, '飞行链路', on_line=proc_line)  # ros2 launch 整链路
         self.land_proc = ManagedProcess(self.log, '降落节点', on_line=proc_line)
         self.teleop_proc = ManagedProcess(self.log, '遥控节点', on_line=proc_line)
+        self.safety_proc = ManagedProcess(self.log, 'CBF 点云降采样', on_line=proc_line)
 
         # 飞行控制: 独立 RPC 会话 (与相机抓取互不拖累)
         self.veh_ctrl = VehicleController(self.log, host, config.AIRSIM_RPC_PORT)
@@ -402,6 +403,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
             lambda: self.node.publish_cmd(config.TELEOP_STOP_CMD)
                 if self.teleop_act.isChecked() else None,
             self.teleop_proc.stop,
+            self.safety_proc.stop,
             self._stop_px4,
             lambda: [self._stop_link(k) for k in list(self.link_procs)],
             self.veh_ctrl.stop,

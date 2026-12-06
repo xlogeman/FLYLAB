@@ -120,7 +120,10 @@ public:
       });
     position_sub_ = node_.create_subscription<px4_msgs::msg::VehicleLocalPosition>(
       "/fmu/out/vehicle_local_position", fmu_qos,
-      [this](const px4_msgs::msg::VehicleLocalPosition::SharedPtr msg) {position_ = *msg;});
+      [this](const px4_msgs::msg::VehicleLocalPosition::SharedPtr msg) {
+        position_ = *msg;
+        last_pos_time_ = node_.now();
+      });
     attitude_sub_ = node_.create_subscription<px4_msgs::msg::VehicleAttitude>(
       "/fmu/out/vehicle_attitude", fmu_qos,
       [this](const px4_msgs::msg::VehicleAttitude::SharedPtr msg) {
@@ -196,6 +199,20 @@ public:
     a.z = -attitude_.q[3];
     a.valid = true;
     return a;
+  }
+
+  /// 速度 (VehicleLocalPosition vx/vy/vz 即 NED 语义, z 下正)
+  VelocityNED velocityNED() const override
+  {
+    VelocityNED v;
+    if ((node_.now() - last_pos_time_).seconds() > kVelFreshSec) {
+      return v;
+    }
+    v.valid = true;
+    v.x = position_.vx;
+    v.y = position_.vy;
+    v.z = position_.vz;
+    return v;
   }
 
   // ---------------- 控制指令 ----------------
@@ -309,6 +326,7 @@ public:
   }
 
 private:
+  static constexpr double kVelFreshSec = 1.0;   // 位置/速度数据新鲜度上限
   static uint64_t timestamp_now()
   {
     return static_cast<uint64_t>(rclcpp::Clock(RCL_SYSTEM_TIME).now().nanoseconds() / 1000);
@@ -344,6 +362,7 @@ private:
   uint8_t last_nav_state_ = 255;    // 模式切换日志用
   bool last_failsafe_ = false;      // failsafe 告警用
   rclcpp::Time last_status_time_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_pos_time_{0, 0, RCL_ROS_TIME};   // 速度新鲜度判定
 
   // 接管状态机
   rclcpp::Time takeover_start_{0, 0, RCL_ROS_TIME};

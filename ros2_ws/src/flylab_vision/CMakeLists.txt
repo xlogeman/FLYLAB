@@ -17,6 +17,9 @@ find_package(px4_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(mavros_msgs REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs aruco calib3d dnn)
+find_package(nav_msgs REQUIRED)
+find_package(Eigen3 REQUIRED)
+find_package(composite_cbf REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 
 # ---------- onnxruntime (第三方预编译包, yolo 推理后端) ----------
@@ -121,9 +124,12 @@ ament_target_dependencies(
   marker_landing_node rclcpp sensor_msgs std_msgs px4_msgs geometry_msgs mavros_msgs)
 
 # ---------- ROS2 节点: 手动遥控 (方向键 → offboard 速度+偏航角速率) ----------
+# 内嵌 CBF 安全滤波 (composite_cbf/cbf_filter, 见 teleop_node.cpp 头注):
+# 安全模式开启时对摇杆速度指令做防碰撞偏转
 add_executable(teleop_node src/teleop/teleop_node.cpp)
-target_link_libraries(teleop_node vision_common)
-ament_target_dependencies(teleop_node rclcpp std_msgs px4_msgs geometry_msgs mavros_msgs)
+target_link_libraries(teleop_node vision_common composite_cbf::cbf_filter)
+target_include_directories(teleop_node SYSTEM PRIVATE ${EIGEN3_INCLUDE_DIR})
+ament_target_dependencies(teleop_node rclcpp std_msgs px4_msgs geometry_msgs mavros_msgs sensor_msgs nav_msgs)
 
 # WiLoR 模型 (models/hand/): 只装 detector.onnx + wilor_fp16_dyn.onnx
 # (动态 batch 版, 默认; 旧静态 wilor_fp16.onnx 保留可经参数回退), 共 ~2.5GB;

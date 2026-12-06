@@ -54,6 +54,13 @@ TELEOP_CMD = ['ros2', 'run', 'flylab_vision', 'teleop_node',
               '-p', 'v_z:=3.0',            # 升降速度上限 m/s (默认2.0; 飞控按 MPC_Z_VEL_MAX_UP/DN 二次夹紧)
               '-p', f'yaw_rate_deg:={TELEOP_YAW_RATE_DEG_S}']  # 与 gimbal.TELEOP_YAW_RATE_DEG_S 同源
 
+# ---------- CBF 安全滤波 (安全模式按钮拉起, 遥控速度指令防碰撞偏转) ----------
+# cbf_safety.launch: airsim_lidar + cbf_pc_selector —— 遥控接管会退出飞行
+# 链路 (雷达采集在链路里), 故雷达采集并入本链路, 纯遥控时点云不断流。
+# CBF 滤波器本体已内嵌 teleop_node, 无需独立进程。
+# 配置 sim_flylab.yaml: 雷达话题/视场角, 已对齐 UE 端 Lidar1 (VFOV -7~+52)
+CBF_PC_SELECTOR_CMD = ['ros2', 'launch', 'cbf_pc_selector', 'cbf_safety.launch.py']
+
 # ---------- 通信链路 (地面站一键拉起) ----------
 # uXRCE-DDS: PX4 ↔ ROS2 直连桥, UDP 8888, 供 tracker:=uxrce / marker_landing 链路
 UXRCE_CMD = ['MicroXRCEAgent', 'udp4', '-p', '8888']

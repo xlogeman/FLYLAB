@@ -242,6 +242,11 @@ class GroundStationNode(Node):
         self.create_subscription(
             String, config.TELEOP_STATUS_TOPIC, self._teleop_status_cb, 10)
 
+        # CBF 安全滤波开关 (latched): 安全模式按钮下发, teleop_node 订阅;
+        # latched 保证后启动的遥控节点一接入即拿到当前开关状态
+        self.cbf_enable_pub = self.create_publisher(
+            Bool, config.CBF_ENABLE_TOPIC, LATCHED_QOS)
+
         # 航向跟随的算法通道 (反控算法控制云台 + 机头跟随, 通道约定见
         # config): offboard 单写者原则下, 反控期间的偏航指令由算法节点
         # 自己注入, 地面站只提供师资与云台控制权。抓取器在界面侧构造,
@@ -364,6 +369,13 @@ class GroundStationNode(Node):
     def get_teleop_status(self):
         """返回 (最新遥控状态, 事件序号); 序号变化 = 有新状态事件。"""
         return self._teleop_status, self._teleop_status_seq
+
+    def publish_cbf_enable(self, on):
+        """发布 CBF 安全滤波开关 (latched Bool): True=遥控指令防碰撞偏转。
+        teleop_node 收 True 才启用内嵌滤波, 点云/速度数据不可用时自动直通。"""
+        m = Bool()
+        m.data = bool(on)
+        self.cbf_enable_pub.publish(m)
 
     # ---------- 航向跟随的算法通道 ----------
 
