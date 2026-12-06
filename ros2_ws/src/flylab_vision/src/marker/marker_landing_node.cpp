@@ -73,7 +73,7 @@
 #include "common/image_utils.hpp"
 #include "common/gcs_topics.hpp"
 #include "control/common/gimbal_follow.hpp"
-#include "control/px4_offboard_client.hpp"
+#include "offboard/px4_offboard_client.hpp"
 
 namespace flylab_vision
 {

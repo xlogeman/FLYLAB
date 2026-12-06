@@ -17,7 +17,7 @@
 #include <std_msgs/msg/string.hpp>
 
 #include "control/common/gimbal_follow.hpp"
-#include "control/px4_offboard_client.hpp"
+#include "offboard/px4_offboard_client.hpp"
 #include "control/track/guidance_math.hpp"
 
 namespace flylab_vision

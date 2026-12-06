@@ -44,7 +44,7 @@
 #include <std_msgs/msg/string.hpp>
 
 #include "composite_cbf/CbfSafetyFilter.hpp"
-#include "control/px4_offboard_client.hpp"
+#include "offboard/px4_offboard_client.hpp"
 #include "common/gcs_topics.hpp"
 
 namespace flylab_vision
