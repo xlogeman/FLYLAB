@@ -23,6 +23,8 @@
 #include <tf2/LinearMath/Matrix3x3.h>
 #include <tf2/LinearMath/Vector3.h>
 
+#include "../common/coord_frames.hpp"
+
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -213,8 +215,8 @@ private:
             // 传感器系 (NED) -> 机体系 (NED): 挂载外参
             const tf2::Vector3 p_body_ned = tf2::Matrix3x3(q_mount_) * p_sensor +
                 tf2::Vector3(mount_x_, mount_y_, mount_z_);
-            // 机体系 NED -> FLU: (X,Y,Z)_flu = (X_ned, -Y_ned, -Z_ned)
-            const tf2::Vector3 p_body_flu(p_body_ned.x(), -p_body_ned.y(), -p_body_ned.z());
+            // 机体系 NED -> FLU
+            const tf2::Vector3 p_body_flu = flylab::frames::vec_frd_to_flu(p_body_ned);
 
             // 机体 -> world: 默认帧位姿; 开启去畸变时按每点捕获时刻插值位姿
             tf2::Vector3 p_w;

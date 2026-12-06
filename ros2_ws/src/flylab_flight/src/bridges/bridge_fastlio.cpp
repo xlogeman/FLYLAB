@@ -14,6 +14,7 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2/LinearMath/Matrix3x3.h>
+#include "../common/coord_frames.hpp"
 #include <tf2_ros/static_transform_broadcaster.h>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 
@@ -60,14 +61,12 @@ private:
         t.transform.translation.y = -mount_y_;
         t.transform.translation.z = -mount_z_;
 
-        // 旋转: R_flu = M * R_ned * M^T, M = diag(1,-1,-1)
+        // 旋转: R_flu = M * R_ned * M^T, M = diag(1,-1,-1) (公共换算见 coord_frames.hpp)
         tf2::Quaternion q_ned;
         q_ned.setRPY(mount_roll_ * M_PI / 180.0,
                      mount_pitch_ * M_PI / 180.0,
                      mount_yaw_ * M_PI / 180.0);
-        tf2::Matrix3x3 r_ned(q_ned);
-        tf2::Matrix3x3 m(1, 0, 0, 0, -1, 0, 0, 0, -1);
-        tf2::Matrix3x3 r_flu = m * r_ned * m.transpose();
+        const tf2::Matrix3x3 r_flu = flylab::frames::rot_frd_to_flu(tf2::Matrix3x3(q_ned));
         double roll, pitch, yaw;
         r_flu.getRPY(roll, pitch, yaw);
         tf2::Quaternion q_flu;

@@ -163,7 +163,6 @@ class TeleopPanelMixin:
         TODO(cbf): 对接 cbf_safety 滤波链路 —— 拉起 cbf_pc_selector +
         composite_cbf 进程, 遥控量改道滤波器 (/flylab/teleop_cmd →
         cmd_in → safe_cmd_twist → 下发), 失效时直通。当前仅记状态。"""
-        self._safety_btn.setText('安全模式' if on else '安全模式')
         self.log.info(f'安全模式: {"开启 (CBF 接入待接, 暂不干预)" if on else "关闭"}')
 
     # ---------- 游戏手柄输入 (gamepad.py 线程 → 双摇杆联动) ----------

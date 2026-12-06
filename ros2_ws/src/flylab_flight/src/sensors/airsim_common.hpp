@@ -1,7 +1,9 @@
 // airsim_common.hpp —— AirSim 直连传感器节点公共设施
 //
 // 内容: RPC 客户端样板 (StrictMode/rpclib 头文件顺序敏感)、连接辅助、
-//       仿真时钟 -> ROS 时钟映射 (SimClockSync)、NED/FRD <-> ENU/FLU 四元数换算。
+//       仿真时钟 -> ROS 时钟映射 (SimClockSync)。
+//       NED/FRD <-> ENU/FLU 坐标换算在 common/coord_frames.hpp (纯 tf2,
+//       桥接节点等无 AirSim 依赖的代码也使用)。
 // 所有 airsim_* 传感器节点 (src/sensors/) 共用;
 // 桥接节点 (src/bridges/) 是纯 ROS 节点, 不依赖 AirSim 库, 不使用本头文件。
 #pragma once
@@ -25,7 +27,11 @@ STRICT_MODE_OFF
 #include "vehicles/multirotor/api/MultirotorRpcLibClient.hpp"
 STRICT_MODE_ON
 
+#include "../common/coord_frames.hpp"
+
 namespace flylab {
+
+using frames::quat_nedfrd_to_enuflu;   // 坐标换算统一收拢在 common/coord_frames.hpp
 
 using AirSimClient = msr::airlib::MultirotorRpcLibClient;
 
@@ -103,29 +109,5 @@ private:
     bool calibrated_ = false;
     bool locked_ = false;
 };
-
-// =========================================================================
-// 坐标系换算四元数 (AirSim 原生 NED/FRD -> ROS 标准 ENU/FLU)
-//
-// 绝对姿态: q_enu_flu = q_ned_to_enu * q_raw * q_frd_to_flu
-//   (左乘参考系旋转, 右乘机体系旋转)
-// 相对量 (机体分量 FRD->FLU): x 不变, y/z 取反
-// 位置 (NED->ENU): (X,Y,Z)_enu = (Y,X,-Z)_ned
-// =========================================================================
-inline tf2::Quaternion q_ned_to_enu() {
-    tf2::Quaternion q;
-    q.setRPY(M_PI, 0, M_PI / 2.0);
-    return q;
-}
-
-inline tf2::Quaternion q_frd_to_flu() {
-    tf2::Quaternion q;
-    q.setRPY(M_PI, 0, 0);
-    return q;
-}
-
-inline tf2::Quaternion quat_nedfrd_to_enuflu(const tf2::Quaternion& q_raw) {
-    return q_ned_to_enu() * q_raw * q_frd_to_flu();
-}
 
 }  // namespace flylab
