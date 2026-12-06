@@ -76,10 +76,21 @@ class TeleopPanelMixin:
         self._gamepad_btn = QPushButton('手柄控制')
         self._gamepad_btn.setCheckable(True)
         self._gamepad_btn.setToolTip('以手柄之双杆驭屏上摇杆')
+        self._gamepad_btn.setStyleSheet(
+            'QPushButton:checked { background-color: #2d8a3e; color: white; }')
         self._gamepad_status = QLabel('未检测手柄')
         self._gamepad_status.setStyleSheet('color: #888; font-size: 11px;')
         gp_row.addWidget(self._gamepad_btn)
         gp_row.addWidget(self._gamepad_status, 1)
+        # 安全模式: 勾选启用 CBF 安全滤波 (cbf_safety 包), 滤波节点截断
+        # 险向遥控量再下发; 滤波器与遥控链路的对接尚未完成, 先置界面开关
+        self._safety_btn = QPushButton('安全模式')
+        self._safety_btn.setCheckable(True)
+        self._safety_btn.setToolTip('启则 CBF 滤遥控之险向, 未接滤波器暂为虚设')
+        self._safety_btn.setStyleSheet(
+            'QPushButton:checked { background-color: #2d8a3e; color: white; }')
+        self._safety_btn.toggled.connect(self._on_safety_toggle)
+        gp_row.addWidget(self._safety_btn)
         lay.addLayout(gp_row)
         self._gamepad = GamepadReader()
         self._gamepad.stick.connect(self._on_gamepad_stick)
@@ -144,6 +155,16 @@ class TeleopPanelMixin:
         for key in self._teleop_axes:
             self._teleop_axes[key] = 0.0
         self.node.publish_teleop_twist(0.0, 0.0, 0.0, 0.0)
+
+    # ---------- 安全模式 (CBF 滤波开关) ----------
+
+    def _on_safety_toggle(self, on):
+        """安全模式开关: 开启即启用 CBF 遥控安全滤波。
+        TODO(cbf): 对接 cbf_safety 滤波链路 —— 拉起 cbf_pc_selector +
+        composite_cbf 进程, 遥控量改道滤波器 (/flylab/teleop_cmd →
+        cmd_in → safe_cmd_twist → 下发), 失效时直通。当前仅记状态。"""
+        self._safety_btn.setText('安全模式' if on else '安全模式')
+        self.log.info(f'安全模式: {"开启 (CBF 接入待接, 暂不干预)" if on else "关闭"}')
 
     # ---------- 游戏手柄输入 (gamepad.py 线程 → 双摇杆联动) ----------
 
