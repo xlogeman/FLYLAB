@@ -247,6 +247,12 @@ class GroundStationNode(Node):
         self.cbf_enable_pub = self.create_publisher(
             Bool, config.CBF_ENABLE_TOPIC, LATCHED_QOS)
 
+        # 遥控速度上限 (latched Float64MultiArray [v_xy, v_z]): 限速滑杆
+        # 下发, teleop_node 收到即改写摇杆拉满时的换算上限; latched 保证
+        # 后启动的遥控节点一接入即拿到当前滑杆值
+        self.teleop_v_limit_pub = self.create_publisher(
+            Float64MultiArray, config.TELEOP_V_LIMIT_TOPIC, LATCHED_QOS)
+
         # 航向跟随的算法通道 (反控算法控制云台 + 机头跟随, 通道约定见
         # config): offboard 单写者原则下, 反控期间的偏航指令由算法节点
         # 自己注入, 地面站只提供师资与云台控制权。抓取器在界面侧构造,
@@ -376,6 +382,14 @@ class GroundStationNode(Node):
         m = Bool()
         m.data = bool(on)
         self.cbf_enable_pub.publish(m)
+
+    def publish_teleop_v_limit(self, v_xy, v_z):
+        """发布遥控速度上限 (latched Float64MultiArray [v_xy, v_z], m/s):
+        teleop_panel 限速滑杆拖动时下发, teleop_node 改写摇杆拉满时的
+        换算上限。"""
+        m = Float64MultiArray()
+        m.data = [float(v_xy), float(v_z)]
+        self.teleop_v_limit_pub.publish(m)
 
     # ---------- 航向跟随的算法通道 ----------
 

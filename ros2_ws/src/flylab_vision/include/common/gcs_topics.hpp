@@ -54,6 +54,7 @@ constexpr const char * TRACK_STATUS_TOPIC = "/flylab/track_status";         // �
 // ---------- 手动遥控 ----------
 constexpr const char * TELEOP_CMD_TOPIC = "/flylab/teleop_cmd";             // 归一化遥控量 (Twist, -1..1)
 constexpr const char * TELEOP_STATUS_TOPIC = "/flylab/teleop_status";       // 遥控状态回传
+constexpr const char * TELEOP_V_LIMIT_TOPIC = "/flylab/teleop_v_limit";     // 遥控速度上限 [v_xy, v_z] (m/s, latched)
 constexpr const char * CBF_ENABLE_TOPIC = "/flylab/cbf_enable";             // CBF 安全滤波开关 (Bool, latched)
 constexpr const char * CBF_OBSTACLE_TOPIC = "/cbf_pc_selector/output_pc";   // CBF 障碍降采样点云 (机体系)
 

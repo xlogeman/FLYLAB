@@ -14,7 +14,7 @@ offboard 接管之二 (与视觉反控互斥, 门控表在 landing_panel.py):
 """
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import QGroupBox, QHBoxLayout, QLabel, QPushButton, \
-    QVBoxLayout
+    QSlider, QVBoxLayout
 
 from .. import config
 from ..gamepad import GamepadReader
@@ -70,6 +70,56 @@ class TeleopPanelMixin:
         pads.addWidget(g_l)
         pads.addWidget(g_r)
         lay.addLayout(pads)
+        # 限速滑杆: 摇杆拉到底时的最大速度 (latched 同步给 teleop_node,
+        # 接管前后随时可调; 拖动即下发, 后启动的节点一接入拿到当前值)。
+        # 平移/升降两条滑杆同行并排
+
+        def limit_slider(label, vmin, vmax, step, default):
+            """限速滑杆 (标签+滑杆+读数, 不负责排版): 拖动即按
+            [v_xy, v_z] 约定下发对应分量。"""
+            name = QLabel(label)
+            name.setStyleSheet('font-size: 11px;')
+            s = QSlider(Qt.Horizontal)
+            s.setRange(int(round(vmin * 10)), int(round(vmax * 10)))
+            s.setSingleStep(int(round(step * 10)))
+            s.setPageStep(int(round(step * 10)))
+            s.setValue(int(round(default * 10)))
+            val = QLabel(f'{default:.1f} m/s')
+            val.setStyleSheet('font-size: 11px; color: #2d8a3e; min-width: 62px;')
+
+            def on_change(v):
+                val.setText(f'{v / 10.0:.1f} m/s')
+
+            s.valueChanged.connect(on_change)
+            return s, name, val
+
+        lim_row = QHBoxLayout()
+        for label, vmin, vmax, attr in (
+                ('平移限速', config.TELEOP_V_XY_MIN, config.TELEOP_V_XY_MAX,
+                 '_teleop_v_xy_slider'),
+                ('升降限速', config.TELEOP_V_Z_MIN, config.TELEOP_V_Z_MAX,
+                 '_teleop_v_z_slider')):
+            s, name, val = limit_slider(
+                label, vmin, vmax, config.TELEOP_V_STEP,
+                config.TELEOP_V_XY_DEFAULT if attr == '_teleop_v_xy_slider'
+                else config.TELEOP_V_Z_DEFAULT)
+            setattr(self, attr, s)
+            lim_row.addWidget(name)
+            lim_row.addWidget(s, 1)
+            lim_row.addWidget(val)
+        lay.addLayout(lim_row)
+        # 拖动即发布 (松手也发一次收尾); 值域钳制在节点侧再做一层
+        self._teleop_v_xy_slider.sliderMoved.connect(
+            lambda v: self.node.publish_teleop_v_limit(
+                v / 10.0, self._teleop_v_z_slider.value() / 10.0))
+        self._teleop_v_z_slider.sliderMoved.connect(
+            lambda v: self.node.publish_teleop_v_limit(
+                self._teleop_v_xy_slider.value() / 10.0, v / 10.0))
+        self._teleop_v_xy_slider.sliderReleased.connect(self._publish_v_limit)
+        self._teleop_v_z_slider.sliderReleased.connect(self._publish_v_limit)
+        # 启动即发布当前滑杆值 (latched): 后启动的遥控节点一接入即生效,
+        # 不必等用户拖动 —— 覆盖节点参数默认值, 界面所见即节点所用
+        QTimer.singleShot(0, self._publish_v_limit)
         # 游戏手柄接管: 打开后手柄双摇杆驱动界面摇杆 (画面旋钮联动, 与鼠标
         # 拖动同一条下发链路), 可直观看操控力度; 与鼠标拖动互抢, 后动者生效
         gp_row = QHBoxLayout()
@@ -145,6 +195,12 @@ class TeleopPanelMixin:
         a, f = self._teleop_axes, self._follow_cmd
         w = max(-1.0, min(1.0, a['w'] + f))
         self.node.publish_teleop_twist(a['x'], a['y'], a['z'], w)
+
+    def _publish_v_limit(self):
+        """按滑杆当前值下发速度上限 ([v_xy, v_z], m/s, latched)。"""
+        self.node.publish_teleop_v_limit(
+            self._teleop_v_xy_slider.value() / 10.0,
+            self._teleop_v_z_slider.value() / 10.0)
 
     def _teleop_clear_axes(self):
         """界面侧全部回中 (交还/复位时调用), 防止残留遥控量。

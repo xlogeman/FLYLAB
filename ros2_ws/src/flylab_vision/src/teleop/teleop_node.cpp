@@ -13,7 +13,9 @@
 /// 安全防御: 上锁 / AUTO.LAND 接管 / 飞控数据断流 → 立即交还控制权。
 /// 使用前提: 已解锁升空 (地面 unarmed 状态 offboard 无法起飞)。
 /// 运行: ros2 run flylab_vision teleop_node --ros-args -p link:=mavros|uxrce
-///       -p v_xy:=5.0 -p v_z:=2.0 -p yaw_rate_deg:=30.0
+///       -p v_xy:=10.0 -p v_z:=2.0 -p yaw_rate_deg:=30.0
+///       (v_xy/v_z 仅作初始默认, 运行时由地面站限速滑杆经
+///       /flylab/teleop_v_limit 覆盖)
 ///
 /// CBF 安全滤波 (方案 B: 速度层指令偏转, 滤波器内嵌不走话题链):
 ///   composite_cbf 的 CbfSafetyFilter (纯 Eigen 库, 输入输出均为机体系加速度
@@ -41,6 +43,7 @@
 #include <geometry_msgs/msg/twist.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/float64_multi_array.hpp>
 #include <std_msgs/msg/string.hpp>
 
 #include "composite_cbf/CbfSafetyFilter.hpp"
@@ -72,8 +75,10 @@ public:
       declare_parameter<std::string>("teleop_cmd_topic", topics::TELEOP_CMD_TOPIC);
     const auto status_topic =
       declare_parameter<std::string>("status_topic", topics::TELEOP_STATUS_TOPIC);
+    const auto v_limit_topic =
+      declare_parameter<std::string>("v_limit_topic", topics::TELEOP_V_LIMIT_TOPIC);
     link_ = declare_parameter<std::string>("link", "mavros");
-    v_xy_ = declare_parameter<double>("v_xy", 5.0);                   // 平移速度上限 (m/s)
+    v_xy_ = declare_parameter<double>("v_xy", 10.0);                  // 平移速度上限 (m/s)
     v_z_ = declare_parameter<double>("v_z", 2.0);                     // 升降速度上限 (m/s)
     yaw_rate_rad_ = declare_parameter<double>("yaw_rate_deg", 30.0) * M_PI / 180.0;
     link_fresh_timeout_ = declare_parameter<double>("link_fresh_timeout", 1.0);
@@ -141,6 +146,26 @@ public:
     twist_sub_ = create_subscription<geometry_msgs::msg::Twist>(
       twist_topic, 10,
       [this](const geometry_msgs::msg::Twist::SharedPtr msg) {twist_ = *msg;});
+    // 速度上限运行时同步 (latched Float64MultiArray [v_xy, v_z], m/s):
+    // 地面站右栏限速滑杆下发, 收到即改写换算上限 (夹紧防越界; 后启动的
+    // 遥控节点一接入即拿到地面站当前滑杆值)。变化时节流打印, ENGAGED 中
+    // 改动即时生效 —— 下一 tick 摇杆量即按新上限换算
+    v_limit_sub_ = create_subscription<std_msgs::msg::Float64MultiArray>(
+      v_limit_topic, rclcpp::QoS(1).reliable().transient_local(),
+      [this](const std_msgs::msg::Float64MultiArray::SharedPtr msg) {
+        if (msg->data.size() < 2) {
+          RCLCPP_WARN(get_logger(), "速度上限消息格式错误 (期望 [v_xy, v_z])");
+          return;
+        }
+        const double v_xy = std::clamp(msg->data[0], 5.0, 15.0);
+        const double v_z = std::clamp(msg->data[1], 1.0, 5.0);
+        if (v_xy == v_xy_ && v_z == v_z_) {
+          return;
+        }
+        v_xy_ = v_xy;
+        v_z_ = v_z;
+        RCLCPP_INFO(get_logger(), "速度上限更新: v_xy=%.1f v_z=%.1f m/s", v_xy_, v_z_);
+      });
     status_pub_ = create_publisher<std_msgs::msg::String>(status_topic, 10);
 
     timer_ = create_wall_timer(std::chrono::milliseconds(100), [this] {tick();});
@@ -408,6 +433,7 @@ private:
   std::unique_ptr<Px4OffboardClientBase> client_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr cmd_sub_;
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr twist_sub_;
+  rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr v_limit_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr cbf_enable_sub_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr obstacle_sub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;

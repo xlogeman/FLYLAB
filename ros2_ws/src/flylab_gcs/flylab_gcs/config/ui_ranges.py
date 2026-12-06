@@ -89,3 +89,13 @@ GAMEPAD_DEADZONE = 0.08     # 死区: 内视为回中, 外线性重标定到全�
 GAMEPAD_AXES = {'lx': 0, 'ly': 1, 'rx': 3, 'ry': 4}
 # 摇杆物理上推是负轴值, 统一翻转成 VirtualJoystick 约定 (前/右为正)
 GAMEPAD_INVERT = {'lx': 1.0, 'ly': -1.0, 'rx': 1.0, 'ry': -1.0}
+
+# ---------- 手动遥控限速滑杆 (摇杆拉到底时的最大速度, latched 同步给
+# teleop_node 改写 v_xy/v_z 换算上限; 默认与节点参数默认保持一致) ----------
+TELEOP_V_XY_MIN = 5.0      # 平移速度下限 (m/s)
+TELEOP_V_XY_MAX = 15.0     # 平移速度上限 (m/s; CBF 机动包线按 10m/s 标定, 越大滤波修正越保守)
+TELEOP_V_Z_MIN = 1.0       # 升降速度下限 (m/s)
+TELEOP_V_Z_MAX = 5.0       # 升降速度上限 (m/s)
+TELEOP_V_STEP = 0.5        # 滑杆步进 (m/s, 两种滑杆共用)
+TELEOP_V_XY_DEFAULT = 10.0  # 初始显示值, 启动即发布
+TELEOP_V_Z_DEFAULT = 2.0   # 初始显示值, 启动即发布 (与 teleop_node 的 v_z 默认一致)
