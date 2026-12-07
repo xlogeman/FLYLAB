@@ -77,6 +77,7 @@ class MapView(QWidget):
         self._disp = None    # 显示位置平滑插值 [n, e, alt, hdg]
         self._waypoints = [] # 目标点序列 [[north, east, alt]] 世界坐标 (米)
         self._flying = False # 航点飞行进行中 (执行层经 set_flight_active 回报)
+        self._airborne = False  # 飞机在空中 (主窗口轮询经 set_vehicle_airborne 喂入)
         self.setMinimumHeight(200)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
@@ -186,6 +187,11 @@ class MapView(QWidget):
         self._flying = bool(flying)
         self.update()
 
+    def set_vehicle_airborne(self, airborne):
+        """飞控状态回报 (33ms 轮询喂入): 飞机是否在空中 (is_flying)。
+        "开始飞行"须起飞后才可用。"""
+        self._airborne = bool(airborne)
+
     def waypoints(self):
         return [list(wp) for wp in self._waypoints]
 
@@ -279,7 +285,8 @@ class MapView(QWidget):
             return
         act_add = menu.addAction('添加目标点')
         act_start = menu.addAction('开始飞行')
-        act_start.setEnabled(bool(self._waypoints) and not self._flying)
+        act_start.setEnabled(bool(self._waypoints)
+                             and not self._flying and self._airborne)
         act_cancel = menu.addAction('取消飞行')
         act_cancel.setEnabled(self._flying)
         act_clear = menu.addAction('清空目标点')

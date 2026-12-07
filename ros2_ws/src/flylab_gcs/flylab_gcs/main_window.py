@@ -245,6 +245,8 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.compass.set_heading(tele.get('hdg') or 0.0)
         track, home = self.veh_ctrl.get_track()
         self.map_view.update_state(track, home, tele.get('hdg') or 0.0)
+        # 飞机在空状态喂入地图 (门控"开始飞行"菜单项: 起飞后才可点)
+        self.map_view.set_vehicle_airborne(self.veh_ctrl.is_flying())
         # 标注门控: 仅算法运行中或降落进行中时显示, 其余情况清掉过期标注
         if self.running_algo is None and not self.landing_act.isChecked():
             if self.node.get_annotations():
