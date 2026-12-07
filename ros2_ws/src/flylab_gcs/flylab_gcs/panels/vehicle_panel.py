@@ -30,6 +30,10 @@ class VehiclePanelMixin:
         menu.triggered.connect(self._on_vehicle_action)
         return self.veh_btn
 
+    def _show_vehicle_menu_at(self, gpos):
+        """地图飞机箭头点击回调: 在该全局位置弹出飞控命令菜单。"""
+        self.veh_btn.menu().exec_(gpos)
+
     def _rebuild_vehicle_menu(self):
         """重建飞控命令菜单: RPC 未连通时整组置灰; 手动遥控/视觉反控
         进行中同样置灰 (offboard 接管期间不被飞控命令打断, 想干预先

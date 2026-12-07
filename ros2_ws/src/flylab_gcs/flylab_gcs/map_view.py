@@ -5,16 +5,26 @@
 (NED 米, 相对出生点), 飞行中记录轨迹点 (含高度)。显示: 地面米制网格 +
 轨迹折线 + 当前位置机头箭头 + 起飞点 H 标记 + 高度垂线, 透视投影渲染。
 
-交互: 左键拖动绕目标旋转 (偏航/俯仰), 中键拖动平移视角 (画面跟随
-鼠标走, 按屏幕位移反解地面平移量), 滚轮缩放, 右键复位。
+交互: 左键单击弹出地图菜单 (添加目标点/开始飞行/取消飞行/清空目标点;
+点在已有航点上则是 删除目标点/设置目标点的顺序), 左键拖动绕目标旋转
+(偏航/俯仰), 中键拖动平移视角 (画面跟随鼠标走, 按屏幕位移反解地面
+平移量), 滚轮缩放, 右键复位。
 未交互时视野自动框住全部轨迹 (跟随飞行); 一旦旋转/缩放/平移即冻结
 视角, 右键复位恢复自动跟随。网格步长取 1/2/5×10^n 米。
+
+航点 (目标点序列): 左键单击空白处选点, 菜单"添加目标点"按顺序追加;
+航点为世界坐标 [north, east, alt] (米), 新增默认高度 WP_ALT0 (5m),
+单击航点菜单"调整高度"可改。开始/取消飞行只发信号
+(start_flight_requested / cancel_flight_requested), 执行层接线后自行
+处理; 执行层通过 set_flight_active() 回报飞行状态控制菜单项可用性。
+航点任何变化发 waypoints_changed(list) 信号。
 """
 import math
 
 from PyQt5.QtCore import QPointF, QRectF, Qt
+from PyQt5.QtCore import pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
-from PyQt5.QtWidgets import QSizePolicy, QWidget
+from PyQt5.QtWidgets import QInputDialog, QMenu, QSizePolicy, QWidget
 
 
 class MapView(QWidget):
@@ -24,15 +34,36 @@ class MapView(QWidget):
     显示平滑: 界面 33ms 轮询喂入, 当前位置/航向对最新采样点做指数趋近
     插值 (k=0.35), 飞机图标连续滑动而非每 0.5s 跳一下; 轨迹末端同步
     延伸到显示位置。
+
+    对外接口 (供执行层接线, 见文件头注释):
+      signals: waypoints_changed(list[[n, e, alt]]) / start_flight_requested()
+               cancel_flight_requested()
+      set_flight_active(bool)   执行层回报飞行中状态 (控制菜单项可用性)
+      waypoints()               当前航点列表 (世界坐标只读副本)
     """
+
+    # 航点任何变化 (添加/删除/改序/改高度/清空): 参数为航点列表副本 [n, e, alt]
+    waypoints_changed = pyqtSignal(list)
+    start_flight_requested = pyqtSignal()    # 菜单"开始飞行" (门控在菜单项)
+    cancel_flight_requested = pyqtSignal()   # 菜单"取消飞行" (飞行中才可用)
+    # 点击飞机箭头 (位置为箭头处全局坐标): 主窗口弹出飞行控制菜单
+    vehicle_menu_requested = pyqtSignal('QPoint')
 
     MIN_SPAN_M = 20.0        # 视野最小水平跨度 (米), 刚起飞不满屏狂放
     PITCH0 = 0.0             # 默认俯仰角 (度, 0=正俯视) —— 默认俯视图,
                              # 左键上下拖动可调 3D 视角, 右键复位回俯视
     SMOOTH_K = 0.35          # 每拍 (33ms) 向最新采样点趋近的比例
+    CLICK_SLOP_PX = 5        # 按下~松开位移小于此值判定为单击 (弹出菜单)
+    WP_HIT_R_PX = 12         # 命中航点的屏幕半径 (像素)
+    ARROW_HIT_R_PX = 14      # 命中飞机箭头的屏幕半径 (像素)
+    WP_ALT0 = 5.0            # 新增航点默认高度 (米)
+    WP_ALT_MIN, WP_ALT_MAX = 0.5, 120.0   # 调整高度允许范围 (米)
     TRAIL = QColor('#1a73e8')
     ARROW = QColor('#2d8a3e')
     STEM = QColor('#e8710a')
+    WP_LINE = QColor('#1a73e8')     # 航点航线 (虚线)
+    WP_DOT = QColor('#1a73e8')      # 待飞航点
+    WP_NEXT = QColor('#e8710a')     # 下一个待飞航点 (高亮)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -40,8 +71,12 @@ class MapView(QWidget):
         self._home = None    # 起飞点 (north, east), 高度恒 0
         self._view = None    # 用户视角 (dict), None=自动框住全部轨迹
         self._drag_pos = None
+        self._press_pos = None
         self._drag_mode = None   # 'orbit'=左键旋转, 'pan'=中键平移
+        self._drag_moved = False # 本次按住期间是否发生过拖动 (区分单击)
         self._disp = None    # 显示位置平滑插值 [n, e, alt, hdg]
+        self._waypoints = [] # 目标点序列 [[north, east, alt]] 世界坐标 (米)
+        self._flying = False # 航点飞行进行中 (执行层经 set_flight_active 回报)
         self.setMinimumHeight(200)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
@@ -88,11 +123,15 @@ class MapView(QWidget):
     def mousePressEvent(self, ev):
         if ev.button() == Qt.LeftButton:
             self._drag_pos = ev.pos()
+            self._press_pos = ev.pos()   # 按下起点 (单击/拖动判定基准)
             self._drag_mode = 'orbit'
+            self._drag_moved = False
             ev.accept()
         elif ev.button() == Qt.MiddleButton:
             self._drag_pos = ev.pos()
+            self._press_pos = ev.pos()
             self._drag_mode = 'pan'
+            self._drag_moved = False
             ev.accept()
         elif ev.button() == Qt.RightButton:
             self._view = None    # 右键复位: 回到自动跟随视野
@@ -107,6 +146,9 @@ class MapView(QWidget):
             return
         dx = ev.x() - self._drag_pos.x()
         dy = ev.y() - self._drag_pos.y()
+        if (ev.pos() - self._press_pos).manhattanLength() \
+                > self.CLICK_SLOP_PX:
+            self._drag_moved = True
         self._drag_pos = ev.pos()
         self._freeze_view()
         if self._drag_mode == 'pan':
@@ -119,12 +161,142 @@ class MapView(QWidget):
         ev.accept()
 
     def mouseReleaseEvent(self, ev):
-        if ev.button() in (Qt.LeftButton, Qt.MiddleButton):
+        if ev.button() == Qt.LeftButton:
+            moved = self._drag_moved
             self._drag_pos = None
+            self._press_pos = None
             self._drag_mode = None
+            self._drag_moved = False
+            if not moved:
+                self._open_map_menu(ev.pos())   # 干净单击: 弹出地图菜单
+            ev.accept()
+        elif ev.button() == Qt.MiddleButton:
+            self._drag_pos = None
+            self._press_pos = None
+            self._drag_mode = None
+            self._drag_moved = False
             ev.accept()
         else:
             ev.ignore()
+
+    # ---------- 地图菜单与航点 ----------
+
+    def set_flight_active(self, flying):
+        """执行层回报航点飞行状态: 控制菜单项可用性与航线绘制样式。"""
+        self._flying = bool(flying)
+        self.update()
+
+    def waypoints(self):
+        return [list(wp) for wp in self._waypoints]
+
+    def _emit_waypoints(self):
+        self.waypoints_changed.emit(list(self._waypoints))
+        self.update()
+
+    def _cur_view(self):
+        return self._view or self._fit()
+
+    def _pick_world(self, pos):
+        """屏幕像素 -> 地面世界坐标 (a=0 平面, (north, east) 米)。
+
+        从视野中心出发, 用投影函数的局部雅可比 (即 _pan 的 2x2 反解)
+        迭代逼近目标像素; 透视下 3 次迭代精度已远超选点需要。
+        """
+        view = self._cur_view()
+        proj = self._projector(view)
+        n, e = view['cn'], view['ce']
+        for _ in range(3):
+            p0 = proj(n, e, 0.0)
+            p1 = proj(n + 1.0, e, 0.0)
+            p2 = proj(n, e + 1.0, 0.0)
+            j11, j21 = p1.x() - p0.x(), p1.y() - p0.y()
+            j12, j22 = p2.x() - p0.x(), p2.y() - p0.y()
+            det = j11 * j22 - j12 * j21
+            if abs(det) < 1e-9:
+                return None
+            dx, dy = pos.x() - p0.x(), pos.y() - p0.y()
+            n += (j22 * dx - j12 * dy) / det
+            e += (-j21 * dx + j11 * dy) / det
+        return (n, e)
+
+    def _wp_at(self, pos):
+        """命中检测: 返回点击处的航点下标, 未命中返回 -1 (屏幕像素距离)。"""
+        proj = self._projector(self._cur_view())
+        best, best_d = -1, self.WP_HIT_R_PX
+        for i, wp in enumerate(self._waypoints):
+            p = proj(wp[0], wp[1], wp[2])
+            d = math.hypot(p.x() - pos.x(), p.y() - pos.y())
+            if d < best_d:
+                best, best_d = i, d
+        return best
+
+    def _arrow_at(self, pos):
+        """命中检测: 点击是否落在飞机箭头附近 (返回 0/-1 与航点检测同型)。"""
+        if self._disp is None:
+            return -1
+        proj = self._projector(self._cur_view())
+        cur = proj(self._disp[0], self._disp[1], self._disp[2])
+        if math.hypot(cur.x() - pos.x(), cur.y() - pos.y()) \
+                <= self.ARROW_HIT_R_PX:
+            return 0
+        return -1
+
+    def _open_map_menu(self, pos):
+        """左键单击弹菜单: 点在飞机箭头上 → 飞行控制菜单 (主窗口弹出);
+        点在航点上 → 航点菜单 (删除/改高度/改序);
+        空白处 → 地图菜单 (添加目标点/开始飞行/取消飞行/清空目标点)。"""
+        if self._arrow_at(pos) >= 0:
+            self.vehicle_menu_requested.emit(self.mapToGlobal(pos))
+            return
+        menu = QMenu(self)
+        hit = self._wp_at(pos)
+        if hit >= 0:
+            wp = self._waypoints[hit]
+            act_del = menu.addAction(f'删除目标点 {hit + 1}')
+            act_alt = menu.addAction(f'调整高度 (当前 {wp[2]:g} m)...')
+            order_menu = menu.addMenu('设置目标点的顺序')
+            for i in range(len(self._waypoints)):
+                act = order_menu.addAction(f'移到第 {i + 1} 位')
+                act.setEnabled(i != hit)
+                act.setData(i)          # 目标位置 (插入语义, 其余顺移)
+            chosen = menu.exec_(self.mapToGlobal(pos))
+            if chosen is act_del:
+                del self._waypoints[hit]
+                self._emit_waypoints()
+            elif chosen is act_alt:
+                alt, ok = QInputDialog.getDouble(
+                    self, '调整高度',
+                    f'目标点 {hit + 1} 高度 (m, '
+                    f'{self.WP_ALT_MIN:g}~{self.WP_ALT_MAX:g}):',
+                    wp[2], self.WP_ALT_MIN, self.WP_ALT_MAX, 1)
+                if ok and alt != wp[2]:
+                    wp[2] = alt
+                    self._emit_waypoints()
+            elif chosen is not None and chosen.data() is not None:
+                wp = self._waypoints.pop(hit)
+                self._waypoints.insert(chosen.data(), wp)
+                self._emit_waypoints()
+            return
+        act_add = menu.addAction('添加目标点')
+        act_start = menu.addAction('开始飞行')
+        act_start.setEnabled(bool(self._waypoints) and not self._flying)
+        act_cancel = menu.addAction('取消飞行')
+        act_cancel.setEnabled(self._flying)
+        act_clear = menu.addAction('清空目标点')
+        act_clear.setEnabled(bool(self._waypoints))
+        chosen = menu.exec_(self.mapToGlobal(pos))
+        if chosen is act_add:
+            w = self._pick_world(pos)
+            if w is not None:
+                self._waypoints.append([w[0], w[1], self.WP_ALT0])
+                self._emit_waypoints()
+        elif chosen is act_start:
+            self.start_flight_requested.emit()
+        elif chosen is act_cancel:
+            self.cancel_flight_requested.emit()
+        elif chosen is act_clear:
+            self._waypoints.clear()
+            self._emit_waypoints()
 
     def _freeze_view(self):
         """把当前自动视野固化为用户视角 (此后不再随轨迹自动调整)。"""
@@ -161,6 +333,7 @@ class MapView(QWidget):
         pts = list(self._track)
         if self._home is not None:
             pts.append((self._home[0], self._home[1], 0.0))
+        pts.extend((n, e, a) for n, e, a in self._waypoints)
         return pts
 
     def _fit(self):
@@ -242,7 +415,7 @@ class MapView(QWidget):
         p.fillRect(0, 0, w, h, QColor('#f2f4f7'))
 
         pts = self._points()
-        if not self._track and self._home is None:
+        if not self._track and self._home is None and not self._waypoints:
             p.setPen(QColor('#999'))
             p.drawText(QRectF(0, 0, w, h), Qt.AlignCenter,
                        '待飞行数据...')
@@ -296,6 +469,47 @@ class MapView(QWidget):
             p.setPen(QColor('white'))
             p.drawText(QRectF(hp.x() - 4, hp.y() - 4, 8, 8),
                        Qt.AlignCenter, 'H')
+
+        # 航点序列: 虚线航线 (从飞机当前位置/轨迹末端起) + 编号圆点,
+        # 下一个待飞航点橙色高亮; 飞行中已飞过的航点置灰
+        if self._waypoints:
+            start = None
+            if self._disp is not None:
+                start = proj(self._disp[0], self._disp[1], self._disp[2])
+            elif self._track:
+                start = proj(*self._track[-1])
+            elif self._home is not None:
+                start = proj(self._home[0], self._home[1], 0.0)
+            route = ([start] if start is not None else []) + \
+                    [proj(n, e, a) for n, e, a in self._waypoints]
+            p.setPen(QPen(self.WP_LINE, 1, Qt.DashLine))
+            if len(route) >= 2:
+                p.drawPolyline(QPolygonF(route))
+            done_cnt = 0   # 飞行中已飞过航点数: 执行层后续经扩展接口回报, 界面暂全按待飞画
+            fnt2 = QFont()
+            fnt2.setPixelSize(10)
+            for i, wp in enumerate(self._waypoints):
+                n, e, a = wp
+                pt = proj(n, e, a)
+                # 高度垂线 (航点离地时画出, 便于在 3D 视角下辨认高度)
+                if a > 0.5:
+                    p.setPen(QPen(self.WP_LINE, 1, Qt.DotLine))
+                    p.drawLine(proj(n, e, 0.0), pt)
+                color = self.WP_NEXT if i == done_cnt else self.WP_DOT
+                if self._flying and i < done_cnt:
+                    color = QColor('#aab2bb')
+                p.setBrush(color)
+                p.setPen(QPen(Qt.white, 1))
+                r = 8 if i == done_cnt and not self._flying else 7
+                p.drawEllipse(pt, r, r)
+                p.setFont(fnt2)
+                p.setPen(Qt.white)
+                p.drawText(QRectF(pt.x() - r, pt.y() - r, 2 * r, 2 * r),
+                           Qt.AlignCenter, str(i + 1))
+                p.setPen(QColor('#555'))
+                p.drawText(QRectF(pt.x() + r + 2, pt.y() - 7, 130, 14),
+                           Qt.AlignLeft,
+                           f'({n:.1f}, {e:.1f}, {a:.1f})')
 
         # 当前位置 (平滑显示值): 高度垂线 + 机头箭头 (屏幕系固定尺寸)
         if self._disp is not None:

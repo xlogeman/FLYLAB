@@ -164,6 +164,10 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         # 竖排在云台方向键右侧) → 手动遥控
         self.compass = Compass()
         self.map_view = MapView()   # 俯视轨迹, 数据同遥测: 飞控心跳采样
+        # 地图上点击飞机箭头: 同一份飞控菜单在点击处弹出 (aboutToShow
+        # 已接重建, 置灰门控与工具栏菜单完全一致)
+        self.map_view.vehicle_menu_requested.connect(
+            self._show_vehicle_menu_at)
         map_row = QWidget()
         map_lay = QHBoxLayout(map_row)
         map_lay.setContentsMargins(0, 0, 0, 0)
