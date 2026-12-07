@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """手动遥控面板 (MainWindow 的功能域 mixin) —— teleop_node 的界面侧。
 
-offboard 接管之二 (与视觉反控互斥, 门控表在 landing_panel.py):
+offboard 接管之二 (与视觉反控互斥, 门控表在 takeover_panel.py):
 工具栏 接管控制 → 手动遥控 勾选后 teleop_node 接管 offboard, 右栏双摇杆
 (或游戏手柄) 出归一化 Twist, 节点换算机体系 FRD 速度 + 偏航角速率。
 
@@ -19,7 +19,7 @@ from PyQt5.QtWidgets import QGroupBox, QHBoxLayout, QLabel, QPushButton, \
 from .. import config
 from ..gamepad import GamepadReader
 from ..teleop_pad import VirtualJoystick
-from .landing_panel import make_action_pair
+from .takeover_panel import make_action_pair
 
 
 class TeleopPanelMixin:

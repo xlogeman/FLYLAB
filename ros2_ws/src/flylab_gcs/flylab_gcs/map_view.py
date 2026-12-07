@@ -39,6 +39,7 @@ class MapView(QWidget):
       signals: waypoints_changed(list[[n, e, alt]]) / start_flight_requested()
                cancel_flight_requested()
       set_flight_active(bool)   执行层回报飞行中状态 (控制菜单项可用性)
+      set_route_armed(bool)     工具栏"航线飞行"布防 (布防后才能开始飞行)
       waypoints()               当前航点列表 (世界坐标只读副本)
     """
 
@@ -78,6 +79,7 @@ class MapView(QWidget):
         self._waypoints = [] # 目标点序列 [[north, east, alt]] 世界坐标 (米)
         self._flying = False # 航点飞行进行中 (执行层经 set_flight_active 回报)
         self._airborne = False  # 飞机在空中 (主窗口轮询经 set_vehicle_airborne 喂入)
+        self._route_armed = False  # 航线布防 (工具栏"航线飞行"按钮, 见 set_route_armed)
         self.setMinimumHeight(200)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
@@ -192,6 +194,10 @@ class MapView(QWidget):
         "开始飞行"须起飞后才可用。"""
         self._airborne = bool(airborne)
 
+    def set_route_armed(self, armed):
+        """工具栏"航线飞行"布防状态喂入: 布防后"开始飞行"菜单项才可点。"""
+        self._route_armed = bool(armed)
+
     def clear_waypoints(self):
         """清空全部目标点 (会话重置等场景), 航点在空状态一并复位,
         并发 waypoints_changed 通知执行层。"""
@@ -293,7 +299,8 @@ class MapView(QWidget):
         act_add = menu.addAction('添加目标点')
         act_start = menu.addAction('开始飞行')
         act_start.setEnabled(bool(self._waypoints)
-                             and not self._flying and self._airborne)
+                             and not self._flying and self._airborne
+                             and self._route_armed)
         act_cancel = menu.addAction('取消飞行')
         act_cancel.setEnabled(self._flying)
         act_clear = menu.addAction('清空目标点')

@@ -90,7 +90,7 @@ class LandingActions:
         self.disp_pose.setEnabled(enabled)
 
 
-class LandingPanelMixin:
+class TakeoverPanelMixin:
     """MainWindow 的视觉反控功能域 (self.* 为主窗口属性)。"""
 
     # ---------- 视觉反控 (降落) / 手动遥控 门控 (都走 offboard, 互斥) ----------
@@ -125,6 +125,14 @@ class LandingPanelMixin:
             for stub in self.track_stub_actions():
                 stub.setChecked(False)
             stub_on = False
+        # 航线飞行布防的前提兜底联动: 任一接管功能 (遥控/反控) 被用户
+        # 抢回时, 布防自动弹起 (toggled(False) 内撤防 + 中断航线)
+        if self.route_act.isChecked() and (
+                self.teleop_act.isChecked()
+                or self.landing_act.isChecked() or gimbal_on):
+            self.route_act.setChecked(False)
+        # 航线飞行完整条件: 链路已开 (offboard 航点经链路下发) + 已起飞
+        route_ok = link_ok and self.veh_ctrl.is_flying()
         d = decide_offboard(
             link_ok=link_ok,
             landing_ok=landing_ok,
@@ -135,11 +143,14 @@ class LandingPanelMixin:
             teleop_on=self.teleop_act.isChecked(),
             landing_on=self.landing_act.isChecked(),
             gimbal_on=gimbal_on,
-            stub_on=stub_on)
+            stub_on=stub_on,
+            route_ok=route_ok,
+            route_on=self.route_act.isChecked())
         self.link_btn.setEnabled(d.link_enabled)
         self.camera_tab.set_gimbal_locked(d.gimbal_locked)
         self.teleop_act.setEnabled(d.teleop_enabled)
         self.landing_act.setEnabled(d.landing_enabled)
+        self.route_act.setEnabled(d.route_enabled)
         if d.landing_mode_mutex:
             # 模式互斥: 现役模式保持可点 (再点即取消), 另一模式置灰 ——
             # 反控运行中不存在模式切换, 只能先取消再换模式
@@ -310,6 +321,9 @@ class LandingPanelMixin:
         track_pairs = self._build_track_menu_items(self.landing_menu)
         # 手动遥控菜单项 (TeleopPanelMixin, 勾选联动其启停流程)
         self.teleop_act, self.teleop_disp = self._build_teleop_menu_item(menu)
+        # 航线飞行菜单项 (RouteFlightPanelMixin, 手动遥控之下; 布防/撤防
+        # 联动地图门控, offboard 航点经链路下发故同受链路门控)
+        self.route_act, self.route_disp = self._build_route_flight_menu_item(menu)
         # 显示项联动: 逻辑项 enabled/checked 任何变化同步到菜单显示项
         # (绿点 = 运行中); 33ms 轮询门控落在逻辑项上, 显示项跟随
         def _sync(logic, disp):
@@ -319,7 +333,8 @@ class LandingPanelMixin:
                 (self.landing_img_act, self.landing_img_disp),
                 (self.landing_pose_act, self.landing_pose_disp),
                 *track_pairs,
-                (self.teleop_act, self.teleop_disp)):
+                (self.teleop_act, self.teleop_disp),
+                (self.route_act, self.route_disp)):
             logic.changed.connect(lambda l=logic, d=disp: _sync(l, d))
             _sync(logic, disp)
         # 统一句柄 (兼容旧 landing_act 单项语义, 其余引用方零改动)

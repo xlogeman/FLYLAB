@@ -16,13 +16,14 @@
     panels/vehicle_panel.py  飞行控制命令菜单 (AirSim RPC 直发)
     panels/algo_panel.py     视觉算法启停
     panels/flight_panel.py   飞行链路一键 launch
-    panels/landing_panel.py  接管控制菜单本体 + 视觉反控 ArUco降落 + 互斥门控
+    panels/takeover_panel.py   接管控制菜单本体 + 视觉反控 ArUco降落 + 互斥门控
     panels/teleop_panel.py   手动遥控 (双摇杆/手柄/航向跟随外环)
   main_window.py      本文件: 工具栏/面板组装 + 33ms 轮询调度 + 门控汇总
 
 界面结构:
   顶部工具栏 (QToolBar): 视频源 / PX4 SITL / 飞行控制 / 通信链路 /
   接管控制 / 视觉算法 / 飞行链路, 全部下拉或 toggle 交互
+  (接管控制菜单含: 视觉反控 / 目标追踪反控 / 手动遥控 / 航线飞行)
   左侧画面 + 底部日志框 (camera_widget 内部布局)
   右栏: 航线地图 + 罗盘 → 云台 (视场/变焦) → 手动遥控双摇杆
 """
@@ -45,9 +46,10 @@ from .map_view import MapView
 from .panels import ui_style
 from .panels.algo_panel import AlgoPanelMixin
 from .panels.flight_panel import FlightPanelMixin
-from .panels.landing_panel import LandingPanelMixin
+from .panels.takeover_panel import TakeoverPanelMixin
 from .panels.link_panel import LinkPanelMixin
 from .panels.px4_panel import Px4PanelMixin
+from .panels.route_flight_panel import RouteFlightPanelMixin
 from .panels.teleop_panel import TeleopPanelMixin
 from .panels.track_takeover_panel import TrackTakeoverPanelMixin
 from .panels.vehicle_panel import VehiclePanelMixin
@@ -59,7 +61,8 @@ from .vehicle_control import VehicleController
 
 class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
                  AlgoPanelMixin, FlightPanelMixin, TrackTakeoverPanelMixin,
-                 LandingPanelMixin, TeleopPanelMixin, QMainWindow):
+                 TakeoverPanelMixin, TeleopPanelMixin, RouteFlightPanelMixin,
+                 QMainWindow):
     """主窗口: 组装各功能域面板 (mixin 提供) + 33ms 主轮询调度,
     功能域方法通过 self.* 访问主窗口共享状态。"""
 
@@ -168,6 +171,9 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         # 已接重建, 置灰门控与工具栏菜单完全一致)
         self.map_view.vehicle_menu_requested.connect(
             self._show_vehicle_menu_at)
+        # 地图开始/取消飞行信号: 航线飞行布防按钮域接状态日志
+        # (offboard 航点下发的执行层就绪后替换)
+        self.connect_route_flight_signals()
         map_row = QWidget()
         map_lay = QHBoxLayout(map_row)
         map_lay.setContentsMargins(0, 0, 0, 0)
@@ -342,6 +348,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.node.reset_session()
         self._track_tracking = False
         self.map_view.clear_waypoints()   # 旧飞机的目标点不带入新会话
+        self.disarm_route_flight()        # 布防状态同样不带入新会话
         self.log.info('已建立新连接会话: 界面状态已重置 '
                       '(云台回中/航迹/遥测/标注/追踪)')
 

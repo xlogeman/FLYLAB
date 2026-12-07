@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """目标追踪反控面板 (MainWindow 的功能域 mixin)。
 
-从 landing_panel 拆出的追踪反控域: "视觉反控"子菜单里的追踪三态
+从 takeover_panel 拆出的追踪反控域: "视觉反控"子菜单里的追踪三态
 (悬停跟拍 = 追踪节点接管 offboard, 云台伺服保持目标居中; 俯冲打击 =
 子菜单, 曲线打击 = 两相制导定速撞击 / 直线打击 = 全程沿视线不分相;
 机体跟随 = 子菜单, 水平跟随 = 保持设定水平距离的距离环跟随 / 直线
@@ -10,7 +10,7 @@ track_takeover_start 带模式后缀切节点模式; 打击/跟随子项
 前提 = 悬停跟拍运行中, 四项互斥, 启动时自动按下云台面板"跟随"按钮
 (机头跟随云台视线), 悬停跟拍弹起时联动取消。
 本 mixin 提供: 追踪子项菜单构建 (_build_track_menu_items, 由
-landing_panel._build_takeover_button 调用)、子模式启停流程、节点状态
+takeover_panel._build_takeover_button 调用)、子模式启停流程、节点状态
 回传处理 (_check_takeover_status) 与互斥门控的应用。互斥决策表在
 offboard_gates.decide_offboard (视觉反控降落/遥控/追踪三域共用)。
 """
@@ -22,7 +22,7 @@ from .. import config
 class TrackTakeoverPanelMixin:
     """MainWindow 的目标追踪反控功能域 (self.* 为主窗口属性)。"""
 
-    # ---------- 菜单构建 (landing_panel._build_takeover_button 调用) ----------
+    # ---------- 菜单构建 (takeover_panel._build_takeover_button 调用) ----------
 
     def _build_track_menu_items(self, landing_menu):
         """在"视觉反控"子菜单下创建追踪反控子项, 返回 (逻辑项, 显示项)
@@ -84,9 +84,9 @@ class TrackTakeoverPanelMixin:
 
     @staticmethod
     def _make_pair(parent_menu, text, tooltip):
-        """双层菜单项构建 (委托 landing_panel.make_action_pair, 运行时
+        """双层菜单项构建 (委托 takeover_panel.make_action_pair, 运行时
         由 MRO 解析 —— 两域共用同一工具函数与绿点联动约定)。"""
-        from .landing_panel import make_action_pair
+        from .takeover_panel import make_action_pair
         return make_action_pair(parent_menu, text, tooltip)
 
     # ---------- 门控应用 (决策表 offboard_gates.decide_offboard) ----------
