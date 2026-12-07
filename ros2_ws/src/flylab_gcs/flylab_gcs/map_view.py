@@ -192,6 +192,13 @@ class MapView(QWidget):
         "开始飞行"须起飞后才可用。"""
         self._airborne = bool(airborne)
 
+    def clear_waypoints(self):
+        """清空全部目标点 (会话重置等场景), 航点在空状态一并复位,
+        并发 waypoints_changed 通知执行层。"""
+        self._waypoints.clear()
+        self._airborne = False
+        self._emit_waypoints()
+
     def waypoints(self):
         return [list(wp) for wp in self._waypoints]
 

@@ -341,6 +341,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.veh_ctrl.reset_session()
         self.node.reset_session()
         self._track_tracking = False
+        self.map_view.clear_waypoints()   # 旧飞机的目标点不带入新会话
         self.log.info('已建立新连接会话: 界面状态已重置 '
                       '(云台回中/航迹/遥测/标注/追踪)')
 
