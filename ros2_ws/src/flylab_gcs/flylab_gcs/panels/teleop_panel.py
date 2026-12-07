@@ -45,78 +45,72 @@ class TeleopPanelMixin:
         box.setToolTip('自工具栏「接管控制」入「手动遥控」')
         lay = QVBoxLayout(box)
         lay.setContentsMargins(6, 4, 6, 6)
-        # 双摇杆 (同真实遥控器): 左 = 升降/偏航, 右 = 平移 (力度=偏离圆心距离)
+        # 双摇杆 (同真实遥控器): 左 = 升降/偏航, 右 = 平移 (力度=偏离圆心距离);
+        # 各自右侧竖排限速滑杆 (样式同相机面板的视场/变焦: 标签+滑杆+读数)
         pads = QHBoxLayout()
         self._teleop_widgets = []
 
-        def joy_group(title, cb):
-            g = QGroupBox(title)
-            g_lay = QVBoxLayout(g)
-            g_lay.setContentsMargins(4, 2, 4, 4)
-            joy = VirtualJoystick()
-            joy.changed.connect(cb)
-            g_lay.addWidget(joy, alignment=Qt.AlignHCenter)
-            self._teleop_widgets.append(joy)
-            return joy, g
-
-        self._teleop_joy_l, g_l = joy_group(
-            '高度 / 偏航',
-            # 左摇杆: x 右拖=右转(右+, w 轴左转+ 取反), y 上拖=升
-            lambda x, y: (self._teleop_axis('w', -x), self._teleop_axis('z', y)))
-        self._teleop_joy_r, g_r = joy_group(
-            '平移 (机头方向)',
-            # 右摇杆: x 右拖=右移, y 上拖=前进
-            lambda x, y: (self._teleop_axis('y', x), self._teleop_axis('x', y)))
-        pads.addWidget(g_l)
-        pads.addWidget(g_r)
-        lay.addLayout(pads)
-        # 限速滑杆: 摇杆拉到底时的最大速度 (latched 同步给 teleop_node,
-        # 接管前后随时可调; 拖动即下发, 后启动的节点一接入拿到当前值)。
-        # 平移/升降两条滑杆同行并排
-
-        def limit_slider(label, vmin, vmax, step, default):
-            """限速滑杆 (标签+滑杆+读数, 不负责排版): 拖动即按
-            [v_xy, v_z] 约定下发对应分量。"""
+        def limit_slider_v(label, vmin, vmax, step, default, tip):
+            """竖排限速滑杆: 拖动即按 [v_xy, v_z] 约定下发对应分量,
+            上推 = 提速。返回 (滑杆, 竖排版式)。"""
             name = QLabel(label)
             name.setStyleSheet('font-size: 11px;')
-            s = QSlider(Qt.Horizontal)
+            s = QSlider(Qt.Vertical)
             s.setRange(int(round(vmin * 10)), int(round(vmax * 10)))
             s.setSingleStep(int(round(step * 10)))
             s.setPageStep(int(round(step * 10)))
             s.setValue(int(round(default * 10)))
+            s.setMinimumHeight(96)
+            s.setToolTip(tip)
             val = QLabel(f'{default:.1f} m/s')
-            val.setStyleSheet('font-size: 11px; color: #2d8a3e; min-width: 62px;')
+            val.setStyleSheet('font-size: 11px; color: #2d8a3e;')
+            val.setAlignment(Qt.AlignHCenter)
+            s.valueChanged.connect(lambda v: val.setText(f'{v / 10.0:.1f} m/s'))
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            col.addWidget(name, 0, Qt.AlignHCenter)
+            col.addWidget(s, 1, Qt.AlignHCenter)
+            col.addWidget(val, 0, Qt.AlignHCenter)
+            return s, col
 
-            def on_change(v):
-                val.setText(f'{v / 10.0:.1f} m/s')
+        def joy_group(title, cb, side_col=None):
+            g = QGroupBox(title)
+            row = QHBoxLayout(g)
+            row.setContentsMargins(4, 2, 4, 4)
+            joy = VirtualJoystick()
+            joy.changed.connect(cb)
+            row.addWidget(joy, alignment=Qt.AlignHCenter)
+            self._teleop_widgets.append(joy)
+            if side_col is not None:
+                row.addLayout(side_col)   # 限速滑杆竖排于摇杆右侧
+            return joy, g
 
-            s.valueChanged.connect(on_change)
-            return s, name, val
-
-        lim_row = QHBoxLayout()
-        for label, vmin, vmax, attr in (
-                ('平移限速', config.TELEOP_V_XY_MIN, config.TELEOP_V_XY_MAX,
-                 '_teleop_v_xy_slider'),
-                ('升降限速', config.TELEOP_V_Z_MIN, config.TELEOP_V_Z_MAX,
-                 '_teleop_v_z_slider')):
-            s, name, val = limit_slider(
-                label, vmin, vmax, config.TELEOP_V_STEP,
-                config.TELEOP_V_XY_DEFAULT if attr == '_teleop_v_xy_slider'
-                else config.TELEOP_V_Z_DEFAULT)
-            setattr(self, attr, s)
-            lim_row.addWidget(name)
-            lim_row.addWidget(s, 1)
-            lim_row.addWidget(val)
-        lay.addLayout(lim_row)
-        # 拖动即发布 (松手也发一次收尾); 值域钳制在节点侧再做一层
-        self._teleop_v_xy_slider.sliderMoved.connect(
-            lambda v: self.node.publish_teleop_v_limit(
-                v / 10.0, self._teleop_v_z_slider.value() / 10.0))
-        self._teleop_v_z_slider.sliderMoved.connect(
-            lambda v: self.node.publish_teleop_v_limit(
-                self._teleop_v_xy_slider.value() / 10.0, v / 10.0))
-        self._teleop_v_xy_slider.sliderReleased.connect(self._publish_v_limit)
-        self._teleop_v_z_slider.sliderReleased.connect(self._publish_v_limit)
+        self._teleop_v_z_slider, z_col = limit_slider_v(
+            '升降', config.TELEOP_V_Z_MIN, config.TELEOP_V_Z_MAX,
+            config.TELEOP_V_STEP, config.TELEOP_V_Z_DEFAULT,
+            '升降限速: 摇杆拉到底的最大升降速度')
+        self._teleop_v_xy_slider, xy_col = limit_slider_v(
+            '平移', config.TELEOP_V_XY_MIN, config.TELEOP_V_XY_MAX,
+            config.TELEOP_V_STEP, config.TELEOP_V_XY_DEFAULT,
+            '平移限速: 摇杆拉到底的最大平移速度')
+        self._teleop_joy_l, g_l = joy_group(
+            '高度 / 偏航',
+            # 左摇杆: x 右拖=右转(右+, w 轴左转+ 取反), y 上拖=升
+            lambda x, y: (self._teleop_axis('w', -x), self._teleop_axis('z', y)),
+            side_col=z_col)
+        self._teleop_joy_r, g_r = joy_group(
+            '平移 (机头方向)',
+            # 右摇杆: x 右拖=右移, y 上拖=前进
+            lambda x, y: (self._teleop_axis('y', x), self._teleop_axis('x', y)),
+            side_col=xy_col)
+        pads.addWidget(g_l)
+        pads.addWidget(g_r)
+        lay.addLayout(pads)
+        # 拖动即发布 (松手也发一次收尾); 值域钳制在节点侧再做一层。
+        # 竖滑杆上推 = 提速
+        for s in (self._teleop_v_xy_slider, self._teleop_v_z_slider):
+            s.sliderMoved.connect(lambda _v: self._publish_v_limit())
+            s.sliderReleased.connect(self._publish_v_limit)
         # 启动即发布当前滑杆值 (latched): 后启动的遥控节点一接入即生效,
         # 不必等用户拖动 —— 覆盖节点参数默认值, 界面所见即节点所用
         QTimer.singleShot(0, self._publish_v_limit)
