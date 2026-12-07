@@ -439,15 +439,11 @@ private:
     }
     v_des.z() = std::clamp(v_des.z(), -v_z_, v_z_);
 
-    // NED → 机体系 FRD (仅偏航旋转, 与 sendVelocityFRD 内部 NED 旋转互逆):
-    // heading 取自姿态四元数 (NED→FRD), 缺姿态时按 +x 航向直飞
-    const auto att = client_->attitudeNED();
-    double heading = 0.0;
-    if (att.valid) {
-      heading = std::atan2(
-        2.0 * (att.w * att.z + att.x * att.y),
-        1.0 - 2.0 * (att.y * att.y + att.z * att.z));
-    }
+    // NED → 机体系 FRD (仅偏航旋转): 航向必须取执行层 controlHeadingNED()
+    // (sendVelocityFRD 内部回旋用的同一个值), 来回旋转才严格闭合。
+    // 不能自算姿态四元数: EKF 航向未就绪时执行层按 heading=0 回旋,
+    // 两处失配 = 指令方向被偏转整机朝向角, 起步阶段表现为绕弯飞偏
+    const double heading = client_->controlHeadingNED();
     const double c = std::cos(heading), s = std::sin(heading);
     const double fwd = c * v_des.x() + s * v_des.y();
     const double right = -s * v_des.x() + c * v_des.y();

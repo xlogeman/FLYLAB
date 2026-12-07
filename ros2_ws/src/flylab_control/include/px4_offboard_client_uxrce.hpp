@@ -215,6 +215,13 @@ public:
     return v;
   }
 
+  /// sendVelocityFRD 内部回旋用的航向: 与实现保持同一来源 (EKF 航向
+  /// 未就绪时按 0, 见 sendVelocityFRD), 保证上层反旋与本层回旋闭合
+  double controlHeadingNED() const override
+  {
+    return position_.heading_good_for_control ? position_.heading : 0.0f;
+  }
+
   // ---------------- 控制指令 ----------------
 
   /// 机体系 FRD 速度 setpoint (x前 y右 z下, "下"为正) 并同时发 offboard 心跳。

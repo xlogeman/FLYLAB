@@ -143,6 +143,7 @@ public:
   LocalPosNED localPosition() const override {return inner_->localPosition();}
   AttitudeNED attitudeNED() const override {return inner_->attitudeNED();}
   VelocityNED velocityNED() const override {return inner_->velocityNED();}
+  double controlHeadingNED() const override {return inner_->controlHeadingNED();}
 
   void takeoverReset(const rclcpp::Time & now) override {inner_->takeoverReset(now);}
   Takeover takeoverTick(const rclcpp::Time & now, double warmup_sec, double retry_sec) override
