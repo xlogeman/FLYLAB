@@ -227,11 +227,18 @@ class TeleopPanelMixin:
         cbf_pc_selector。滤波失效 (点云超时/速度无效) 时节点端自动直通。"""
         self.node.publish_cbf_enable(on)
         if on:
+            # 平移限速自动收敛到安全值 (升限速常忘回调, CBF 机动包线按
+            # 10m/s 内标定, 限速越低修正越保守): 滑杆联动 + 立即下发
+            self._teleop_v_xy_slider.setValue(
+                int(round(config.TELEOP_V_XY_SAFE * 10)))
+            self._publish_v_limit()
             if self.safety_proc.exited() is not None:
                 self.safety_proc.clear()
             self.safety_proc.start(list(config.CBF_PC_SELECTOR_CMD),
                                    capture_output=True)
-            self.log.info('安全模式: 开启 (CBF 防碰撞偏转生效, 障碍数据不可用时自动直通)')
+            self.log.info(f'安全模式: 开启 (平移限速已自动设为 '
+                          f'{config.TELEOP_V_XY_SAFE:.1f} m/s, '
+                          'CBF 防碰撞偏转生效, 障碍数据不可用时自动直通)')
         else:
             self.log.info('安全模式: 关闭 (指令直通)')
             QTimer.singleShot(500, self.safety_proc.stop)   # 留订阅方收尾

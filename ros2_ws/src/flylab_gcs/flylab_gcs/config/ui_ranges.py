@@ -99,3 +99,4 @@ TELEOP_V_Z_MAX = 5.0       # 升降速度上限 (m/s)
 TELEOP_V_STEP = 0.5        # 滑杆步进 (m/s, 两种滑杆共用)
 TELEOP_V_XY_DEFAULT = 10.0  # 初始显示值, 启动即发布
 TELEOP_V_Z_DEFAULT = 2.0   # 初始显示值, 启动即发布 (与 teleop_node 的 v_z 默认一致)
+TELEOP_V_XY_SAFE = 6.5     # 安全模式开启时平移限速自动收敛到此值 (防忘调)
