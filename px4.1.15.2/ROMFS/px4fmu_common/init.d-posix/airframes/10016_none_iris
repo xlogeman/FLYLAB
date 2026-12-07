@@ -28,27 +28,3 @@ param set-default PWM_MAIN_FUNC1 101
 param set-default PWM_MAIN_FUNC2 102
 param set-default PWM_MAIN_FUNC3 103
 param set-default PWM_MAIN_FUNC4 104
-
-# ==================================
-# Z 速度环增益补偿 (AirSim normalizeRotorControls 映射 sim_ctrl = 0.8u + 0.2)
-#   悬停油门经 HTE 实测收敛 0.53 (14_12_18.ulg, 与 PhysicsParams 折算一致),
-#   推力增量增益压缩 r = 0.8/(0.8 + 0.2/0.53) ≈ 0.68 -> Z 环欠阻尼, 悬停 4s 呼吸振荡
-#   按 1/r ≈ 1.47 补偿 P 并加 D, 同时下调 I 消除积分极限环:
-#   P 1.0 -> 3.0 (等效 2.0), I 2.0 -> 1.0, D 0.0 -> 0.3
-# ==================================
-param set MPC_Z_VEL_P_ACC 4.0
-param set MPC_Z_VEL_I_ACC 1.0
-param set MPC_Z_VEL_D_ACC 0.5
-
-# ==================================
-# 水平通道限幅 (默认 TILTMAX 45° + ACC_HOR_MAX 10 过激进, 打杆瞬间倾角过大)
-#   参照 X100 配方按四轴能力收紧: 最大倾角 25°, 水平/垂直加速度 ≤6 m/s²,
-#   JERK 收紧平滑加减速
-#   注意: 此处必须用 param set (强制覆盖), 不能用 set-default —— 否则会被
-#   parameters.bson 参数缓存里的旧值压掉, 出现"改了不生效"的假象
-# ==================================
-param set MPC_TILTMAX_AIR 25.0
-param set MPC_ACC_HOR_MAX 6.0
-param set MPC_ACC_UP_MAX 6.0
-param set MPC_ACC_DOWN_MAX 6.0
-param set MPC_JERK_MAX 8.0
