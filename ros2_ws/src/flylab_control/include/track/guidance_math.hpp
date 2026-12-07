@@ -1,6 +1,6 @@
 // Copyright 2026 flylab
-#ifndef FLYLAB_CONTROL__CONTROL__TRACK__GUIDANCE_MATH_HPP_
-#define FLYLAB_CONTROL__CONTROL__TRACK__GUIDANCE_MATH_HPP_
+#ifndef FLYLAB_CONTROL__TRACK__GUIDANCE_MATH_HPP_
+#define FLYLAB_CONTROL__TRACK__GUIDANCE_MATH_HPP_
 
 /// 反控制导共用控制原语 (纯函数, 无 ROS 依赖, 可独立单测)。
 ///
@@ -74,4 +74,4 @@ inline double body_pitch_rad(double x, double y, double z, double w)
 
 }  // namespace flylab_control
 
-#endif  // FLYLAB_CONTROL__CONTROL__TRACK__GUIDANCE_MATH_HPP_
+#endif  // FLYLAB_CONTROL__TRACK__GUIDANCE_MATH_HPP_

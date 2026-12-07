@@ -10,7 +10,7 @@
 ///   4. 右栏面板: 检测摘要 JSON 发 /flylab/algo_info (src="fractal", 10Hz)
 ///
 /// 地面站运行时参数同步 (码边长/视场角/分形配置) 与降落跟踪 ID 接收复用
-/// control/marker/marker_link.hpp 共用组件 (三节点单源); 码边长/视场角与
+/// flylab_control 的 marker/marker_link.hpp 共用组件 (三节点单源); 码边长/视场角与
 /// ArUco 检测共用同一滑杆 (同一个降落坪)。
 ///
 /// 运行:
@@ -28,10 +28,16 @@
 #include "common/display_vision_node.hpp"
 #include "common/gcs_topics.hpp"
 #include "marker/fractal_detector.hpp"
-#include "control/marker/marker_link.hpp"
+#include "marker/marker_link.hpp"
 
 namespace flylab_vision
 {
+
+// marker_link 控制小件已迁 flylab_control, 注入别名
+using flylab_control::MarkerParamSync;
+using flylab_control::TrackedIdRx;
+using flylab_control::largest_fields_json;
+using flylab_control::physical_width;
 
 class FractalNode final : public DisplayVisionNode
 {

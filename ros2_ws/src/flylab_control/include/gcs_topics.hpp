@@ -8,7 +8,7 @@
 /// 本包内所有 /flylab/* 话题的字符串字面量集中在此; 节点经
 /// declare_parameter("xxx_topic", topics::XXX_TOPIC) 引用为默认值,
 /// 仍可用 ros2 参数覆盖。QoS / 话题语义见 topics.py 与各节点注释。
-/// (例外: CBF 话题字面量在 flylab_control 的 control/cbf_topics.hpp ——
+/// (例外: CBF 话题字面量在 flylab_control 的 cbf_topics.hpp ——
 /// 执行层与视觉节点共用的单一来源, 此处仅别名引用)
 
 #include "cbf_topics.hpp"

@@ -42,7 +42,7 @@ target_include_directories(vision_common PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_link_libraries(vision_common ${OpenCV_LIBS} flylab_control::flylab_control)
-# flylab_control 随 vision_common 传递 (gcs_topics.hpp 引用 control/cbf_topics.hpp,
+# flylab_control 随 vision_common 传递 (gcs_topics.hpp 引用 cbf_topics.hpp,
 # 仅引头文件常量; 各节点统一经 add_vision_exec 链 vision_common 获得该 include 路径)
 ament_target_dependencies(vision_common sensor_msgs ament_index_cpp)
 
@@ -69,10 +69,10 @@ function(flylab_node target src)
 endfunction()
 
 # ---------- 核心算法库 (无 ROS 依赖) ----------
-flylab_algo(aruco_detector src/marker/aruco_detector.cpp)
+flylab_algo(aruco_detector src/marker/aruco_detector.cpp flylab_control::flylab_control)  # Detection = flylab_control::MarkerObservation 别名引头
 # 分形码检测: 包装上游 aruco::FractalDetector, 输出复用 Detection;
 # SYSTEM PUBLIC 让上游头文件的告警静默, 下游节点经传递拿到 include 路径
-flylab_algo(fractal_detector src/marker/fractal_detector.cpp ${ARUCO3_LIB})
+flylab_algo(fractal_detector src/marker/fractal_detector.cpp ${ARUCO3_LIB} flylab_control::flylab_control)
 target_include_directories(fractal_detector SYSTEM PUBLIC ${ARUCO3_ROOT}/src)
 
 # 任务一个子目录: src/<task>/ (命名与 models/<task>/ 对齐, 同一任务可挂
@@ -112,7 +112,7 @@ flylab_node(yolo_segment_node src/segment/yolo_segment_node.cpp yolo_segment)
 flylab_node(yolo_semantic_node src/semantic/yolo_semantic_node.cpp yolo_semantic)
 flylab_node(yolo_track_node src/track/yolo_track_node.cpp yolo_tracker yolo_detector)
 flylab_node(ortrack_node src/track/ortrack_node.cpp ortrack yolo_classifier)
-# 两个追踪节点接入了反控接管层 (control/track/track_takeover.hpp → flylab_control 包),
+# 两个追踪节点接入了反控接管层 (flylab_control 的 track/track_takeover.hpp),
 # 补 PX4 执行链路依赖 (展示节点模板默认只有 sensor/std_msgs)
 ament_target_dependencies(yolo_track_node px4_msgs geometry_msgs mavros_msgs)
 target_link_libraries(yolo_track_node flylab_control::flylab_control)

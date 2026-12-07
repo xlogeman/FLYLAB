@@ -1,7 +1,7 @@
 // Copyright 2026 flylab
 /// 机头跟随通道 (相机侧反卷) —— aruco 降落 / 目标追踪反控共用组件
-#ifndef FLYLAB_CONTROL__CONTROL__COMMON__GIMBAL_FOLLOW_HPP_
-#define FLYLAB_CONTROL__CONTROL__COMMON__GIMBAL_FOLLOW_HPP_
+#ifndef FLYLAB_CONTROL__COMMON__GIMBAL_FOLLOW_HPP_
+#define FLYLAB_CONTROL__COMMON__GIMBAL_FOLLOW_HPP_
 
 #include <cmath>
 #include <string>
@@ -92,4 +92,4 @@ private:
 
 }  // namespace flylab_control
 
-#endif  // FLYLAB_CONTROL__CONTROL__COMMON__GIMBAL_FOLLOW_HPP_
+#endif  // FLYLAB_CONTROL__COMMON__GIMBAL_FOLLOW_HPP_

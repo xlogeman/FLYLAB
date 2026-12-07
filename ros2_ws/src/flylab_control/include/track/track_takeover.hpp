@@ -1,6 +1,6 @@
 // Copyright 2026 flylab
-#ifndef FLYLAB_CONTROL__CONTROL__TRACK__TRACK_TAKEOVER_HPP_
-#define FLYLAB_CONTROL__CONTROL__TRACK__TRACK_TAKEOVER_HPP_
+#ifndef FLYLAB_CONTROL__TRACK__TRACK_TAKEOVER_HPP_
+#define FLYLAB_CONTROL__TRACK__TRACK_TAKEOVER_HPP_
 
 #include <algorithm>
 #include <chrono>
@@ -11,15 +11,15 @@
 
 #include <geometry_msgs/msg/quaternion.hpp>
 #include <rclcpp/rclcpp.hpp>
-#include "control/gcs_topics.hpp"
+#include "gcs_topics.hpp"
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/string.hpp>
 
-#include "control/common/gimbal_follow.hpp"
-#include "control/cbf_offboard_client.hpp"
-#include "control/px4_offboard_client.hpp"
-#include "control/track/guidance_math.hpp"
+#include "common/gimbal_follow.hpp"
+#include "cbf_offboard_client.hpp"
+#include "px4_offboard_client.hpp"
+#include "track/guidance_math.hpp"
 
 namespace flylab_control
 {
@@ -54,7 +54,7 @@ namespace flylab_control
 ///         已激活时 activate 即模式切换
 ///   交还: requestLoiter 切回 AUTO.LOITER; 上锁 / OFFBOARD 被外部切换 /
 ///         图像断流 / 接管超时 自动交还并回 idle
-/// 机头跟随: 经 GimbalFollow 组件 (control/common/gimbal_follow.hpp, 通道
+/// 机头跟随: 经 GimbalFollow 组件 (common/gimbal_follow.hpp, 通道
 /// 约定同 marker_landing) 请求相机侧反卷 + 订阅误差, 按误差 P 律注入偏航
 /// 角速率; 可经 /flylab/track_follow
 /// (latched Bool, 地面站云台面板"跟随"按钮) 开关 —— 关闭时机头保持
@@ -62,7 +62,7 @@ namespace flylab_control
 /// 中央, 云台偏航被 ±45° 限位收口。
 /// 状态回传 /flylab/track_status (engaged/idle/failed), 地面站据此联动按钮。
 /// 控制原语 (抑摆 P 律/一阶低通/限加速度/机体俯仰补偿) 抽在
-/// control/track/guidance_math.hpp, 机头跟随/高度环/跟随距离环三环共用;
+/// track/guidance_math.hpp, 机头跟随/高度环/跟随距离环三环共用;
 /// 按模式拆类的方案不可行 —— dive 与 bodyfollow 共用滤波/限加速度/
 /// 丢失计时状态 (activate 切模式统一复位), 制导律装配留在本类。
 ///
@@ -790,7 +790,7 @@ private:
     if (!nose_follow_ || std::isnan(err)) {
       return 0.0;
     }
-    // 抑摆手法 (死区回差 + 中心减速) 见 control/track/guidance_math.hpp
+    // 抑摆手法 (死区回差 + 中心减速) 见 track/guidance_math.hpp
     const double rate_deg = hysteresis_p_law(
       err, follow_kp_, follow_deadband_deg_, follow_slow_deg_,
       follow_rate_max_, in_deadband_);
@@ -925,4 +925,4 @@ private:
 
 }  // namespace flylab_control
 
-#endif  // FLYLAB_CONTROL__CONTROL__TRACK__TRACK_TAKEOVER_HPP_
+#endif  // FLYLAB_CONTROL__TRACK__TRACK_TAKEOVER_HPP_

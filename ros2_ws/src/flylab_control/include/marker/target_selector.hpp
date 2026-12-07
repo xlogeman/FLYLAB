@@ -1,15 +1,15 @@
 // Copyright 2026 flylab
 /// 降落目标码选择器 —— 指定 ID 优先 + 最大码回退 (多尺度嵌套码)
-#ifndef FLYLAB_VISION__CONTROL__ARUCO__TARGET_SELECTOR_HPP_
-#define FLYLAB_VISION__CONTROL__ARUCO__TARGET_SELECTOR_HPP_
+#ifndef FLYLAB_CONTROL__MARKER__TARGET_SELECTOR_HPP_
+#define FLYLAB_CONTROL__MARKER__TARGET_SELECTOR_HPP_
 
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
 
-#include "marker/aruco_detector.hpp"
+#include "marker/marker_observation.hpp"
 
-namespace flylab_vision
+namespace flylab_control
 {
 
 /// 目标选择 (指定 ID 优先 + 最大码回退, 适配多尺度嵌套码):
@@ -42,10 +42,10 @@ public:
   int trackedId() const {return tracked_id_;}
 
   /// 指定 ID 的检出码中取画面面积最大者; 无该 ID 返回 nullptr
-  const Detection * largestOfId(
-    int id, const std::vector<Detection> & detections) const
+  const MarkerObservation * largestOfId(
+    int id, const std::vector<MarkerObservation> & detections) const
   {
-    const Detection * best = nullptr;
+    const MarkerObservation * best = nullptr;
     double best_area = -1.0;
     for (const auto & d : detections) {
       if (d.id != id) {
@@ -62,7 +62,7 @@ public:
 
   /// 每个控制拍调用: 返回本拍对齐目标 (无则 nullptr, 上层按目标丢失处理)。
   /// 返回指针指向 detections 内部, 仅本拍有效
-  const Detection * pick(double dt, const std::vector<Detection> & detections)
+  const MarkerObservation * pick(double dt, const std::vector<MarkerObservation> & detections)
   {
     if (detections.empty()) {
       noteMissed(dt);
@@ -70,7 +70,7 @@ public:
     }
     // 指定 ID 优先: 出现即切换对齐目标
     if (p_.target_id >= 0) {
-      const Detection * m = largestOfId(p_.target_id, detections);
+      const MarkerObservation * m = largestOfId(p_.target_id, detections);
       if (m != nullptr) {
         if (tracked_id_ != p_.target_id) {
           RCLCPP_INFO(
@@ -89,7 +89,7 @@ public:
     }
     // 锁定目标仍在画面: 直接跟它 (指定模式下 tracked_id_ 已是回退码)
     if (tracked_id_ >= 0 && tracked_id_ != p_.target_id) {
-      const Detection * m = largestOfId(tracked_id_, detections);
+      const MarkerObservation * m = largestOfId(tracked_id_, detections);
       if (m != nullptr) {
         lost_time_ = 0.0;
         return m;
@@ -104,7 +104,7 @@ public:
       tracked_id_ = -1;
     }
     // (重新)选择: 取画面里面积最大的码并锁定
-    const Detection * best = nullptr;
+    const MarkerObservation * best = nullptr;
     double best_area = -1.0;
     for (const auto & d : detections) {
       const double a = d.bbox_wh.x * d.bbox_wh.y;
@@ -143,6 +143,6 @@ private:
   double lost_time_ = 0.0;   // 锁定目标持续丢失时长 (秒)
 };
 
-}  // namespace flylab_vision
+}  // namespace flylab_control
 
-#endif  // FLYLAB_VISION__CONTROL__ARUCO__TARGET_SELECTOR_HPP_
+#endif  // FLYLAB_CONTROL__MARKER__TARGET_SELECTOR_HPP_

@@ -1,6 +1,6 @@
 // Copyright 2026 flylab
-#ifndef FLYLAB_CONTROL__CONTROL__TRACK__GIMBAL_SERVO_HPP_
-#define FLYLAB_CONTROL__CONTROL__TRACK__GIMBAL_SERVO_HPP_
+#ifndef FLYLAB_CONTROL__TRACK__GIMBAL_SERVO_HPP_
+#define FLYLAB_CONTROL__TRACK__GIMBAL_SERVO_HPP_
 
 #include <atomic>
 #include <chrono>
@@ -12,7 +12,7 @@
 
 #include <opencv2/core.hpp>
 #include <rclcpp/rclcpp.hpp>
-#include "control/gcs_topics.hpp"
+#include "gcs_topics.hpp"
 #include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
 
@@ -252,4 +252,4 @@ private:
 
 }  // namespace flylab_control
 
-#endif  // FLYLAB_CONTROL__CONTROL__TRACK__GIMBAL_SERVO_HPP_
+#endif  // FLYLAB_CONTROL__TRACK__GIMBAL_SERVO_HPP_

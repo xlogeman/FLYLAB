@@ -13,13 +13,13 @@
 
 #include "common/display_vision_node.hpp"
 #include "common/gcs_topics.hpp"
-#include "control/track/gimbal_servo.hpp"
-#include "control/track/track_takeover.hpp"
+#include "track/gimbal_servo.hpp"
+#include "track/track_takeover.hpp"
 
 namespace flylab_vision
 {
 
-// 控制原语已迁至 flylab_control 包 (control/track/*), 此处注入别名
+// 控制原语已迁至 flylab_control 包 (flylab_control 的 track/*), 此处注入别名
 using flylab_control::GimbalServo;
 using flylab_control::TrackTakeover;
 

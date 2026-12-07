@@ -3,7 +3,7 @@
 #define CBF_TOPICS_HPP_
 
 /// CBF 安全滤波话题名单一来源 —— 执行层装饰器 (cbf_offboard_client.hpp)
-/// 默认值与 flylab_control 的 control/gcs_topics.hpp 均引用此处, 改名只改这一处。
+/// 默认值与 flylab_control 的 gcs_topics.hpp 均引用此处, 改名只改这一处。
 /// (flylab_gcs/flylab_gcs/config/topics.py 侧为 Python 常量, 需人工保持一致)
 
 namespace flylab_control

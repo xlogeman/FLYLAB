@@ -66,15 +66,15 @@
 
 #include "marker/aruco_detector.hpp"
 #include "marker/fractal_detector.hpp"
-#include "control/marker/landing_math.hpp"
-#include "control/marker/marker_link.hpp"
-#include "control/marker/target_selector.hpp"
-#include "control/marker/yaw_aligner.hpp"
+#include "marker/landing_math.hpp"
+#include "marker/marker_link.hpp"
+#include "marker/target_selector.hpp"
+#include "marker/yaw_aligner.hpp"
 #include "common/image_utils.hpp"
 #include "common/gcs_topics.hpp"
-#include "control/common/gimbal_follow.hpp"
-#include "control/cbf_offboard_client.hpp"
-#include "control/px4_offboard_client.hpp"
+#include "common/gimbal_follow.hpp"
+#include "cbf_offboard_client.hpp"
+#include "px4_offboard_client.hpp"
 
 namespace flylab_vision
 {
@@ -251,7 +251,7 @@ public:
       "follow_err_topic", topics::GIMBAL_YAW_ERR_TOPIC);
 
     // ---------- 目标选择 / 朝向对齐 / 趋势角子系统 (逻辑拆分, 参数在此装配) ----------
-    // 逻辑见 include/control/marker/target_selector.hpp 与 yaw_aligner.hpp
+    // 逻辑见 flylab_control 的 include/marker/target_selector.hpp 与 yaw_aligner.hpp
     selector_ = std::make_unique<TargetSelector>(get_logger(),
       TargetSelector::Params{target_id_, target_fallback_, reacquire_sec_});
     yaw_aligner_ = std::make_unique<YawAligner>(get_logger(), get_clock(),
@@ -906,7 +906,7 @@ private:
     // 下降会放大误差, 门控自动收小停降回去对齐, 自平衡
 
     // ---------------- 朝向对齐 (全程并行: 云台 → 码 0° 方向 + 偏置, 机头跟随) ----------------
-    // 状态机/滤波/锁定/门控在 YawAligner (include/control/marker/yaw_aligner.hpp);
+    // 状态机/滤波/锁定/门控在 YawAligner (flylab_control 的 include/marker/yaw_aligner.hpp);
     // 这里只提供测量输入: 云台方位 = 画面上方 (0,0,-1) 经云台姿态旋到机
     // 体系取水平方位 (与码方位同一姿态链, 不假设相机垂直向下), 码方位见
     // markerYawDeg()。跟随请求/误差收发经 GimbalFollow 组件 (gimbal_follow.hpp)

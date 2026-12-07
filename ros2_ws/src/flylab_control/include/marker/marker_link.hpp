@@ -1,6 +1,6 @@
 // Copyright 2026 flylab
-#ifndef FLYLAB_VISION__CONTROL__ARUCO__MARKER_LINK_HPP_
-#define FLYLAB_VISION__CONTROL__ARUCO__MARKER_LINK_HPP_
+#ifndef FLYLAB_CONTROL__MARKER__MARKER_LINK_HPP_
+#define FLYLAB_CONTROL__MARKER__MARKER_LINK_HPP_
 
 /// 码检测三节点 (aruco_node / fractal_node / marker_landing_node) 共用的
 /// 地面站同步小件 —— 原三节点各写一份的重复在此单源化:
@@ -21,10 +21,10 @@
 #include <std_msgs/msg/int32.hpp>
 #include <std_msgs/msg/string.hpp>
 
-#include "marker/aruco_detector.hpp"
-#include "common/gcs_topics.hpp"
+#include "marker/marker_observation.hpp"
+#include "gcs_topics.hpp"
 
-namespace flylab_vision
+namespace flylab_control
 {
 
 /// 地面站运行时参数同步通道: latched 话题的订阅、QoS、非法值门控与去重
@@ -202,7 +202,7 @@ private:
 /// 返回 -1。fx 与检测器同源: 有标定用标定 K, 否则按当前同步 FOV 估算
 inline double physical_width(
   double img_w, bool calibrated, double fx, double fov_deg,
-  const Detection & d)
+  const MarkerObservation & d)
 {
   if (!d.has_pose || img_w <= 0.0) {
     return -1.0;
@@ -219,7 +219,7 @@ inline double physical_width(
 /// (米), tvec=[x,y,z] 码中心相机系位置 (仅 has_pose 时有, 否则缺省 ——
 /// 地面站显示 '— (无位姿)')。返回完整对象 (含花括号)。
 inline std::string largest_fields_json(
-  double img_w, double img_h, const Detection & d, double wm)
+  double img_w, double img_h, const MarkerObservation & d, double wm)
 {
   std::ostringstream js;
   const double area = img_w > 0.0 ?
@@ -242,6 +242,6 @@ inline std::string largest_fields_json(
   return js.str();
 }
 
-}  // namespace flylab_vision
+}  // namespace flylab_control
 
-#endif  // FLYLAB_VISION__CONTROL__ARUCO__MARKER_LINK_HPP_
+#endif  // FLYLAB_CONTROL__MARKER__MARKER_LINK_HPP_

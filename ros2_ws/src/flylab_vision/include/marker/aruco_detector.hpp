@@ -8,26 +8,15 @@
 #include <opencv2/aruco.hpp>
 #include <opencv2/core.hpp>
 
+#include "marker/marker_observation.hpp"
+
 namespace flylab_vision
 {
 
-/// 单个 marker 的检测结果 (一帧可含多个)
-struct Detection
-{
-  int id = -1;
-  std::vector<cv::Point2f> corners;  // 4 角点: 左上/右上/右下/左下 (像素)
-  cv::Point2f center_px{0.f, 0.f};   // 中心像素坐标
-  cv::Point2f center_norm{0.f, 0.f}; // 中心归一化坐标
-  cv::Point2f bbox_wh{0.f, 0.f};     // 外接框宽高
-  cv::Vec3d tvec{0.0, 0.0, 0.0};     // 相机系位姿 (x右 y下 z前, 米)
-  bool has_pose = false;             // solvePnP 是否成功
-  // Case2 关键点跟踪标记 (分形码专用): detect 失败由上一帧位姿 + 关键点
-  // 匹配接管位姿, 角点为外框投影 (虚拟框, id=-1); 普通 ArUco 恒为 false
-  bool kp_tracked = false;
-  // 位姿轴端点投影: [原点, x端, y端, z端] (像素); has_pose 时有效,
-  // 供可视化画 RGB 轴
-  std::vector<cv::Point2f> axis_pts;
-};
+/// 单个 marker 的检测结果: 结构定义已迁至 flylab_control
+/// (flylab_control 的 marker/marker_observation.hpp, 控制层与检测层的数据边界),
+/// 检测层与既有视觉代码经此别名保持原名使用
+using Detection = flylab_control::MarkerObservation;
 
 /// 检测器配置
 struct DetectorConfig

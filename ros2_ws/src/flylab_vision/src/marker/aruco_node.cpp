@@ -8,7 +8,7 @@
 ///      (schema 见 flylab_gcs/overlay.py), 地面站自动叠加到画面上
 ///
 /// 地面站运行时参数同步 (码边长/视场角/字典) 与降落跟踪 ID 接收复用
-/// control/marker/marker_link.hpp 共用组件 (三节点单源)。
+/// flylab_control 的 marker/marker_link.hpp 共用组件 (三节点单源)。
 ///
 /// 运行:
 ///   ros2 run flylab_vision aruco_node
@@ -26,10 +26,16 @@
 #include "common/display_vision_node.hpp"
 #include "common/gcs_topics.hpp"
 #include "marker/aruco_detector.hpp"
-#include "control/marker/marker_link.hpp"
+#include "marker/marker_link.hpp"
 
 namespace flylab_vision
 {
+
+// marker_link 控制小件已迁 flylab_control, 注入别名
+using flylab_control::MarkerParamSync;
+using flylab_control::TrackedIdRx;
+using flylab_control::largest_fields_json;
+using flylab_control::physical_width;
 
 class ArucoNode final : public DisplayVisionNode
 {
