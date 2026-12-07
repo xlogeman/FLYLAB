@@ -261,6 +261,7 @@ class GroundStationNode(Node):
 
         # 航线执行节点状态回传: 同降落/遥控状态回传模式 (flying/idle/...)
         self._route_status = ''
+        self._route_progress = (0, 0)   # (已到达点数, 航点总数)
         self._route_status_seq = 0
         self.create_subscription(
             String, config.ROUTE_STATUS_TOPIC, self._route_status_cb, 10)
@@ -404,12 +405,23 @@ class GroundStationNode(Node):
         self.teleop_v_limit_pub.publish(m)
 
     def _route_status_cb(self, msg):
-        self._route_status = msg.data.strip()
+        """航线执行状态 (JSON {"state":..., "done":..., "total":...}):
+        解析失败静默 (节点端保证 schema)。"""
+        try:
+            data = json.loads(msg.data)
+            state = str(data.get('state', ''))
+            done = int(data.get('done', 0))
+            total = int(data.get('total', 0))
+        except Exception:
+            return
+        self._route_status = state
+        self._route_progress = (done, total)
         self._route_status_seq += 1
 
     def get_route_status(self):
-        """返回 (最新航线执行状态, 事件序号); 序号变化 = 有新状态事件。"""
-        return self._route_status, self._route_status_seq
+        """返回 (最新航线执行状态, (已到达点数, 航点总数), 事件序号);
+        序号变化 = 有新状态事件。"""
+        return self._route_status, self._route_progress, self._route_status_seq
 
     def publish_route_waypoints(self, waypoints):
         """下发地图航点 (latched): waypoints 为 [[north, east, alt]] 世界

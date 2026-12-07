@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -147,12 +148,22 @@ private:
 
   void publishStatus(const std::string & s)
   {
-    if (s == status_) {
+    // JSON 载荷: state + 执行进度 (done=已到达点数, total=航点总数)。
+    // 地面站据此联动菜单/地图 (含"已飞过航点置灰")。变化才发布。
+    size_t done = 0, total = 0;
+    wp_lock_.lock();
+    total = waypoints_.size();
+    done = wp_idx_;
+    wp_lock_.unlock();
+    char buf[160];
+    std::snprintf(buf, sizeof(buf),
+      "{\"state\":\"%s\",\"done\":%zu,\"total\":%zu}", s.c_str(), done, total);
+    if (status_json_ == buf) {
       return;
     }
-    status_ = s;
+    status_json_ = buf;
     std_msgs::msg::String m;
-    m.data = s;
+    m.data = buf;
     status_pub_->publish(m);
   }
 
@@ -180,20 +191,44 @@ private:
     if (state_ != State::FLYING) {
       return;   // 非飞行中: 新航线缓存在槽里, requestStart 时从 0 起
     }
-    // 飞行中换线: 在新航点里找离"当前目标点"最近的那个作新索引
-    // (编辑通常落在未飞段; 原目标被删则就近续飞)。语义 = 就近接管。
     if (wps.empty()) {
       RCLCPP_WARN(get_logger(), "飞行中收到空航线, 按撤线处理: 中断交还");
       beginRelease("route-cleared");
       return;
     }
+    // 飞行中换线: 两级匹配 ——
+    //   1) 旧目标点仍在新航线中 (0.3m 内) → 保持飞向它 (索引随列表更新),
+    //      覆盖"在后面插入新点/删除已飞过的点/改前面点"等不影响当前
+    //      目标的编辑;
+    //   2) 旧目标已被删 (全表最近距离 > 0.3m) → 只在"未飞段"(索引 >=
+    //      当前索引) 里就近选。不能全表就近: 删掉当前目标后, 刚飞过的
+    //      上一点往往比后续点离旧目标更近, 会错误折返重飞。
+    const Eigen::Vector3d old_tgt = target_;
+    const size_t cur_idx = wp_idx_;
     size_t best = 0;
     double best_d = std::numeric_limits<double>::max();
     for (size_t i = 0; i < wps.size(); ++i) {
-      const double d = (wps[i] - target_).norm();
+      const double d = (wps[i] - old_tgt).norm();
       if (d < best_d) {
         best_d = d;
         best = i;
+      }
+    }
+    if (best_d > 0.3) {
+      bool found = false;
+      size_t fb = best;
+      double fd = std::numeric_limits<double>::max();
+      for (size_t i = cur_idx; i < wps.size(); ++i) {
+        const double d = (wps[i] - old_tgt).norm();
+        if (d < fd) {
+          fd = d;
+          fb = i;
+          found = true;
+        }
+      }
+      if (found) {
+        best = fb;
+        best_d = fd;
       }
     }
     wp_lock_.lock();
@@ -203,6 +238,7 @@ private:
     RCLCPP_INFO(
       get_logger(), "飞行中航线更新: %zu 点, 当前目标切至第 %zu 点 (距旧目标 %.1f m)",
       wps.size(), best + 1, best_d);
+    publishStatus("flying");   // 换线可能改变当前目标索引, 同步进度给地面站
   }
 
   // ---------- 接管/交还 (照抄 teleop 状态机语义) ----------
@@ -371,6 +407,9 @@ private:
     if (h_err < reach_dist_ && std::abs(err.z()) < reach_z_ && speed < reach_speed_) {
       if (idx + 1 >= total) {
         RCLCPP_INFO(get_logger(), "\033[32m航线飞行完成 (%zu 点全部到达), 交还控制权\033[0m", total);
+        wp_lock_.lock();
+        wp_idx_ = total;   // 全部置为已到达 (进度回传 done == total)
+        wp_lock_.unlock();
         beginRelease("route-finished");
         return;
       }
@@ -382,6 +421,7 @@ private:
       RCLCPP_INFO(get_logger(), "\033[32m第 %zu 点已到达, 飞往第 %zu 点 "
         "(N %.1f E %.1f ALT %.1f)\033[0m",
         idx + 1, wp_idx_ + 1, tgt.x(), tgt.y(), -tgt.z());
+      publishStatus("flying");   // 进度变化: done 已推进 (JSON 去重, 只真正发有变化的)
       err = tgt - p;   // 换新目标后重算误差
     }
 
@@ -418,7 +458,7 @@ private:
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;
   rclcpp::TimerBase::SharedPtr timer_;
   std::string link_;
-  std::string status_;
+  std::string status_json_;   // 上次发布的 JSON (去重)
   double kp_ = 0.8;
   double v_xy_ = 8.0;
   double v_z_ = 2.0;

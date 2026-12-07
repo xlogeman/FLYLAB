@@ -117,9 +117,10 @@ class RouteFlightPanelMixin:
 
     def _check_route_status(self):
         """航线执行节点状态事件: engaging=接管 offboard 中, flying=航线
-        执行中 (地图联动), releasing/idle/failed/error:*=已结束 (菜单弹起
-        + 回收进程 + 地图复位)。状态带序号, 只处理新事件。"""
-        status, seq = self.node.get_route_status()
+        执行中 (地图联动 + 进度置灰), releasing/idle/failed/error:*=
+        已结束 (菜单弹起 + 回收进程 + 地图复位)。状态带序号, 只处理新
+        事件; 进度 (done) 随状态事件携带, 节点侧变化才发布。"""
+        status, progress, seq = self.node.get_route_status()
         if seq == self._last_route_seq:
             return
         self._last_route_seq = seq
@@ -127,6 +128,7 @@ class RouteFlightPanelMixin:
             return
         if status == 'flying':
             self.map_view.set_flight_active(True)
+            self.map_view.set_route_progress(progress[0])
         elif status == 'engaging':
             self.log.info('航线飞行: 执行节点接管 offboard 中 ...')
         elif status == 'releasing':

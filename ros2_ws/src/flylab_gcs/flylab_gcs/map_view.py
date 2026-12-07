@@ -80,6 +80,7 @@ class MapView(QWidget):
         self._flying = False # 航点飞行进行中 (执行层经 set_flight_active 回报)
         self._airborne = False  # 飞机在空中 (主窗口轮询经 set_vehicle_airborne 喂入)
         self._route_armed = False  # 航线布防 (工具栏"航线飞行"按钮, 见 set_route_armed)
+        self._route_done = 0   # 已到达航点数 (执行节点经 set_route_progress 回报)
         self.setMinimumHeight(200)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
@@ -185,8 +186,15 @@ class MapView(QWidget):
     # ---------- 地图菜单与航点 ----------
 
     def set_flight_active(self, flying):
-        """执行层回报航点飞行状态: 控制菜单项可用性与航线绘制样式。"""
+        """执行层回报航点飞行状态: 控制菜单项可用性与航线绘制样式。
+        结束时进度不清零 (置灰的已飞点保留到下次开始飞行归零)。"""
         self._flying = bool(flying)
+        self.update()
+
+    def set_route_progress(self, done):
+        """执行节点进度回报: 已到达航点数 (下一待飞点 = done)。
+        飞行中已飞过航点置灰、下一待飞点高亮。"""
+        self._route_done = max(0, int(done))
         self.update()
 
     def set_vehicle_airborne(self, airborne):
@@ -506,7 +514,7 @@ class MapView(QWidget):
             p.setPen(QPen(self.WP_LINE, 1, Qt.DashLine))
             if len(route) >= 2:
                 p.drawPolyline(QPolygonF(route))
-            done_cnt = 0   # 飞行中已飞过航点数: 执行层后续经扩展接口回报, 界面暂全按待飞画
+            done_cnt = self._route_done if self._flying else 0   # 执行节点进度回报 (set_route_progress)
             fnt2 = QFont()
             fnt2.setPixelSize(10)
             for i, wp in enumerate(self._waypoints):
