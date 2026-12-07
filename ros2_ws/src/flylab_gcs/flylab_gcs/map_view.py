@@ -27,7 +27,8 @@ class MapView(QWidget):
     """
 
     MIN_SPAN_M = 20.0        # 视野最小水平跨度 (米), 刚起飞不满屏狂放
-    PITCH0 = 60.0            # 默认俯仰角 (度, 0=正俯视, 90=贴地平视)
+    PITCH0 = 0.0             # 默认俯仰角 (度, 0=正俯视) —— 默认俯视图,
+                             # 左键上下拖动可调 3D 视角, 右键复位回俯视
     SMOOTH_K = 0.35          # 每拍 (33ms) 向最新采样点趋近的比例
     TRAIL = QColor('#1a73e8')
     ARROW = QColor('#2d8a3e')
@@ -112,7 +113,7 @@ class MapView(QWidget):
             self._pan(dx, dy)
         else:
             self._view['yaw'] = (self._view['yaw'] + dx * 0.4) % 360.0
-            self._view['pitch'] = max(5.0, min(89.0,
+            self._view['pitch'] = max(0.0, min(89.0,
                                                self._view['pitch'] + dy * 0.4))
         self.update()
         ev.accept()
