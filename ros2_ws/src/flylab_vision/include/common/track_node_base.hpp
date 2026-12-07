@@ -19,6 +19,10 @@
 namespace flylab_vision
 {
 
+// 控制原语已迁至 flylab_control 包 (control/track/*), 此处注入别名
+using flylab_control::GimbalServo;
+using flylab_control::TrackTakeover;
+
 /// 单目标追踪展示节点公共层 —— yolo_track_node / ortrack_node 的共用脚手架。
 ///
 /// 在 DisplayVisionNode (图像输入/启停/标注) 之上, 封装两条追踪链路完全

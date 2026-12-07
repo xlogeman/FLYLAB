@@ -1,6 +1,6 @@
 // Copyright 2026 flylab
-#ifndef FLYLAB_VISION__CONTROL__TRACK__GIMBAL_SERVO_HPP_
-#define FLYLAB_VISION__CONTROL__TRACK__GIMBAL_SERVO_HPP_
+#ifndef FLYLAB_CONTROL__CONTROL__TRACK__GIMBAL_SERVO_HPP_
+#define FLYLAB_CONTROL__CONTROL__TRACK__GIMBAL_SERVO_HPP_
 
 #include <atomic>
 #include <chrono>
@@ -12,11 +12,11 @@
 
 #include <opencv2/core.hpp>
 #include <rclcpp/rclcpp.hpp>
-#include "common/gcs_topics.hpp"
+#include "control/gcs_topics.hpp"
 #include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
 
-namespace flylab_vision
+namespace flylab_control
 {
 
 /// 云台视觉伺服 (目标追踪 -> 软云台, 让追踪目标保持在画面中央)。
@@ -250,6 +250,6 @@ private:
   std::chrono::steady_clock::time_point frame_t_;  // 最近一帧到达时刻
 };
 
-}  // namespace flylab_vision
+}  // namespace flylab_control
 
-#endif  // FLYLAB_VISION__CONTROL__TRACK__GIMBAL_SERVO_HPP_
+#endif  // FLYLAB_CONTROL__CONTROL__TRACK__GIMBAL_SERVO_HPP_

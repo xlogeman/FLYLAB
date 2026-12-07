@@ -40,12 +40,15 @@
 #include <std_msgs/msg/string.hpp>
 
 #include "composite_cbf/CbfSafetyFilter.hpp"
-#include "offboard/cbf_offboard_client.hpp"
-#include "offboard/px4_offboard_client.hpp"
+#include "control/cbf_offboard_client.hpp"
+#include "control/px4_offboard_client.hpp"
 #include "common/gcs_topics.hpp"
 
 namespace flylab_vision
 {
+
+// 执行层 / 控制原语在 flylab_control 包 (control/*), 注入别名
+using namespace flylab_control;  // NOLINT
 
 namespace
 {

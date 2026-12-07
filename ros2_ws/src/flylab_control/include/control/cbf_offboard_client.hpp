@@ -43,7 +43,7 @@
 #include "cbf_topics.hpp"
 #include "px4_offboard_client_base.hpp"
 
-namespace flylab_vision
+namespace flylab_control
 {
 
 /// 装饰器配置 (namespace 级: 默认参数语法要求在类定义完成前可见)
@@ -282,6 +282,6 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr obstacle_sub_;
 };
 
-}  // namespace flylab_vision
+}  // namespace flylab_control
 
 #endif  // CBF_OFFBOARD_CLIENT_HPP_

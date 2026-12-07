@@ -24,7 +24,7 @@
 
 #include "px4_offboard_client_base.hpp"
 
-namespace flylab_vision
+namespace flylab_control
 {
 
 /// 飞控导航模式名 (VehicleStatus.msg 常用枚举), 诊断日志用
@@ -371,6 +371,6 @@ private:
   bool engaged_logged_ = false;
 };
 
-}  // namespace flylab_vision
+}  // namespace flylab_control
 
 #endif  // PX4_OFFBOARD_CLIENT_UXRCE_HPP_

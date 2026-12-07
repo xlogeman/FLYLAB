@@ -1,7 +1,7 @@
 // Copyright 2026 flylab
 /// 降落纯数学助手 —— 无 ROS 依赖的纯函数/纯逻辑, 可独立单测
-#ifndef FLYLAB_VISION__CONTROL__ARUCO__LANDING_MATH_HPP_
-#define FLYLAB_VISION__CONTROL__ARUCO__LANDING_MATH_HPP_
+#ifndef FLYLAB_CONTROL__CONTROL__ARUCO__LANDING_MATH_HPP_
+#define FLYLAB_CONTROL__CONTROL__ARUCO__LANDING_MATH_HPP_
 
 #include <cmath>
 #include <vector>
@@ -9,7 +9,7 @@
 #include <opencv2/core.hpp>
 #include <geometry_msgs/msg/quaternion.hpp>
 
-namespace flylab_vision
+namespace flylab_control
 {
 
 inline double clampd(double v, double lim)
@@ -121,6 +121,6 @@ private:
   std::vector<cv::Point3d> positions_;  // 滑动窗口 (ENU)
 };
 
-}  // namespace flylab_vision
+}  // namespace flylab_control
 
-#endif  // FLYLAB_VISION__CONTROL__ARUCO__LANDING_MATH_HPP_
+#endif  // FLYLAB_CONTROL__CONTROL__ARUCO__LANDING_MATH_HPP_

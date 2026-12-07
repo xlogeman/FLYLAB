@@ -13,7 +13,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 
-namespace flylab_vision
+namespace flylab_control
 {
 
 /// PX4 offboard 执行层公共接口 (MAVROS / uXRCE 两个实现)
@@ -88,6 +88,6 @@ public:
   virtual void requestLoiter() = 0;
 };
 
-}  // namespace flylab_vision
+}  // namespace flylab_control
 
 #endif  // PX4_OFFBOARD_CLIENT_BASE_HPP_

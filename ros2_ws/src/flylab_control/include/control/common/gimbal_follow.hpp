@@ -1,7 +1,7 @@
 // Copyright 2026 flylab
 /// 机头跟随通道 (相机侧反卷) —— aruco 降落 / 目标追踪反控共用组件
-#ifndef FLYLAB_VISION__CONTROL__COMMON__GIMBAL_FOLLOW_HPP_
-#define FLYLAB_VISION__CONTROL__COMMON__GIMBAL_FOLLOW_HPP_
+#ifndef FLYLAB_CONTROL__CONTROL__COMMON__GIMBAL_FOLLOW_HPP_
+#define FLYLAB_CONTROL__CONTROL__COMMON__GIMBAL_FOLLOW_HPP_
 
 #include <cmath>
 #include <string>
@@ -10,7 +10,7 @@
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/float64.hpp>
 
-namespace flylab_vision
+namespace flylab_control
 {
 
 /// 机头跟随通道封装 (地面站相机侧反卷, 世界锚定 —— 机体转动时相对偏航收敛):
@@ -90,6 +90,6 @@ private:
   rclcpp::Time err_t_{0, 0, RCL_ROS_TIME};  // 误差到达时刻 (新鲜度判定)
 };
 
-}  // namespace flylab_vision
+}  // namespace flylab_control
 
-#endif  // FLYLAB_VISION__CONTROL__COMMON__GIMBAL_FOLLOW_HPP_
+#endif  // FLYLAB_CONTROL__CONTROL__COMMON__GIMBAL_FOLLOW_HPP_

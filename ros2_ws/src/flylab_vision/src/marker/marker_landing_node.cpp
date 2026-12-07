@@ -73,11 +73,14 @@
 #include "common/image_utils.hpp"
 #include "common/gcs_topics.hpp"
 #include "control/common/gimbal_follow.hpp"
-#include "offboard/cbf_offboard_client.hpp"
-#include "offboard/px4_offboard_client.hpp"
+#include "control/cbf_offboard_client.hpp"
+#include "control/px4_offboard_client.hpp"
 
 namespace flylab_vision
 {
+
+// 执行层 / 控制原语在 flylab_control 包 (control/*), 注入别名
+using namespace flylab_control;  // NOLINT
 
 namespace
 {

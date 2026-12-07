@@ -17,7 +17,7 @@
   <depend>mavros_msgs</depend>
   <depend>nav_msgs</depend>
   <depend>composite_cbf</depend>
-  <depend>flylab_offboard</depend>
+  <depend>flylab_control</depend>
   <depend>libopencv-dev</depend>
   <depend>ament_index_cpp</depend>
 

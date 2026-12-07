@@ -23,7 +23,7 @@
 
 #include "px4_offboard_client_base.hpp"
 
-namespace flylab_vision
+namespace flylab_control
 {
 
 class Px4OffboardClientMavros : public Px4OffboardClientBase
@@ -311,6 +311,6 @@ private:
   bool engaged_logged_ = false;
 };
 
-}  // namespace flylab_vision
+}  // namespace flylab_control
 
 #endif  // PX4_OFFBOARD_CLIENT_MAVROS_HPP_

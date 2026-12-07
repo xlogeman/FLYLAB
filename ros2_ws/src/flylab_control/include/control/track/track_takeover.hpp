@@ -1,6 +1,6 @@
 // Copyright 2026 flylab
-#ifndef FLYLAB_VISION__CONTROL__TRACK__TRACK_TAKEOVER_HPP_
-#define FLYLAB_VISION__CONTROL__TRACK__TRACK_TAKEOVER_HPP_
+#ifndef FLYLAB_CONTROL__CONTROL__TRACK__TRACK_TAKEOVER_HPP_
+#define FLYLAB_CONTROL__CONTROL__TRACK__TRACK_TAKEOVER_HPP_
 
 #include <algorithm>
 #include <chrono>
@@ -11,17 +11,17 @@
 
 #include <geometry_msgs/msg/quaternion.hpp>
 #include <rclcpp/rclcpp.hpp>
-#include "common/gcs_topics.hpp"
+#include "control/gcs_topics.hpp"
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/string.hpp>
 
 #include "control/common/gimbal_follow.hpp"
-#include "offboard/cbf_offboard_client.hpp"
-#include "offboard/px4_offboard_client.hpp"
+#include "control/cbf_offboard_client.hpp"
+#include "control/px4_offboard_client.hpp"
 #include "control/track/guidance_math.hpp"
 
-namespace flylab_vision
+namespace flylab_control
 {
 
 /// 目标追踪反控接管层 (yolo_track / ortrack 共用): 接管 offboard 拿到飞机
@@ -923,6 +923,6 @@ private:
     std::numeric_limits<double>::quiet_NaN();  // 滤波后水平距 (m)
 };
 
-}  // namespace flylab_vision
+}  // namespace flylab_control
 
-#endif  // FLYLAB_VISION__CONTROL__TRACK__TRACK_TAKEOVER_HPP_
+#endif  // FLYLAB_CONTROL__CONTROL__TRACK__TRACK_TAKEOVER_HPP_

@@ -20,7 +20,7 @@ find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs aruco calib3d dnn
 find_package(nav_msgs REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(composite_cbf REQUIRED)
-find_package(flylab_offboard REQUIRED)
+find_package(flylab_control REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 
 # ---------- onnxruntime (第三方预编译包, yolo 推理后端) ----------
@@ -41,8 +41,8 @@ add_library(vision_common src/common/image_utils.cpp)
 target_include_directories(vision_common PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
-target_link_libraries(vision_common ${OpenCV_LIBS} flylab_offboard::flylab_offboard)
-# flylab_offboard 随 vision_common 传递 (gcs_topics.hpp 引用 offboard/cbf_topics.hpp,
+target_link_libraries(vision_common ${OpenCV_LIBS} flylab_control::flylab_control)
+# flylab_control 随 vision_common 传递 (gcs_topics.hpp 引用 control/cbf_topics.hpp,
 # 仅引头文件常量; 各节点统一经 add_vision_exec 链 vision_common 获得该 include 路径)
 ament_target_dependencies(vision_common sensor_msgs ament_index_cpp)
 
@@ -112,19 +112,19 @@ flylab_node(yolo_segment_node src/segment/yolo_segment_node.cpp yolo_segment)
 flylab_node(yolo_semantic_node src/semantic/yolo_semantic_node.cpp yolo_semantic)
 flylab_node(yolo_track_node src/track/yolo_track_node.cpp yolo_tracker yolo_detector)
 flylab_node(ortrack_node src/track/ortrack_node.cpp ortrack yolo_classifier)
-# 两个追踪节点接入了反控接管层 (control/track/track_takeover.hpp → flylab_offboard 包),
+# 两个追踪节点接入了反控接管层 (control/track/track_takeover.hpp → flylab_control 包),
 # 补 PX4 执行链路依赖 (展示节点模板默认只有 sensor/std_msgs)
 ament_target_dependencies(yolo_track_node px4_msgs geometry_msgs mavros_msgs)
-target_link_libraries(yolo_track_node flylab_offboard::flylab_offboard)
+target_link_libraries(yolo_track_node flylab_control::flylab_control)
 ament_target_dependencies(ortrack_node px4_msgs geometry_msgs mavros_msgs)
-target_link_libraries(ortrack_node flylab_offboard::flylab_offboard)
+target_link_libraries(ortrack_node flylab_control::flylab_control)
 flylab_node(wilor_node src/wilor/wilor_node.cpp wilor)
 flylab_node(face_detect_node src/face/face_detect_node.cpp scrfd_detector facexformer)
 
-# ---------- ROS2 节点: ArUco 视觉降落 (业务节点, 执行层用 flylab_offboard 包) ----------
+# ---------- ROS2 节点: ArUco 视觉降落 (业务节点, 执行层用 flylab_control 包) ----------
 # 不走 flylab_node 模板: 控制链路依赖与展示型节点不同
 add_executable(marker_landing_node src/marker/marker_landing_node.cpp)
-target_link_libraries(marker_landing_node aruco_detector fractal_detector vision_common flylab_offboard::flylab_offboard)
+target_link_libraries(marker_landing_node aruco_detector fractal_detector vision_common flylab_control::flylab_control)
 ament_target_dependencies(
   marker_landing_node rclcpp sensor_msgs std_msgs px4_msgs geometry_msgs mavros_msgs)
 
@@ -132,7 +132,7 @@ ament_target_dependencies(
 # 内嵌 CBF 安全滤波 (composite_cbf/cbf_filter, 见 teleop_node.cpp 头注):
 # 安全模式开启时对摇杆速度指令做防碰撞偏转
 add_executable(teleop_node src/teleop/teleop_node.cpp)
-target_link_libraries(teleop_node vision_common composite_cbf::cbf_filter flylab_offboard::flylab_offboard)
+target_link_libraries(teleop_node vision_common composite_cbf::cbf_filter flylab_control::flylab_control)
 target_include_directories(teleop_node SYSTEM PRIVATE ${EIGEN3_INCLUDE_DIR})
 ament_target_dependencies(teleop_node rclcpp std_msgs px4_msgs geometry_msgs mavros_msgs sensor_msgs nav_msgs)
 

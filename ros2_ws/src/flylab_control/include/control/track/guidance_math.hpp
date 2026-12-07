@@ -1,6 +1,6 @@
 // Copyright 2026 flylab
-#ifndef FLYLAB_VISION__CONTROL__TRACK__GUIDANCE_MATH_HPP_
-#define FLYLAB_VISION__CONTROL__TRACK__GUIDANCE_MATH_HPP_
+#ifndef FLYLAB_CONTROL__CONTROL__TRACK__GUIDANCE_MATH_HPP_
+#define FLYLAB_CONTROL__CONTROL__TRACK__GUIDANCE_MATH_HPP_
 
 /// 反控制导共用控制原语 (纯函数, 无 ROS 依赖, 可独立单测)。
 ///
@@ -26,7 +26,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace flylab_vision
+namespace flylab_control
 {
 
 /// 死区回差 + 中心减速 P 律: in_deadband 为迟滞状态 (调用方持有, 随
@@ -72,6 +72,6 @@ inline double body_pitch_rad(double x, double y, double z, double w)
   return std::asin(std::clamp(2.0 * (x * z + w * y), -1.0, 1.0));
 }
 
-}  // namespace flylab_vision
+}  // namespace flylab_control
 
-#endif  // FLYLAB_VISION__CONTROL__TRACK__GUIDANCE_MATH_HPP_
+#endif  // FLYLAB_CONTROL__CONTROL__TRACK__GUIDANCE_MATH_HPP_
