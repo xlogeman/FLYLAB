@@ -54,6 +54,13 @@ TELEOP_CMD = ['ros2', 'run', 'flylab_vision', 'teleop_node',
               '-p', 'v_z:=3.0',            # 升降速度上限 m/s (默认2.0; 飞控按 MPC_Z_VEL_MAX_UP/DN 二次夹紧)
               '-p', f'yaw_rate_deg:={TELEOP_YAW_RATE_DEG_S}']  # 与 gimbal.TELEOP_YAW_RATE_DEG_S 同源
 
+# ---------- 航线飞行 (地图航点 → offboard 逐点导航, 执行节点 flylab_vision/route_node) ----------
+# 航点经 /flylab/route_waypoints (latched) 随编辑即时下发 (见 topics.py),
+# "开始飞行/取消" 走 CMD_TOPIC 命令字; 布防(勾选航线飞行)时拉起节点进程
+ROUTE_START_CMD = 'route_start'
+ROUTE_STOP_CMD = 'route_stop'
+ROUTE_NODE_CMD = ['ros2', 'run', 'flylab_vision', 'route_node']
+
 # ---------- CBF 安全滤波 (安全模式按钮拉起, 遥控速度指令防碰撞偏转) ----------
 # cbf_safety.launch: airsim_lidar + cbf_pc_selector —— 遥控接管会退出飞行
 # 链路 (雷达采集在链路里), 故雷达采集并入本链路, 纯遥控时点云不断流。

@@ -108,6 +108,9 @@ TELEOP_V_LIMIT_TOPIC = '/flylab/teleop_v_limit'
 # 订阅缓存为航线; latched 保证后启动的执行节点一接入即拿到当前航线。
 # 清空航线发空数组。执行时机 ("开始飞行") 走 CMD_TOPIC 命令字, 与本话题分离。
 ROUTE_WAYPOINTS_TOPIC = '/flylab/route_waypoints'
+# 航线执行节点状态回传 (engaging/flying/releasing/idle/failed + error:*),
+# 地面站据此联动菜单项与地图飞行状态 (同降落/遥控状态回传模式)
+ROUTE_STATUS_TOPIC = '/flylab/route_status'
 
 # CBF 安全滤波开关 (latched Bool): teleop_panel"安全模式"按钮下发,
 # teleop_node 内嵌 CbfSafetyFilter 收 True 即对速度指令做防碰撞偏转

@@ -136,6 +136,13 @@ target_link_libraries(teleop_node vision_common composite_cbf::cbf_filter flylab
 target_include_directories(teleop_node SYSTEM PRIVATE ${EIGEN3_INCLUDE_DIR})
 ament_target_dependencies(teleop_node rclcpp std_msgs px4_msgs geometry_msgs mavros_msgs sensor_msgs nav_msgs)
 
+# ---------- ROS2 节点: 航线飞行执行 (地图航点 → offboard 逐点导航) ----------
+# 位置 P 律 → sendVelocityFRD 速度链 (过 CBF 装饰器), 见 route_node.cpp 头注
+add_executable(route_node src/route/route_node.cpp)
+target_link_libraries(route_node vision_common composite_cbf::cbf_filter flylab_control::flylab_control)
+target_include_directories(route_node SYSTEM PRIVATE ${EIGEN3_INCLUDE_DIR})
+ament_target_dependencies(route_node rclcpp std_msgs px4_msgs geometry_msgs mavros_msgs sensor_msgs nav_msgs)
+
 # WiLoR 模型 (models/hand/): 只装 detector.onnx + wilor_fp16_dyn.onnx
 # (动态 batch 版, 默认; 旧静态 wilor_fp16.onnx 保留可经参数回退), 共 ~2.5GB;
 # MANO 网格拓扑 (原 mano_faces.npy) 已烘焙
@@ -164,7 +171,7 @@ install(DIRECTORY ${ARUCO3_ROOT}/build/
 
 install(TARGETS vision_common
   aruco_detector fractal_detector yolo_detector yolo_classifier yolo_depth yolo_obb yolo_pose yolo_segment yolo_semantic yolo_tracker ortrack wilor scrfd_detector facexformer
-  aruco_node fractal_node yolo_detector_node yolo_cls_node yolo_depth_node yolo_obb_node yolo_pose_node yolo_segment_node yolo_semantic_node yolo_track_node ortrack_node wilor_node face_detect_node marker_landing_node teleop_node
+  aruco_node fractal_node yolo_detector_node yolo_cls_node yolo_depth_node yolo_obb_node yolo_pose_node yolo_segment_node yolo_semantic_node yolo_track_node ortrack_node wilor_node face_detect_node marker_landing_node teleop_node route_node
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION lib/${PROJECT_NAME})

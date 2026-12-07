@@ -111,6 +111,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.flight_proc = ManagedProcess(self.log, '飞行链路', on_line=proc_line)  # ros2 launch 整链路
         self.land_proc = ManagedProcess(self.log, '降落节点', on_line=proc_line)
         self.teleop_proc = ManagedProcess(self.log, '遥控节点', on_line=proc_line)
+        self.route_proc = ManagedProcess(self.log, '航线执行节点', on_line=proc_line)
         self.safety_proc = ManagedProcess(self.log, 'CBF 点云降采样', on_line=proc_line)
 
         # 飞行控制: 独立 RPC 会话 (与相机抓取互不拖累)
@@ -122,6 +123,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.running_flight = None   # 运行中的飞行链路 (config.FLIGHT_LINKS 项)
         self._last_landing_seq = 0     # 已处理的降落状态事件序号
         self._last_teleop_seq = 0      # 已处理的遥控状态事件序号
+        self._last_route_seq = 0       # 已处理的航线执行状态事件序号
         self._last_takeover_seq = 0    # 已处理的目标追踪反控状态事件序号
         # 归一化遥控量 (-1..1): x 前 y 右 z 升 w 左转, 组合成 Twist 下发
         self._teleop_axes = {'x': 0.0, 'y': 0.0, 'z': 0.0, 'w': 0.0}
@@ -311,6 +313,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
                          veh_ok and self.veh_ctrl.is_flying())
         self._check_landing_status()  # 降落结果反馈 (成功/中止 → 菜单项弹起)
         self._check_teleop_status()   # 遥控状态 (接管成功/交还/失败 → 菜单项与摇杆联动)
+        self._check_route_status()    # 航线执行状态 (飞行中/交还/失败 → 菜单与地图联动)
         self._check_takeover_status()  # 目标追踪反控状态 (接管/交还/失败 → 菜单项联动)
         self._update_takeover_gates()   # 降落(视觉反控)/遥控互斥门控
         self._log_forward_stats()   # 转发断流告警 (2s 一次, 计数在转发线程)

@@ -259,6 +259,12 @@ class GroundStationNode(Node):
         self.route_wp_pub = self.create_publisher(
             Float64MultiArray, config.ROUTE_WAYPOINTS_TOPIC, LATCHED_QOS)
 
+        # 航线执行节点状态回传: 同降落/遥控状态回传模式 (flying/idle/...)
+        self._route_status = ''
+        self._route_status_seq = 0
+        self.create_subscription(
+            String, config.ROUTE_STATUS_TOPIC, self._route_status_cb, 10)
+
         # 航向跟随的算法通道 (反控算法控制云台 + 机头跟随, 通道约定见
         # config): offboard 单写者原则下, 反控期间的偏航指令由算法节点
         # 自己注入, 地面站只提供师资与云台控制权。抓取器在界面侧构造,
@@ -396,6 +402,14 @@ class GroundStationNode(Node):
         m = Float64MultiArray()
         m.data = [float(v_xy), float(v_z)]
         self.teleop_v_limit_pub.publish(m)
+
+    def _route_status_cb(self, msg):
+        self._route_status = msg.data.strip()
+        self._route_status_seq += 1
+
+    def get_route_status(self):
+        """返回 (最新航线执行状态, 事件序号); 序号变化 = 有新状态事件。"""
+        return self._route_status, self._route_status_seq
 
     def publish_route_waypoints(self, waypoints):
         """下发地图航点 (latched): waypoints 为 [[north, east, alt]] 世界

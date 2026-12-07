@@ -57,6 +57,7 @@ constexpr const char * TRACK_STATUS_TOPIC = "/flylab/track_status";         // �
 
 // ---------- 航线飞行 ----------
 constexpr const char * ROUTE_WAYPOINTS_TOPIC = "/flylab/route_waypoints";  // 地图航点下发 (扁平 [n,e,alt,...] NED 米, latched; 清空=空数组)
+constexpr const char * ROUTE_STATUS_TOPIC = "/flylab/route_status";        // 执行状态回传 (engaging/flying/releasing/idle/failed/error:*)
 
 // ---------- 手动遥控 ----------
 constexpr const char * TELEOP_CMD_TOPIC = "/flylab/teleop_cmd";             // 归一化遥控量 (Twist, -1..1)
