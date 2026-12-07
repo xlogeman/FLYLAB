@@ -17,6 +17,7 @@
 #include <std_msgs/msg/string.hpp>
 
 #include "control/common/gimbal_follow.hpp"
+#include "offboard/cbf_offboard_client.hpp"
 #include "offboard/px4_offboard_client.hpp"
 #include "control/track/guidance_math.hpp"
 
@@ -114,13 +115,17 @@ public:
     follow_slow_deg_ = follow_slow;
 
     // ---------- PX4 执行层 (复用组件, 链路按 link 参数选择) ----------
+    // 套 CbfOffboardClient 装饰器: 速度指令统一过 CBF 防碰撞偏转 (安全模式
+    // 开关经 /flylab/cbf_enable latched 下发); 俯冲打击等蓄意撞击阶段用
+    // px4_->setBypass(true) 整体旁路滤波
+    std::unique_ptr<Px4OffboardClientBase> inner;
     if (link == "mavros") {
-      px4_ = std::make_unique<Px4OffboardClientMavros>(node);
+      inner = std::make_unique<Px4OffboardClientMavros>(node);
       RCLCPP_INFO(
         node.get_logger(),
         "反控 PX4 执行链路: MAVROS (/mavros/*, fcu_url:=udp://:14542@ 专属实例)");
     } else if (link == "uxrce") {
-      px4_ = std::make_unique<Px4OffboardClientUxrce>(node);
+      inner = std::make_unique<Px4OffboardClientUxrce>(node);
       RCLCPP_INFO(
         node.get_logger(),
         "反控 PX4 执行链路: uXRCE-DDS (/fmu/*, 需 MicroXRCEAgent udp4 -p 8888)");
@@ -130,6 +135,7 @@ public:
         link.c_str());
       throw std::invalid_argument("link must be mavros or uxrce");
     }
+    px4_ = std::make_unique<CbfOffboardClient>(node, std::move(inner));
 
     // ---------- 地面站通道 (状态回传 / 机头跟随, 约定同 marker_landing) ----------
     const auto status_topic = node.declare_parameter<std::string>(

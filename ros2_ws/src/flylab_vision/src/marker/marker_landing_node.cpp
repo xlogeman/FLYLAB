@@ -73,6 +73,7 @@
 #include "common/image_utils.hpp"
 #include "common/gcs_topics.hpp"
 #include "control/common/gimbal_follow.hpp"
+#include "offboard/cbf_offboard_client.hpp"
 #include "offboard/px4_offboard_client.hpp"
 
 namespace flylab_vision
@@ -279,19 +280,24 @@ public:
     }
 
     // ---------- PX4 执行层 (复用组件: 通信/诊断/接管时序全在里面, 链路按 link 参数选择) ----------
+    // 套 CbfOffboardClient 装饰器: 速度指令统一过 CBF 防碰撞偏转 (开关经
+    // /flylab/cbf_enable latched 下发); 近地降落段点云会把地面当障碍, 实飞
+    // 验证若末段被干扰可对降落阶段整体 setBypass(true)
+    std::unique_ptr<Px4OffboardClientBase> inner;
     if (link_ == "mavros") {
-      px4_ = std::make_unique<Px4OffboardClientMavros>(*this);
+      inner = std::make_unique<Px4OffboardClientMavros>(*this);
       RCLCPP_INFO(
         get_logger(), "PX4 执行链路: MAVROS (/mavros/*, fcu_url:=udp://:14542@ 专属实例, "
         "参照 fly_ego.launch.py 启动 MAVROS)");
     } else if (link_ == "uxrce") {
-      px4_ = std::make_unique<Px4OffboardClientUxrce>(*this);
+      inner = std::make_unique<Px4OffboardClientUxrce>(*this);
       RCLCPP_INFO(
         get_logger(), "PX4 执行链路: uXRCE-DDS (/fmu/*, 需 MicroXRCEAgent udp4 -p 8888)");
     } else {
       RCLCPP_FATAL(get_logger(), "未知 link 参数 '%s' (可选 mavros|uxrce)", link_.c_str());
       throw std::invalid_argument("link must be mavros or uxrce");
     }
+    px4_ = std::make_unique<CbfOffboardClient>(*this, std::move(inner));
 
     // ---------- 地面站链路 ----------
     anno_pub_ = create_publisher<std_msgs::msg::String>(anno_topic, 10);

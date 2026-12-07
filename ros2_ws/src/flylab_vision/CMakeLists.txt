@@ -41,7 +41,9 @@ add_library(vision_common src/common/image_utils.cpp)
 target_include_directories(vision_common PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
-target_link_libraries(vision_common ${OpenCV_LIBS})
+target_link_libraries(vision_common ${OpenCV_LIBS} flylab_offboard::flylab_offboard)
+# flylab_offboard 随 vision_common 传递 (gcs_topics.hpp 引用 offboard/cbf_topics.hpp,
+# 仅引头文件常量; 各节点统一经 add_vision_exec 链 vision_common 获得该 include 路径)
 ament_target_dependencies(vision_common sensor_msgs ament_index_cpp)
 
 # ---------- 算法库模板: add_library + 头文件路径 + ort 头 + rpath ----------

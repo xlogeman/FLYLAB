@@ -13,6 +13,10 @@
   <depend>px4_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>mavros_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>eigen</depend>
+  <depend>composite_cbf</depend>
 
   <export>
     <build_type>ament_cmake</build_type>

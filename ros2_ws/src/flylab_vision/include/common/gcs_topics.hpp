@@ -8,6 +8,10 @@
 /// 本包内所有 /flylab/* 话题的字符串字面量集中在此; 节点经
 /// declare_parameter("xxx_topic", topics::XXX_TOPIC) 引用为默认值,
 /// 仍可用 ros2 参数覆盖。QoS / 话题语义见 topics.py 与各节点注释。
+/// (例外: CBF 话题字面量在 flylab_offboard/offboard/cbf_topics.hpp ——
+/// 执行层与视觉节点共用的单一来源, 此处仅别名引用)
+
+#include "offboard/cbf_topics.hpp"
 
 namespace flylab_vision
 {
@@ -55,8 +59,8 @@ constexpr const char * TRACK_STATUS_TOPIC = "/flylab/track_status";         // �
 constexpr const char * TELEOP_CMD_TOPIC = "/flylab/teleop_cmd";             // 归一化遥控量 (Twist, -1..1)
 constexpr const char * TELEOP_STATUS_TOPIC = "/flylab/teleop_status";       // 遥控状态回传
 constexpr const char * TELEOP_V_LIMIT_TOPIC = "/flylab/teleop_v_limit";     // 遥控速度上限 [v_xy, v_z] (m/s, latched)
-constexpr const char * CBF_ENABLE_TOPIC = "/flylab/cbf_enable";             // CBF 安全滤波开关 (Bool, latched)
-constexpr const char * CBF_OBSTACLE_TOPIC = "/cbf_pc_selector/output_pc";   // CBF 障碍降采样点云 (机体系)
+constexpr const char * CBF_ENABLE_TOPIC = cbf_topics::ENABLE_TOPIC;   // CBF 安全滤波开关 (Bool, latched)
+constexpr const char * CBF_OBSTACLE_TOPIC = cbf_topics::OBSTACLE_TOPIC;   // CBF 障碍降采样点云 (机体系)
 
 }  // namespace topics
 }  // namespace flylab_vision

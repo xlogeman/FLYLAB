@@ -132,15 +132,21 @@ class TeleopPanelMixin:
         self._gamepad_status.setStyleSheet('color: #888; font-size: 11px;')
         gp_row.addWidget(self._gamepad_btn)
         gp_row.addWidget(self._gamepad_status, 1)
-        # 安全模式: 勾选启用 CBF 安全滤波 (cbf_safety 包), 滤波节点截断
-        # 险向遥控量再下发; 滤波器与遥控链路的对接尚未完成, 先置界面开关
+        # 安全模式: 勾选启用 CBF 安全滤波 —— 滤波器内嵌 offboard 执行层
+        # (CbfOffboardClient), 遥控/视觉降落/追踪反控的全部速度指令统一过
+        # 防碰撞偏转; 同时拉起障碍降采样节点 cbf_pc_selector
         self._safety_btn = QPushButton('安全模式')
         self._safety_btn.setCheckable(True)
-        self._safety_btn.setToolTip('启则 CBF 滤遥控之险向, 未接滤波器暂为虚设')
+        self._safety_btn.setToolTip('启则避障滤波覆盖遥控/降落/反控全链路, '
+                                    '障碍数据不可用时自动直通')
         self._safety_btn.setStyleSheet(
             'QPushButton:checked { background-color: #2d8a3e; color: white; }')
         self._safety_btn.toggled.connect(self._on_safety_toggle)
         gp_row.addWidget(self._safety_btn)
+        # 启动即发布按钮初始状态 (latched, 默认关): 覆盖开关话题上可能残留
+        # 的旧 latched 值 —— 面板所见即节点所用, 与限速滑杆启动同步同理
+        QTimer.singleShot(0, lambda: self.node.publish_cbf_enable(
+            self._safety_btn.isChecked()))
         lay.addLayout(gp_row)
         self._gamepad = GamepadReader()
         self._gamepad.stick.connect(self._on_gamepad_stick)

@@ -17,19 +17,14 @@
 ///       (v_xy/v_z 仅作初始默认, 运行时由地面站限速滑杆经
 ///       /flylab/teleop_v_limit 覆盖)
 ///
-/// CBF 安全滤波 (方案 B: 速度层指令偏转, 滤波器内嵌不走话题链):
-///   composite_cbf 的 CbfSafetyFilter (纯 Eigen 库, 输入输出均为机体系加速度
-///   设定点) 直接编进本节点。安全模式开启 (/flylab/cbf_enable, latched Bool)
-///   且速度/姿态数据可用时, 每 tick:
-///     v_des  = 摇杆量 × 速度上限 (机体系 FRD)
-///     a_des  = k·(v_des − v_body)              P 律转加速度设定点
-///     a_safe = CBF.apply_filter(a_des)         障碍约束下的最小修正
-///     v_cmd  = v_des + (a_safe − a_des)·T      修正量折算回速度指令 (偏转
-///                                              时间常数 T; 无障碍时差值为
-///                                              零, 行为与直通完全一致)
-///   v_cmd 按摇杆速度上限二次夹紧后走原 offboard 速度链路下发。
-///   失效安全: 障碍超时 (CBF_WARN_OBS_TIMEOUT) → 滤波器内部清空障碍 → 修正
-///   归零自动直通; 速度/姿态无效 → 跳过滤波直接下发 v_des。
+/// CBF 安全滤波 (已下沉执行层): offboard 执行层入口套 CbfOffboardClient
+/// 装饰器, 所有上层模式 (手动遥控 / 视觉降落 / 追踪反控) 的速度指令统一
+/// 过防碰撞偏转, 本节点只负责:
+///   - 声明 CBF 参数 (k/T/epsilon/...) 并转发给装饰器
+///   - 安全模式开关由地面站经 /flylab/cbf_enable (latched) 下发, 装饰器订阅
+///   - 限速滑杆值同时经装饰器 setVelClamp() 作为修正后指令的二次夹紧
+/// 回中悬停 (sendHover) 与零指令永不过滤波 (悬停防撞是飞控定点环职责);
+/// 俯冲打击等蓄意贴近目标的模式可经装饰器 setBypass() 整体旁路。
 
 #include <cmath>
 #include <cstring>
@@ -41,12 +36,11 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/twist.hpp>
-#include <sensor_msgs/msg/point_cloud2.hpp>
-#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
 #include <std_msgs/msg/string.hpp>
 
 #include "composite_cbf/CbfSafetyFilter.hpp"
+#include "offboard/cbf_offboard_client.hpp"
 #include "offboard/px4_offboard_client.hpp"
 #include "common/gcs_topics.hpp"
 
@@ -83,14 +77,14 @@ public:
     yaw_rate_rad_ = declare_parameter<double>("yaw_rate_deg", 30.0) * M_PI / 180.0;
     link_fresh_timeout_ = declare_parameter<double>("link_fresh_timeout", 1.0);
 
-    // ---------- CBF 安全滤波参数 ----------
-    const auto enable_topic =
-      declare_parameter<std::string>("cbf_enable_topic", topics::CBF_ENABLE_TOPIC);
-    const auto obstacle_topic =
-      declare_parameter<std::string>("cbf_obstacle_topic", topics::CBF_OBSTACLE_TOPIC);
+    // ---------- CBF 安全滤波参数 (声明后转发执行层装饰器) ----------
     cbf_enable_ = declare_parameter<bool>("cbf_enable", false);
     cbf_k_ = declare_parameter<double>("cbf_k", 2.0);    // P 律增益 (v→a)
     cbf_T_ = declare_parameter<double>("cbf_T", 0.9);    // 偏转时间常数 (a→v 折算)
+    CbfClientConfig ccfg;
+    ccfg.enable = cbf_enable_;
+    ccfg.k = cbf_k_;
+    ccfg.T = cbf_T_;
     CbfConfig cfg;
     cfg.epsilon = declare_parameter<float>("epsilon", 1.0f);   // 避障半径 [m] (含机体尺寸)
     cfg.pole_0 = declare_parameter<float>("pole_0", -2.5f);
@@ -104,35 +98,22 @@ public:
     cfg.max_acc_z = declare_parameter<float>("max_acc_z", 4.f);
     cfg.obs_to = declare_parameter<float>("obs_to", 1.f);
     cfg.cmd_to = declare_parameter<float>("cmd_to", 1.f);
-    cbf_.setConfig(cfg);
+    ccfg.filter = cfg;
 
-    cbf_enable_sub_ = create_subscription<std_msgs::msg::Bool>(
-      enable_topic, rclcpp::QoS(1).reliable().transient_local(),
-      [this](const std_msgs::msg::Bool::SharedPtr msg) {
-        if (msg->data == cbf_enable_) {
-          return;
-        }
-        cbf_enable_ = msg->data;
-        RCLCPP_INFO(get_logger(), "\033[32mCBF 安全滤波: %s\033[0m",
-                    cbf_enable_ ? "开启" : "关闭 (指令直通)");
-      });
-    // 障碍点云: cbf_pc_selector 输出, 机体系 (lidar_ned, FRD 语义) 降采样
-    obstacle_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
-      obstacle_topic, rclcpp::SensorDataQoS(),
-      [this](const sensor_msgs::msg::PointCloud2::SharedPtr msg) {obstacleCb(msg);});
-    RCLCPP_INFO(
-      get_logger(), "CBF 安全滤波待命 (开关 %s, 障碍 %s, 当前 %s)",
-      enable_topic.c_str(), obstacle_topic.c_str(),
-      cbf_enable_ ? "开启" : "关闭");
-
+    std::unique_ptr<Px4OffboardClientBase> inner;
     if (link_ == "uxrce") {
-      client_ = std::make_unique<Px4OffboardClientUxrce>(*this);
+      inner = std::make_unique<Px4OffboardClientUxrce>(*this);
     } else if (link_ == "mavros") {
-      client_ = std::make_unique<Px4OffboardClientMavros>(*this);
+      inner = std::make_unique<Px4OffboardClientMavros>(*this);
     } else {
       RCLCPP_ERROR(get_logger(), "未知链路 '%s' (可选 mavros|uxrce)", link_.c_str());
       throw std::runtime_error("unknown link: " + link_);
     }
+    client_ = std::make_unique<CbfOffboardClient>(
+      *this, std::move(inner), ccfg,
+      topics::CBF_ENABLE_TOPIC, topics::CBF_OBSTACLE_TOPIC);
+    // 初始限速即作为 CBF 修正后指令的二次夹紧 (地面站滑杆值后续覆盖)
+    client_->setVelClamp(v_xy_, v_z_);
 
     cmd_sub_ = create_subscription<std_msgs::msg::String>(
       cmd_topic, 10,
@@ -164,6 +145,8 @@ public:
         }
         v_xy_ = v_xy;
         v_z_ = v_z;
+        // 限速同时作为 CBF 修正后指令的二次夹紧上限 (执行层装饰器)
+        client_->setVelClamp(v_xy_, v_z_);
         RCLCPP_INFO(get_logger(), "速度上限更新: v_xy=%.1f v_z=%.1f m/s", v_xy_, v_z_);
       });
     status_pub_ = create_publisher<std_msgs::msg::String>(status_topic, 10);
@@ -314,32 +297,9 @@ private:
     }
   }
 
-  /// CBF 障碍输入: cbf_pc_selector 降采样点云 (机体系, FRD), 提取 x/y/z 送滤波器;
-  /// 点带 range 第 4 字段但滤波器只需方向距离三维, NaN 点跳过
-  void obstacleCb(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
-  {
-    std::vector<Eigen::Vector3f> obstacles;
-    obstacles.reserve(msg->width * msg->height);
-    const uint8_t * data = msg->data.data();
-    for (size_t i = 0; i < msg->width * msg->height; ++i) {
-      const uint8_t * p = data + i * msg->point_step;
-      Eigen::Vector3f v;
-      memcpy(v.data(), p + msg->fields[0].offset, sizeof(float));
-      memcpy(v.data() + 1, p + msg->fields[1].offset, sizeof(float));
-      memcpy(v.data() + 2, p + msg->fields[2].offset, sizeof(float));
-      if (!v.hasNaN()) {
-        obstacles.push_back(v);
-      }
-    }
-    const double ts = rclcpp::Time(msg->header.stamp).seconds();
-    cbf_.setObstacles(obstacles, ts > 0 ? ts : now().seconds());
-  }
-
   /// 归一化遥控量 → 机体系 FRD 速度 + 偏航角速率 (全部回中 = 原地悬停)。
-  /// 安全模式开启且数据可用时, 速度指令先过 CBF 防碰撞偏转 (见文件头注)。
-  /// 注意: CBF 只在摇杆有输入时介入 —— 回中悬停不做障碍偏转 (悬停点附近的
-  /// 修正会让飞机自行漂移, 观感即"松手了自己在飞"); 悬停防撞是定点环+降高
-  /// 等飞控行为的职责, 遥控链路不掺和。
+  /// CBF 防碰撞偏转已下沉执行层装饰器 (sendVelocityFRD* 内统一处理,
+  /// 见 cbf_offboard_client.hpp), 本函数只做摇杆换算与回中语义。
   void applyTwist()
   {
     // 死区: 摇杆回中附近的抖动不产生指令
@@ -360,87 +320,20 @@ private:
       return;
     }
 
-    // ---------- CBF 速度指令偏转 (FRD 全程一致: 点云/速度/加速度同系) ----------
-    // 仅在主动打杆时生效, 回中永远不修改指令
-    Eigen::Vector3d v_cmd(fwd, right, down);
-    if (cbf_enable_) {
-      const auto vn = client_->velocityNED();
-      const auto q = client_->attitudeNED();
-      if (vn.valid && q.valid) {
-        // NED 速度 → 机体系 FRD: v_body = R(q_ned→frd)·v_ned
-        const Eigen::Quaterniond q_ned_frd(q.w, q.x, q.y, q.z);
-        const Eigen::Vector3d v_body = q_ned_frd * Eigen::Vector3d(vn.x, vn.y, vn.z);
-        const Eigen::Vector3d v_des(fwd, right, down);
-        // P 律 a_des 必须先饱和到滤波器同一加速度包线: 满杆起步时裸值可达
-        // k·v_xy=20 m/s², 远超滤波器输出上限 max_acc=3 —— 若不饱和, 修正量
-        // (a_safe−a_des)·T 会变成巨大的反向速度 (饱和落差被误当偏转), 飞机
-        // 朝摇杆反方向飞。饱和后无障碍时 a_safe≈a_des, 修正天然为零。
-        const CbfConfig & cfg = cbf_.config();
-        Eigen::Vector3f a_des =
-          (cbf_k_ * (v_des - v_body)).cast<float>();
-        a_des.x() = std::clamp(a_des.x(), -cfg.max_acc_xy, cfg.max_acc_xy);
-        a_des.y() = std::clamp(a_des.y(), -cfg.max_acc_xy, cfg.max_acc_xy);
-        a_des.z() = std::clamp(a_des.z(), -cfg.max_acc_z, cfg.max_acc_z);
-        Eigen::Vector3f v_body_f = v_body.cast<float>();
-        cbf_.setCmd(a_des, now().seconds());
-        cbf_.setVel(v_body_f);
-        const Eigen::Vector3f a_safe = cbf_.apply_filter(now().seconds());
-
-        // 滤波器状态告警 (节流): 超时/NaN 时滤波器自动退化为直通
-        const uint32_t status = cbf_.popStatus();
-        if (status & CBF_WARN_OBS_TIMEOUT) {
-          RCLCPP_WARN_THROTTLE(
-            get_logger(), *get_clock(), 2000,
-            "CBF: 障碍点云超时, 修正暂停 (检查 cbf_pc_selector)");
-        }
-        if (status & CBF_WARN_CMD_TIMEOUT) {
-          RCLCPP_WARN_THROTTLE(
-            get_logger(), *get_clock(), 2000, "CBF: 指令超时 (内部)");
-        }
-        if (status & CBF_ERR_NAN_OUTPUT) {
-          RCLCPP_ERROR_THROTTLE(
-            get_logger(), *get_clock(), 2000,
-            "CBF: QP 解 NaN, 本拍按零修正直通");
-        }
-
-        // 修正量折算回速度指令, 按摇杆速度上限二次夹紧 (飞控侧仍会三次夹紧)
-        const Eigen::Vector3d corr =
-          (a_safe.cast<double>() - a_des.cast<double>()) * cbf_T_;
-        v_cmd = v_des + corr;
-        v_cmd.x() = std::clamp(v_cmd.x(), -v_xy_, v_xy_);
-        v_cmd.y() = std::clamp(v_cmd.y(), -v_xy_, v_xy_);
-        v_cmd.z() = std::clamp(v_cmd.z(), -v_z_, v_z_);
-
-        // 偏转强度可视化 (节流): 有实际修正时才打印
-        if (corr.norm() > 0.1) {
-          RCLCPP_INFO_THROTTLE(
-            get_logger(), *get_clock(), 1000,
-            "CBF 偏转: |Δv|=%.2f m/s (障碍修正生效)", corr.norm());
-        }
-      } else {
-        RCLCPP_WARN_THROTTLE(
-          get_logger(), *get_clock(), 3000,
-          "CBF: 速度/姿态数据无效, 指令直通 (检查飞控里程计)");
-      }
-    }
-
-    client_->sendVelocityFRDYawRate(v_cmd.x(), v_cmd.y(), v_cmd.z(), yaw_rate);
+    client_->sendVelocityFRDYawRate(fwd, right, down, yaw_rate);
   }
 
   State state_ = State::IDLE;
   bool start_pending_ = false;   // start 早到: 等飞控状态就绪后自动接管
   rclcpp::Time pending_deadline_{0, 0, RCL_ROS_TIME};
-  std::unique_ptr<Px4OffboardClientBase> client_;
+  std::unique_ptr<CbfOffboardClient> client_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr cmd_sub_;
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr twist_sub_;
   rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr v_limit_sub_;
-  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr cbf_enable_sub_;
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr obstacle_sub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;
-  CbfSafetyFilter cbf_;
   bool cbf_enable_ = false;
   double cbf_k_ = 2.0;
-  double cbf_T_ = 0.6;
+  double cbf_T_ = 0.9;
   rclcpp::TimerBase::SharedPtr timer_;
   std::string link_;
   std::string status_;
