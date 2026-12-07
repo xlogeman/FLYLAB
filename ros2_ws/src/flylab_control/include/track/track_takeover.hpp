@@ -169,7 +169,7 @@ public:
     // ---------- 高度环 (俯视角度, 地面站"俯视角度"输入框) ----------
     const auto alt_kp = node.declare_parameter<double>("alt_kp_deg", 0.08);
     const auto alt_rate_max =
-      node.declare_parameter<double>("alt_rate_max_ms", 2.0);
+      node.declare_parameter<double>("alt_rate_max_ms", 2.5);
     const auto alt_deadband = node.declare_parameter<double>(
       "alt_deadband_deg", 2.0);
     const auto alt_slow =
@@ -211,7 +211,7 @@ public:
     bodyfollow_kp_ = node.declare_parameter<double>(
       "bodyfollow_kp", 0.5);        // 距离环 P 增益 (m/s 每 m)
     bodyfollow_speed_max_ms_ = node.declare_parameter<double>(
-      "bodyfollow_speed_max_ms", 4.0);   // 水平速度限幅 (m/s)
+      "bodyfollow_speed_max_ms", 7.0);   // 水平速度限幅 (m/s)
     bodyfollow_deadband_m_ = node.declare_parameter<double>(
       "bodyfollow_deadband_m", 1.0);     // 距离死区 (m, 回差 1.5×)
     bodyfollow_slow_m_ = node.declare_parameter<double>(

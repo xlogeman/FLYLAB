@@ -260,11 +260,13 @@ private:
       v_cmd.z() = std::clamp(v_cmd.z(), -clamp_v_z_, clamp_v_z_);
     }
 
-    // 偏转强度可视化 (节流): 有实际修正时才打印
+    // 偏转可视化 (节流): 输入/输出机体系 FRD 速度 + 当前机体速度
     if (corr.norm() > 0.1) {
       RCLCPP_INFO_THROTTLE(
         node_.get_logger(), *node_.get_clock(), 1000,
-        "CBF 偏转: |Δv|=%.2f m/s (障碍修正生效)", corr.norm());
+        "CBF v_in=[%.2f %.2f %.2f] v_out=[%.2f %.2f %.2f] |Δv|=%.2f",
+        v_des.x(), v_des.y(), v_des.z(),
+        v_cmd.x(), v_cmd.y(), v_cmd.z(), corr.norm());
     }
     return v_cmd;
   }
