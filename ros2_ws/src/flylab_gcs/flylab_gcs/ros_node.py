@@ -253,6 +253,12 @@ class GroundStationNode(Node):
         self.teleop_v_limit_pub = self.create_publisher(
             Float64MultiArray, config.TELEOP_V_LIMIT_TOPIC, LATCHED_QOS)
 
+        # 航线飞行: 地图航点下发 (latched Float64MultiArray, 扁平
+        # [n0,e0,a0, ...] 世界坐标 NED 米)。航点任何编辑变化即发布,
+        # 执行节点订阅缓存为航线; "开始飞行"时机走 CMD_TOPIC 命令字
+        self.route_wp_pub = self.create_publisher(
+            Float64MultiArray, config.ROUTE_WAYPOINTS_TOPIC, LATCHED_QOS)
+
         # 航向跟随的算法通道 (反控算法控制云台 + 机头跟随, 通道约定见
         # config): offboard 单写者原则下, 反控期间的偏航指令由算法节点
         # 自己注入, 地面站只提供师资与云台控制权。抓取器在界面侧构造,
@@ -390,6 +396,17 @@ class GroundStationNode(Node):
         m = Float64MultiArray()
         m.data = [float(v_xy), float(v_z)]
         self.teleop_v_limit_pub.publish(m)
+
+    def publish_route_waypoints(self, waypoints):
+        """下发地图航点 (latched): waypoints 为 [[north, east, alt]] 世界
+        坐标 (米) 列表, 编码为扁平数组发布。空列表 = 清除执行节点航线
+        (latched 旧航线会一直投递给后启动节点, 清空须显式发布空数组)。"""
+        m = Float64MultiArray()
+        flat = []
+        for wp in waypoints:
+            flat.extend(float(v) for v in wp[:3])
+        m.data = flat
+        self.route_wp_pub.publish(m)
 
     # ---------- 航向跟随的算法通道 ----------
 

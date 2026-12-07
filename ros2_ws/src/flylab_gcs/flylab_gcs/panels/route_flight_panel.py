@@ -70,14 +70,21 @@ class RouteFlightPanelMixin:
     # ---------- 地图飞行信号接线 (执行层就绪后替换) ----------
 
     def connect_route_flight_signals(self):
-        """接线地图开始/取消飞行信号 (须在 map_view 创建后调用)。"""
+        """接线地图飞行信号 (须在 map_view 创建后调用): 航点任何编辑
+        变化即 latched 下发到执行层话题; 开始/取消飞行先只接状态日志
+        (执行时机命令字待接入)。"""
+        self.map_view.waypoints_changed.connect(self._on_waypoints_changed)
         self.map_view.start_flight_requested.connect(self._on_route_start)
         self.map_view.cancel_flight_requested.connect(self._on_route_cancel)
+
+    def _on_waypoints_changed(self, waypoints):
+        """航点编辑变化: 经 ROS 节点 latched 下发 (空列表即清除航线)。"""
+        self.node.publish_route_waypoints(waypoints)
 
     def _on_route_start(self):
         self.log.info('航线飞行: 收到开始执行请求 '
                       f'({len(self.map_view.waypoints())} 个航点, '
-                      '执行层待接入)')
+                      '执行时机待接入)')
 
     def _on_route_cancel(self):
         if self.map_view._flying:

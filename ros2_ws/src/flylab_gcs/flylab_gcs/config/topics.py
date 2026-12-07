@@ -102,6 +102,13 @@ TELEOP_STATUS_TOPIC = '/flylab/teleop_status'
 # 遥控速度上限同步 (latched Float64MultiArray [v_xy, v_z], m/s): teleop_panel
 # 限速滑杆下发, teleop_node 收到即改写摇杆拉满时的换算上限
 TELEOP_V_LIMIT_TOPIC = '/flylab/teleop_v_limit'
+# ---------- 航线飞行 ----------
+# 地图航点下发 (latched Float64MultiArray): map_view 航点任何编辑变化即
+# 发布, 扁平数组 [n0,e0,a0, n1,e1,a1, ...] 世界坐标 NED (米), 执行节点
+# 订阅缓存为航线; latched 保证后启动的执行节点一接入即拿到当前航线。
+# 清空航线发空数组。执行时机 ("开始飞行") 走 CMD_TOPIC 命令字, 与本话题分离。
+ROUTE_WAYPOINTS_TOPIC = '/flylab/route_waypoints'
+
 # CBF 安全滤波开关 (latched Bool): teleop_panel"安全模式"按钮下发,
 # teleop_node 内嵌 CbfSafetyFilter 收 True 即对速度指令做防碰撞偏转
 CBF_ENABLE_TOPIC = '/flylab/cbf_enable'
