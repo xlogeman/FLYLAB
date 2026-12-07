@@ -13,8 +13,10 @@
 ///
 /// 航点输入 (Float64MultiArray, latched, 地面站 map_view 航点任何编辑
 /// 即整条重发): 扁平 [n0,e0,a0, n1,e1,a1, ...] 世界坐标 NED (米)。
-/// 飞行中收到新航线即时生效: 在剩余航点中找离"当前目标点"最近的那个
-/// 作为新索引 (编辑通常落在未飞段), 空列表视为撤线 → 中断交还。
+/// 飞行中收到新航线即时生效, 目标按"槽位"认点: 目标索引不变, 指向
+/// 新列表同槽航点 (越界夹到末点), 与地图高亮"第 done 槽为下一待飞点"
+/// 一致 —— 互换/编辑后飞机转向该槽现内容; 置灰进度由 visited 标记按
+/// 坐标继承, 独立于目标槽位。空列表视为撤线 → 中断交还。
 ///
 /// 到达判定: 水平距 < reach_dist 且 |Δz| < reach_z 且速度 < reach_speed
 /// (防高速穿越误判), 依次切换, 最后一点到达后交还控制权 (LOITER)。
@@ -150,10 +152,12 @@ private:
   {
     // JSON 载荷: state + 执行进度 (done=已到达点数, total=航点总数)。
     // 地面站据此联动菜单/地图 (含"已飞过航点置灰")。变化才发布。
+    // done 独立于当前目标索引 wp_idx_ 维护: 由 visited_ 标记向量计数,
+    // 换线 (互换/插入/删除) 按坐标继承, 不受目标点在列表中的位置影响。
     size_t done = 0, total = 0;
     wp_lock_.lock();
     total = waypoints_.size();
-    done = wp_idx_;
+    done = done_;
     wp_lock_.unlock();
     char buf[160];
     std::snprintf(buf, sizeof(buf),
@@ -184,61 +188,55 @@ private:
       RCLCPP_WARN(get_logger(), "航点消息长度 %zu 不是 3 的倍数, 忽略", msg.data.size());
       return;
     }
+    // 已到达标记与旧航线快照 (换线重映射依据: 坐标匹配, 与索引无关)
     wp_lock_.lock();
+    const std::vector<Eigen::Vector3d> old_wps = waypoints_;
+    const std::vector<char> old_vis = visited_;
     waypoints_ = wps;
-    wp_lock_.unlock();
-
     if (state_ != State::FLYING) {
-      return;   // 非飞行中: 新航线缓存在槽里, requestStart 时从 0 起
+      // 非飞行中: 新航线缓存进槽, visited 清零 (requestStart 时从 0 起)
+      visited_.clear();
+      done_ = 0;
+      wp_lock_.unlock();
+      return;
     }
     if (wps.empty()) {
+      visited_.clear();
+      done_ = 0;
+      wp_lock_.unlock();
       RCLCPP_WARN(get_logger(), "飞行中收到空航线, 按撤线处理: 中断交还");
       beginRelease("route-cleared");
       return;
     }
-    // 飞行中换线: 两级匹配 ——
-    //   1) 旧目标点仍在新航线中 (0.3m 内) → 保持飞向它 (索引随列表更新),
-    //      覆盖"在后面插入新点/删除已飞过的点/改前面点"等不影响当前
-    //      目标的编辑;
-    //   2) 旧目标已被删 (全表最近距离 > 0.3m) → 只在"未飞段"(索引 >=
-    //      当前索引) 里就近选。不能全表就近: 删掉当前目标后, 刚飞过的
-    //      上一点往往比后续点离旧目标更近, 会错误折返重飞。
-    const Eigen::Vector3d old_tgt = target_;
-    const size_t cur_idx = wp_idx_;
-    size_t best = 0;
-    double best_d = std::numeric_limits<double>::max();
-    for (size_t i = 0; i < wps.size(); ++i) {
-      const double d = (wps[i] - old_tgt).norm();
-      if (d < best_d) {
-        best_d = d;
-        best = i;
-      }
-    }
-    if (best_d > 0.3) {
-      bool found = false;
-      size_t fb = best;
-      double fd = std::numeric_limits<double>::max();
-      for (size_t i = cur_idx; i < wps.size(); ++i) {
-        const double d = (wps[i] - old_tgt).norm();
-        if (d < fd) {
-          fd = d;
-          fb = i;
-          found = true;
+    // visited 重映射: 新航点坐标命中旧航线中已到达点 (0.3m 内) 即继承,
+    // 置灰进度跟着"飞过的位置"走, 互换/插入/删除都不虚增
+    std::vector<char> vis(wps.size(), 0);
+    size_t done = 0;
+    for (size_t j = 0; j < wps.size(); ++j) {
+      for (size_t i = 0; i < old_wps.size(); ++i) {
+        if (old_vis[i] && (wps[j] - old_wps[i]).norm() < 0.3) {
+          vis[j] = 1;
+          ++done;
+          break;
         }
       }
-      if (found) {
-        best = fb;
-        best_d = fd;
-      }
     }
-    wp_lock_.lock();
-    wp_idx_ = best;
-    target_ = waypoints_[best];
+    // 目标按"槽位"认点: 目标索引不变, 指向新列表同槽航点 (越界夹到
+    // 末点)。与地图语义一致 —— 高亮的"下一待飞点"就是槽位 done, 用户
+    // 互换/编辑后飞机转向该槽现内容。不做按坐标就近匹配: 航点无身份
+    // ID, 互换与"在后面插入新点"无法区分, 就近匹配会让互换操作失效
+    // (飞机继续飞原物理点, 用户意图被无视)。
+    const size_t cur_idx = wp_idx_;
+    const size_t tgt_idx = std::min(cur_idx, wps.size() - 1);
+    visited_ = vis;
+    done_ = done;
+    wp_idx_ = tgt_idx;
+    target_ = waypoints_[tgt_idx];
     wp_lock_.unlock();
     RCLCPP_INFO(
-      get_logger(), "飞行中航线更新: %zu 点, 当前目标切至第 %zu 点 (距旧目标 %.1f m)",
-      wps.size(), best + 1, best_d);
-    publishStatus("flying");   // 换线可能改变当前目标索引, 同步进度给地面站
+      get_logger(), "飞行中航线更新: %zu 点, 当前目标为第 %zu 点 (N %.1f E %.1f ALT %.1f)",
+      wps.size(), tgt_idx + 1, target_.x(), target_.y(), -target_.z());
+    publishStatus("flying");   // 换线可能改变当前目标槽位, 同步进度给地面站
   }
 
   // ---------- 接管/交还 (照抄 teleop 状态机语义) ----------
@@ -276,6 +274,8 @@ private:
     wp_idx_ = 0;
     first = waypoints_.front();
     target_ = first;
+    visited_.assign(waypoints_.size(), 0);   // 进度归零: 无点已到达
+    done_ = 0;
     const size_t n = waypoints_.size();
     wp_lock_.unlock();
     RCLCPP_INFO(get_logger(), "开始航线飞行: 共 %zu 点, 目标第 1 点 "
@@ -408,12 +408,17 @@ private:
       if (idx + 1 >= total) {
         RCLCPP_INFO(get_logger(), "\033[32m航线飞行完成 (%zu 点全部到达), 交还控制权\033[0m", total);
         wp_lock_.lock();
-        wp_idx_ = total;   // 全部置为已到达 (进度回传 done == total)
+        visited_[idx] = 1;
+        done_ = std::count(visited_.begin(), visited_.end(), 1);
         wp_lock_.unlock();
         beginRelease("route-finished");
         return;
       }
       wp_lock_.lock();
+      if (!visited_[idx]) {   // 换线后重飞已到过的点: 不重复计数
+        visited_[idx] = 1;
+        done_ += 1;
+      }
       wp_idx_ = idx + 1;
       target_ = waypoints_[wp_idx_];
       tgt = target_;
@@ -471,6 +476,8 @@ private:
   // 航点缓存 (onWaypoints 回调线程写, tick 线程读, wp_lock_ 保护)
   std::mutex wp_lock_;
   std::vector<Eigen::Vector3d> waypoints_;   // NED 世界坐标 (米)
+  std::vector<char> visited_;                // 与 waypoints_ 平行的已到达标记
+  size_t done_ = 0;                          // 已到达点数 (visited_ 计数, 独立于目标索引)
   size_t wp_idx_ = 0;                        // 当前目标索引
   Eigen::Vector3d target_{0.0, 0.0, 0.0};    // 当前目标点快照
 
