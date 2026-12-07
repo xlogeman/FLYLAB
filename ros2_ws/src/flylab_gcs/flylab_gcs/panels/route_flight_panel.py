@@ -7,8 +7,9 @@ offboard_gates.decide_offboard): 工具栏 接管控制 → 航线飞行 勾选�
 撤防, 航线飞行中则同时发取消飞行信号中断航线。
 
 布防前提: 通信链路已开 (offboard 航点经 mavros/uXRCE 链路下发, 与
-遥控/反控同门控) + 飞机已在空中 + 弹窗二次确认 (确认飞机已起飞)。
+遥控/反控同门控) + 飞机已在空中, 点击即布防不再弹窗确认。
 地图航点编辑不受布防限制, 布防只门控"开始执行"这一步。
+航线执行结束 (节点回 idle) 不自动撤防: 保持布防, 地图可再次"开始飞行"。
 
 菜单项 (逻辑 QAction + 显示项) 构造在本模块 (_build_route_flight_menu_
 item), 由接管控制按钮 (_build_takeover_button) 组装; 门控由
@@ -17,7 +18,6 @@ _update_takeover_gates 经决策表落到逻辑项 enabled 上。"开始飞行/�
 日志; 执行层就绪后在此处替换 _on_route_start/cancel。
 """
 from PyQt5.QtCore import QTimer
-from PyQt5.QtWidgets import QMessageBox
 
 from .. import config
 from .takeover_panel import make_action_pair
@@ -38,9 +38,9 @@ class RouteFlightPanelMixin:
         return logic, disp
 
     def _on_route_flight_toggled(self, checked):
-        """布防/撤防: 布防需链路已开 + 飞机已起飞 + 弹窗确认, 通过后拉起
-        route_node 执行节点 (航点 latched 话题自会同步当前航线); 撤防若
-        航线飞行中则发取消命令字中断并回收进程。拒绝布防时回弹逻辑项。"""
+        """布防/撤防: 布防需链路已开 + 飞机已起飞, 通过后拉起 route_node
+        执行节点 (航点 latched 话题自会同步当前航线); 撤防若航线飞行中则
+        发取消命令字中断并回收进程。拒绝布防时回弹逻辑项。"""
         if not checked:
             self.node.publish_cmd(config.ROUTE_STOP_CMD)
             self.map_view.set_route_armed(False)
@@ -56,13 +56,6 @@ class RouteFlightPanelMixin:
         if not self.veh_ctrl.is_flying():
             self.route_act.setChecked(False)
             self.log.warning('飞机尚未起飞, 起飞后再布防航线飞行')
-            return
-        ret = QMessageBox.question(
-            self, '航线飞行',
-            '确认飞机已起飞并准备执行地图航线?',
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if ret != QMessageBox.Yes:
-            self.route_act.setChecked(False)
             return
         link = self._selected_link() or 'mavros'
         cmd = list(config.ROUTE_NODE_CMD) + ['--ros-args', '-p', f'link:={link}']
@@ -117,9 +110,10 @@ class RouteFlightPanelMixin:
 
     def _check_route_status(self):
         """航线执行节点状态事件: engaging=接管 offboard 中, flying=航线
-        执行中 (地图联动 + 进度置灰), releasing/idle/failed/error:*=
-        已结束 (菜单弹起 + 回收进程 + 地图复位)。状态带序号, 只处理新
-        事件; 进度 (done) 随状态事件携带, 节点侧变化才发布。"""
+        执行中 (地图联动 + 进度置灰), releasing=交还中, idle/failed/
+        error:*=已结束 (地图复位 + 保持布防, 节点回 IDLE 待命可再次执行,
+        仅用户再点菜单项才撤防回收)。状态带序号, 只处理新事件; 进度
+        (done) 随状态事件携带, 节点侧变化才发布。"""
         status, progress, seq = self.node.get_route_status()
         if seq == self._last_route_seq:
             return
@@ -134,11 +128,13 @@ class RouteFlightPanelMixin:
         elif status == 'releasing':
             self.map_view.set_flight_active(False)
             self.takeover_btn.setText('接管控制: 交还中 ...')
-        else:   # idle / failed / error:*
+        elif status == 'idle':
+            # 正常结束 (飞完/取消/交还完成): 地图复位, 保持布防
             self.map_view.set_flight_active(False)
-            if status.startswith('error:') or status == 'failed':
-                self.log.error(f'航线飞行: {status}')
+            self.takeover_btn.setText('接管控制')
             if self.route_act.isChecked():
-                self.route_act.setChecked(False)   # 触发 toggle(False) → 撤防回收
-            elif self.route_proc.is_running():
-                self.route_proc.stop()
+                self.log.info('\033[32m航线飞行结束, 保持布防 (可再次开始飞行)\033[0m')
+        else:   # failed / error:*
+            self.map_view.set_flight_active(False)
+            self.takeover_btn.setText('接管控制')
+            self.log.error(f'航线飞行: {status} (保持布防, 排除问题后可再次开始)')
