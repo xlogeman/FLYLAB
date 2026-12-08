@@ -10,6 +10,7 @@
   vehicle_control.py  飞行控制 (独立 RPC 会话: 解锁/起飞/降落/悬停/返航/上锁)
   processes.py        托管子进程 (PX4 SITL/通信链路/算法/降落节点的生命周期)
   log_panel.py        画面下方日志框 (TeeLogger 分流 + PX4 输出接管, 抗刷屏)
+  screen_capture.py   整窗截屏与录制 (工具栏"截屏/录制"按钮, 界面级捕获)
   功能域面板 (mixin, 纯搬移自本文件, 见 panels/ 子包):
     panels/px4_panel.py      PX4 SITL 一键启停
     panels/link_panel.py     通信链路互斥起停 (uXRCE-DDS / MAVROS)
@@ -33,8 +34,8 @@ import traceback
 
 import rclpy
 from PyQt5.QtCore import QTimer, pyqtSignal
-from PyQt5.QtWidgets import (QHBoxLayout, QMainWindow, QToolBar, QToolButton,
-                             QWidget)
+from PyQt5.QtWidgets import (QHBoxLayout, QMainWindow, QMenu, QToolBar,
+                             QToolButton, QWidget)
 
 from . import config
 from .algo_output_panel import AlgoOutputPanel
@@ -46,7 +47,7 @@ from .map_view import MapView
 from .panels import ui_style
 from .panels.algo_panel import AlgoPanelMixin
 from .panels.flight_panel import FlightPanelMixin
-from .panels.takeover_panel import TakeoverPanelMixin
+from .panels.takeover_panel import TakeoverPanelMixin, make_action_pair
 from .panels.link_panel import LinkPanelMixin
 from .panels.px4_panel import Px4PanelMixin
 from .panels.route_flight_panel import RouteFlightPanelMixin
@@ -54,6 +55,7 @@ from .panels.teleop_panel import TeleopPanelMixin
 from .panels.track_takeover_panel import TrackTakeoverPanelMixin
 from .panels.vehicle_panel import VehiclePanelMixin
 from .processes import ManagedProcess
+from .screen_capture import ScreenCapture
 from .telemetry_bar import TelemetryBar
 from .ulg_window import UlgAnalyzerWindow
 from .vehicle_control import VehicleController
@@ -163,6 +165,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.toolbar.addWidget(self._build_algo_button())
         self.toolbar.addWidget(self._build_flight_button())
         self.toolbar.addWidget(self._build_ulg_button())
+        self._build_capture_buttons()   # 截屏/录制 (整窗, 见 screen_capture.py)
         self.addToolBar(self.toolbar)
 
         # 右栏布局 (自上而下): 航线地图 + 罗盘并排一行 → 云台 (视场角
@@ -374,6 +377,40 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.ulg_win.raise_()
         self.ulg_win.activateWindow()
 
+    # ---------- 整窗截屏/录制 (机制见 screen_capture.py) ----------
+
+    def _build_capture_buttons(self):
+        """工具栏"截屏/录制"合并按钮 (日志分析按钮右侧): 两个独立按钮太占
+        工具栏位, 合为一个下拉菜单 (与工具栏其他按钮的下拉交互一致)。
+        截屏项点击即存 PNG; 录制项勾选开始 (双层逻辑项 + 绿点显示项, 同
+        接管控制菜单约定), 按钮状态灯点亮 + 文字带录制时长, 再点或退出
+        即收尾落盘。输出目录 config.CAPTURE_DIR。"""
+        self.screen_cap = ScreenCapture(self, self.log)
+        self.cap_btn = QToolButton()
+        self.cap_btn.setText('截屏/录制')
+        self.cap_btn.setPopupMode(QToolButton.InstantPopup)
+        self.cap_btn.setStyleSheet(self._TOOL_BTN_STYLE)
+        self.cap_btn.setToolTip('截屏: 整窗存 PNG; 录制: 整窗录视频 '
+                                '(含工具栏/地图/摇杆/日志)')
+        menu = QMenu(self.cap_btn)
+        self.cap_btn.setMenu(menu)
+        act_shot = menu.addAction('截屏')
+        act_shot.triggered.connect(self.screen_cap.screenshot)
+        # 录制 = 双层菜单项 (逻辑 checkable + 显示项绿点, 可勾选菜单项会被
+        # Qt 画成空心方块, 见 ui_style 头注); 失败时由 screen_cap 弹起逻辑项。
+        # make_action_pair 默认全置灰 (等门控轮询解锁), 录制项无门控, 手动启用
+        self.rec_act, self.rec_disp = make_action_pair(
+            menu, '录制', '勾选即整窗录制, 再点停止')
+        self.rec_act.setEnabled(True)
+        self.rec_disp.setEnabled(True)
+        self.rec_act.toggled.connect(self.screen_cap.toggle_record)
+        self.rec_act.changed.connect(
+            lambda: ui_style.set_menu_icon(self.rec_disp,
+                                           self.rec_act.isChecked()))
+        self.screen_cap.set_record_button(self.cap_btn)
+        self.screen_cap.set_record_action(self.rec_act)
+        self.toolbar.addWidget(self.cap_btn)
+
     # ---------- 目标追踪 (画面框选即追踪, 话题见 config.TRACK_*) ----------
 
     def _on_track_bbox(self, x, y, w, h):
@@ -424,6 +461,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
             self._stop_px4,
             lambda: [self._stop_link(k) for k in list(self.link_procs)],
             self.veh_ctrl.stop,
+            self.screen_cap.shutdown,   # 录制中先收尾落盘再关界面
             self.camera_tab.shutdown,
         ):
             try:

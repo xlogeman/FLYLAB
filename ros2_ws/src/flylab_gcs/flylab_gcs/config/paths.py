@@ -28,3 +28,7 @@ PX4_SCRIPT = '/root/flylab/scripts/run-px4.sh'
 # PX4 SITL 日志根目录 (root/日期/时刻.ulg), run-px4.sh 默认 build rootfs 下;
 # 实机 SD 卡日志用窗口内"打开文件..."手动选
 ULG_LOG_ROOT = '/root/flylab/px4.1.15.2/build/px4_sitl_default/rootfs/log'
+
+# ---------- 整窗截屏/录制 (见 screen_capture.py) ----------
+CAPTURE_DIR = '/root/flylab/gcs_captures'   # 截屏 PNG 与录制视频输出目录
+CAPTURE_RECORD_FPS = 30   # 录制帧率 (定时器抓整窗帧, GUI 线程单帧 <10ms 无感)

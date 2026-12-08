@@ -52,3 +52,6 @@ ros2_ws/src/SUPER/misc/
 # ---- 模型权重 (体积大, 按需单独下载) ----
 ros2_ws/src/flylab_vision/models/**/*.pt
 ros2_ws/src/flylab_vision/models/**/*.onnx
+
+# ---- 地面站整窗截屏/录制输出 (见 flylab_gcs/screen_capture.py) ----
+gcs_captures/
