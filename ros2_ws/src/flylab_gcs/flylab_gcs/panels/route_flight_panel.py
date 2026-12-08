@@ -42,6 +42,7 @@ class RouteFlightPanelMixin:
         执行节点 (航点 latched 话题自会同步当前航线); 撤防若航线飞行中则
         发取消命令字中断并回收进程。拒绝布防时回弹逻辑项。"""
         if not checked:
+            self.takeover_btn.setText('接管控制')
             self.node.publish_cmd(config.ROUTE_STOP_CMD)
             self.map_view.set_route_armed(False)
             self.map_view.cancel_flight_requested.emit()   # 未在飞时门控吞掉
@@ -61,6 +62,8 @@ class RouteFlightPanelMixin:
         cmd = list(config.ROUTE_NODE_CMD) + ['--ros-args', '-p', f'link:={link}']
         self.route_proc.start(cmd, capture_output=True)
         self.map_view.set_route_armed(True)
+        # 布防即点亮状态灯 (route_on), 文字同步显示当前控制状态
+        self.takeover_btn.setText('接管控制: 航线布防')
         self.log.info('航线飞行已布防: 地图菜单"开始飞行"可点 (执行节点已拉起)')
 
     def disarm_route_flight(self):
@@ -121,9 +124,11 @@ class RouteFlightPanelMixin:
         if not status:
             return
         if status == 'flying':
+            self.takeover_btn.setText('接管控制: 航线飞行中')
             self.map_view.set_flight_active(True)
             self.map_view.set_route_progress(progress[0])
         elif status == 'engaging':
+            self.takeover_btn.setText('接管控制: 航线接管中 ...')
             self.log.info('航线飞行: 执行节点接管 offboard 中 ...')
         elif status == 'releasing':
             self.map_view.set_flight_active(False)

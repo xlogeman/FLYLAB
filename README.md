@@ -2,7 +2,7 @@
 
 WSL2 (Ubuntu 22.04) + ROS2 Humble，围绕 PX4 + Cosys-AirSim 做无人机自主飞行研究：感知建图、视觉惯导、避障规划与 offboard 控制
 
-> **拿到 Docker 镜像复现的看 [§9 Docker 镜像复现](#9-docker-镜像复现)**，其余部分与本机 WSL 开发流程一一对应
+> **拿到分卷包复现环境的看 [§8 WSL 环境复现](#8-wsl-环境复现分卷包导入)**，其余部分与本机 WSL 开发流程一一对应
 
 ## 1. 工作区总体
 
@@ -38,7 +38,7 @@ ros2 launch flylab_flight fly_ego.launch.py
 ros2 run flylab_gcs ground_station
 
 # 5. 可略过 AirSim，绑定本机摄像头做视觉实验
-usbipd attach --busid 1-8 --wsl U-22.04-fuck
+usbipd attach --busid 1-8 --wsl ubuntu-22.04
 ```
 
 ## 3. flylab_flight
@@ -139,48 +139,55 @@ flylab_vision/
 - **WSL 时钟漂移**：高负载下漂移可达秒级，timesyncd 步进纠偏会导致时间戳整体跳变（去畸变拖影/FAST-LIO reset），已用 chrony slew 模式根治；验证 `chronyc tracking` 的 System time 应为毫秒级
 - **点云抗卡顿**：实时流不允许积压回放——发布 QoS `KeepLast(2) reliable`，下游 Queue Size 全部限深 1~2；GPU 雷达过滤跨卡顿帧（段时刻跨度 > 3× 扫描周期直接丢弃）。诊断：`ros2 topic hz` 的 min 为负 = 时钟被步进，max 飙秒级 = 发布端真断流
 
-## 8. Docker 镜像复现
+## 8. WSL 环境复现（分卷包导入）
 
-已导出根文件系统镜像 `flylab-rootfs.tar`（约 32G，gzip 后 10~13G），ROS2 Humble + 全部依赖 + `install/` 编译产物内置。分发：`gzip -1 -k flylab-rootfs.tar`（接收方可 `sha256sum` 校验）。
+完整环境已打成 WSL rootfs 分卷包，内含 Ubuntu 22.04 + ROS2 Humble + 全部依赖 + `ros2_ws/build`、`install/` 编译产物。拿到以下文件：
 
-### 8.1. 导入与运行
-
-```bash
-docker import flylab-rootfs.tar flylab:v1
-
-# 三个参数缺一不可
-docker run -it --rm \
-  --shm-size=8g \                # ① Fast DDS SHM 必需，默认 64M 会让 30Hz 大图转发失败
-  --network host \               # ② 与 AirSim 主机 TCP 4560/41451 直连
-  -e DISPLAY=$DISPLAY \          # ③ GUI：地面站/RViz（WSLg 或 Linux 宿主 X11）
-  -v /tmp/.X11-unix:/tmp/.X11-unix \
-  flylab:v1 bash
-
-source /root/flylab/scripts/env.sh   # ROS2 + install/ + 库路径 + Fast DDS SHM 配置
+```
+flylab-rootfs-20261208.tar.gz.part_00 ~ part_04   # 5 个分卷（4G×4 + 0.75G×1）
+checksums.md5                                     # 分卷 + 合并文件的 MD5
+merge.bat / merge.sh                              # 合并脚本（Windows / Linux）
+README-合并说明.md                                 # 本节流程的独立详细版
 ```
 
-- `--shm-size=8g`：`env.sh` 挂的 `fastrtps_shm.xml` 让 900KB 级显示帧走 SHM 零拷贝，`/dev/shm` 满了报 `Failed to create segment` 回退 UDP 掉帧
-- `--network host`：PX4 SITL 连 AirSim TCP 4560、传感器/GCS 连 TCP 41451；host 网络下 `env.sh` 自动取 `PX4_SIM_HOST_ADDR` 为默认网关，与 WSL 行为一致
-- `-e DISPLAY`：flylab_gcs（PyQt5）和 RViz 是 GUI 程序
+### 8.1 合并分卷
 
-### 8.2. 复现飞行实验（Windows + Docker 组合）
+所有分卷放在**同一个目录**：
 
-与 WSL 架构一致：**Windows 跑 UE 仿真器，容器跑 PX4 + ROS2**。
+- Windows：双击 `merge.bat`
+- Linux / macOS / WSL：`bash merge.sh`
 
-1. **Windows 侧**：装 Cosys-AirSim 的 UE 项目 `BeimingSim`（不在镜像内需单独分发），`configs/settings.json` 复制到 `Documents\AirSim\`，`ControlIp` 改为**容器所在主机可达的 IP**（UE 以 1Hz 向该地址发心跳）
-2. **容器内**：按 §3 流程起 PX4 / 通信链路 / 链路 / 地面站；MAVROS 14542 专属实例的坑（§7）同样存在
+### 8.2 校验完整性
 
-### 8.3. 网络拓扑与排障
+`merge.bat` 合并完成后会自动比对 MD5，显示 `MD5 verified OK` 即完整无损。
+`merge.sh` 同理（自动执行 `md5sum -c checksums.md5`）。
 
-- `--network host` 时 AirSim 与 Docker 同机则天然可达；跨机 `export PX4_SIM_HOST_ADDR=<AirSim主机IP>` 覆盖
-- **Docker Desktop 没有真正的 host 网络**：改端口映射 `-p 4560:4560 -p 41451:41451 -p 14542:14542/udp -p 8888:8888/udp`，并手动 `export PX4_SIM_HOST_ADDR=host.docker.internal`、UE 端 `ControlIp` 填宿主机 IP。强烈建议 Linux 宿主上用 host 网络跑
-- 验证连通：容器内 `nc -zv $PX4_SIM_HOST_ADDR 4560`（HIL）、`nc -zv $PX4_SIM_HOST_ADDR 41451`（RPC）
+手动校验时，合并出的 `flylab-rootfs-20261208.tar.gz` MD5 应为 `8664fea456a271b3929ec6119d9d5d83`：
 
-### 8.4. 与 WSL 原环境的差异
+- Windows：`certutil -hashfile flylab-rootfs-20261208.tar.gz MD5`
+- Linux/macOS：`md5sum flylab-rootfs-20261208.tar.gz`
+- 一键校验分卷+合并文件（在分卷目录执行）：`md5sum -c checksums.md5`，全部显示 `OK` 即完整
 
-| 项 | WSL 原环境 | Docker 容器 |
-|---|---|---|
-| 时钟同步 | chrony slew 模式（§8） | 用宿主内核时钟，无漂移，无需配置 |
-| 摄像头直通 | `usbipd attach`（§3 第 5 步） | `--device=/dev/video0` 挂载 |
-| X11 | WSLg 自带 | `-e DISPLAY` + socket 挂载；纯服务器无显示器跑不了 GUI |
-| 改代码重编 | `colcon build`（WSL 限 `-j2`） | 同，可放开 `MAKEFLAGS=-j$(nproc)` |
+### 8.3 导入为 WSL 发行版
+
+Windows PowerShell（管理员）：
+
+```powershell
+wsl --import ubuntu-22.04 D:\WSL\ubuntu-22.04 flylab-rootfs-20261208.tar.gz
+wsl -d ubuntu-22.04
+```
+
+- 需已启用 WSL2（`wsl --status` 查看）；发行版名 `ubuntu-22.04` 和安装路径 `D:\WSL\ubuntu-22.04` 可自定义
+- 导入后默认 root 用户，项目在 `/root/flylab`，`source /root/flylab/scripts/env.sh` 激活环境（ROS2 + install/ + Fast DDS SHM 配置）
+- 包内含 `ros2_ws/build`，改代码后按 §2 增量编译即可（`colcon build --parallel-workers 2`），无需全量重编
+
+### 8.4 UE 仿真器（Windows 侧，不在包内）
+
+分卷包只含 Linux 侧（PX4 SITL + ROS2 + 地面站），UE 端仿真器需在 Windows 单独部署：
+
+1. 安装 Cosys-AirSim 的 UE 项目 `BeimingSim`（需单独分发）
+2. 本仓库 `configs/settings.json` 复制到 Windows `Documents\AirSim\`，重启 UE 生效
+3. `ControlIp` 改为 WSL 可达的 IP；WSL 重启后 IP 会变，容器/发行版内跑 `scripts/sync-airsim-ip.sh` 同步（§7 的 14580 被抢占等端口坑同样适用）
+
+之后按 §2 快速开始起 PX4 / 通信链路 / 地面站即可复现实验。
+
