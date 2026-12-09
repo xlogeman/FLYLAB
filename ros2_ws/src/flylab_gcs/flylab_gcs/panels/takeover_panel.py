@@ -160,6 +160,9 @@ class TakeoverPanelMixin:
                 self.landing_act.pose.isChecked())
         self._apply_track_gates(d)
         self._set_btn_on(self.takeover_btn, d.btn_on)
+        # 安全模式按钮: 门控同 btn_on (任一 offboard 控制功能运行中才可开),
+        # 控制全部结束时联动取消 (见 teleop_panel._update_safety_gate)
+        self._update_safety_gate(d.btn_on)
         # 航向跟随按钮: 手动遥控接管成功 (offboard 通道可用) 或目标追踪
         # 反控中 (复用为机头跟随开关, 经 /flylab/track_follow 下发节点,
         # offboard 单写者 —— 偏航指令仍由算法注入, 按钮只门控), 均需

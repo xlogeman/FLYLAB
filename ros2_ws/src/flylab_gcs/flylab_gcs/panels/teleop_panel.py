@@ -132,7 +132,8 @@ class TeleopPanelMixin:
         self._safety_btn = QPushButton('安全模式')
         self._safety_btn.setCheckable(True)
         self._safety_btn.setToolTip('启则避障滤波覆盖遥控/降落/反控全链路, '
-                                    '障碍数据不可用时自动直通')
+                                    '障碍数据不可用时自动直通; '
+                                    '仅控制接管中可开, 控制全部退出自动取消')
         self._safety_btn.setStyleSheet(
             'QPushButton:checked { background-color: #2d8a3e; color: white; }')
         self._safety_btn.toggled.connect(self._on_safety_toggle)
@@ -236,6 +237,16 @@ class TeleopPanelMixin:
         else:
             self.log.info('安全模式: 关闭 (指令直通)')
             QTimer.singleShot(500, self.safety_proc.stop)   # 留订阅方收尾
+
+    def _update_safety_gate(self, control_active):
+        """安全模式按钮门控与联动取消 (主窗口门控轮询调用): 仅任一 offboard
+        控制功能 (手动遥控/视觉反控/目标追踪反控/航线飞行) 运行中可开,
+        空闲置灰; 控制全部结束时自动弹起取消 (setChecked(False) 触发
+        _on_safety_toggle(False) → 发布 cbf_enable=False + 回收
+        cbf_pc_selector), 防止滤波开关脱离控制上下文残留生效。"""
+        self._safety_btn.setEnabled(control_active)
+        if not control_active and self._safety_btn.isChecked():
+            self._safety_btn.setChecked(False)
 
     # ---------- 游戏手柄输入 (gamepad.py 线程 → 双摇杆联动) ----------
 
