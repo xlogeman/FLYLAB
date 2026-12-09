@@ -49,7 +49,7 @@ def generate_launch_description():
             'num_channels', default_value='64',
             description='UE 端 Lidar1 NumberOfChannels (settings.json)')
     declare_rotation_hz = DeclareLaunchArgument(
-            'rotation_frequency', default_value='20.0',
+            'rotation_frequency', default_value='10.0',
             description='UE 端 Lidar1 RotationsPerSecond (settings.json)')
     run_fast_lio = Node(
             package='fast_lio',
@@ -73,13 +73,22 @@ def generate_launch_description():
             parameters=[{'use_gpu_lidar': LaunchConfiguration('gpu_lidar'),
                          'num_channels': LaunchConfiguration('num_channels'),
                          'rotation_frequency': LaunchConfiguration('rotation_frequency'),
-                         'lidar_period_ms': 50}])
+                         'lidar_period_ms': 50}])  # 须 < 扫描周期(100ms), 靠 sim_stamp 去重保证每圈一帧; 等周期轮询会拍频混叠
     airsim_imu = Node(
             package='flylab_flight',
             executable='airsim_imu',
             name='airsim_imu',
             output='screen',
             parameters=[{'period_ms': 5}])
+    # 时钟基准广播源: 仿真时间 -> ROS 时间的线性映射 offset 必须全链路共享。
+    # 缺了它, airsim_lidar/airsim_imu 各自 EMA 自校准, 轴间错位可达数百 ms
+    # (实测 ~480ms), FAST-LIO 去畸变/前向传播用错位姿, 建图糊/漂。
+    airsim_odom = Node(
+            package='flylab_flight',
+            executable='airsim_odom',
+            name='airsim_odom',
+            output='screen',
+            parameters=[{'odom_period_ms': 10}])
     bridge_fastlio = Node(
             package='flylab_flight',
             executable='bridge_fastlio',
@@ -97,6 +106,7 @@ def generate_launch_description():
     ld.add_action(declare_rotation_hz)
     ld.add_action(airsim_lidar)
     ld.add_action(airsim_imu)
+    ld.add_action(airsim_odom)
     ld.add_action(bridge_fastlio)
     ld.add_action(run_fast_lio)
     ld.add_action(fast_lio_rviz_node)

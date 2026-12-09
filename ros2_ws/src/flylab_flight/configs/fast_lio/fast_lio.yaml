@@ -19,7 +19,7 @@
         preprocess:
             lidar_type: 2                # 2 = Velodyne (标准 PointCloud2 路径), airsim_lidar 输出 velodyne 风格字段
             scan_line: 64                # settings.json 中 NumberOfChannels = 64 (Mid-360 仿真垂直采样数)
-            scan_rate: 20                # RotationsPerSecond / UpdateFrequency = 20Hz
+            scan_rate: 10                # RotationsPerSecond = 10Hz (与 settings.json 一致; 仅有逐点时间时不参与计算)
             timestamp_unit: 0            # time 字段单位: 0-秒 (射线雷达为逐点真实圈内时间; 其余模式统一填 sweep_dur)
             blind: 0.8                   # 近距离盲区 (米), 过滤机身/螺旋桨回波 (与 bridge_super body_filter_radius 一致)
 

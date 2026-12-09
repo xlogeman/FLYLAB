@@ -103,6 +103,14 @@ public:
         return true;
     }
 
+    // 是否已锁定共享时钟基准。false = 本地 EMA 自校准中: 各节点会把自身 RPC
+    // 轮询延迟与仿真漂移分别吸收进各自 offset, 多传感器轴间错位可达数百 ms,
+    // 采集节点应据此告警暴露 (详见各节点的 lock_check_timer_)
+    bool is_locked() const {
+        std::lock_guard<std::mutex> lk(mutex_);
+        return locked_;
+    }
+
 private:
     mutable std::mutex mutex_;
     double offset_ = 0.0;

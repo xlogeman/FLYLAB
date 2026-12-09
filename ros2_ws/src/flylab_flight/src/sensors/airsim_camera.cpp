@@ -81,6 +81,16 @@ public:
                 }
             });
 
+        // 未锁定共享时钟基准告警 (与 airsim_lidar 同一机制): 相机深度图时间轴与
+        // odom 分叉会导致 grid_map 配对失败, 周期性检查并显式告警 (10s 首报, 每 60s)
+        lock_check_timer_ = this->create_wall_timer(std::chrono::seconds(10), [this]() {
+            if (clock_sync_.is_locked() || ++lock_check_cnt_ % 6 != 1) {
+                return;
+            }
+            RCLCPP_WARN(this->get_logger(),
+                        "未收到 /sim_clock_offset, 时钟基准自校准中 (时间轴可能错位, 请启动 airsim_odom)");
+        });
+
         // 4. 连接 AirSim
         const std::string ip = flylab::airsim_host();
         RCLCPP_INFO(this->get_logger(), "相机采集节点启动 (IP: %s, 相机: [%s], image_type=%d%s)",
@@ -158,6 +168,8 @@ private:
     std::unique_ptr<flylab::AirSimClient> client_;
     std::vector<rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr> pubs_;
     rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr sub_offset_;
+    rclcpp::TimerBase::SharedPtr lock_check_timer_;
+    int lock_check_cnt_ = 0;
     bool offset_locked_ = false;
     std::vector<msr::airlib::ImageCaptureBase::ImageRequest> requests_;
     std::vector<std::string> camera_names_;

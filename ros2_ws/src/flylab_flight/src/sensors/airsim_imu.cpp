@@ -55,6 +55,16 @@ public:
                 }
             });
 
+        // 未锁定共享时钟基准告警 (与 airsim_lidar 同一机制): 自校准回退是静默的,
+        // 轴间错位只会在下游融合算法上体现, 周期性检查并显式告警 (10s 首报, 每 60s)
+        lock_check_timer_ = this->create_wall_timer(std::chrono::seconds(10), [this]() {
+            if (clock_sync_.is_locked() || ++lock_check_cnt_ % 6 != 1) {
+                return;
+            }
+            RCLCPP_WARN(this->get_logger(),
+                        "未收到 /sim_clock_offset, 时钟基准自校准中 (时间轴可能错位, 请启动 airsim_odom)");
+        });
+
         // 3. 连接 AirSim
         const std::string ip = flylab::airsim_host();
         RCLCPP_INFO(this->get_logger(), "IMU 采集节点启动 (IP: %s, 传感器: %s, 偏置注入: %s)",
@@ -195,6 +205,8 @@ private:
     std::unique_ptr<flylab::AirSimClient> client_;
     rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr pub_raw_, pub_flu_;
     rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr sub_offset_;
+    rclcpp::TimerBase::SharedPtr lock_check_timer_;
+    int lock_check_cnt_ = 0;
     bool offset_locked_ = false;
     rclcpp::TimerBase::SharedPtr timer_;
     std::string vehicle_name_, imu_name_;
