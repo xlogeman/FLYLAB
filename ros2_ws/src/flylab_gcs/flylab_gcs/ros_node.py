@@ -14,7 +14,7 @@ import rclpy
 from geometry_msgs.msg import Quaternion, Twist
 from rclpy.node import Node
 from rclpy.qos import (HistoryPolicy, QoSProfile, ReliabilityPolicy)
-from sensor_msgs.msg import Image
+from sensor_msgs.msg import Image, PointCloud2
 from std_msgs.msg import Bool, Float64, Float64MultiArray, String
 
 from . import config
@@ -247,6 +247,14 @@ class GroundStationNode(Node):
         self.cbf_enable_pub = self.create_publisher(
             Bool, config.CBF_ENABLE_TOPIC, LATCHED_QOS)
 
+        # CBF 障碍点云到达监测 (best-effort, 只记最近接收时刻): 安全模式
+        # 开启前据此确认雷达链路有数据; 未拉起/断流时查询按新鲜度判 None
+        self._cbf_pc_t = None
+        self.create_subscription(
+            PointCloud2, config.CBF_OBSTACLE_TOPIC, self._cbf_pc_cb,
+            QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT,
+                       history=HistoryPolicy.KEEP_LAST, depth=2))
+
         # 遥控速度上限 (latched Float64MultiArray [v_xy, v_z]): 限速滑杆
         # 下发, teleop_node 收到即改写摇杆拉满时的换算上限; latched 保证
         # 后启动的遥控节点一接入即拿到当前滑杆值
@@ -395,6 +403,16 @@ class GroundStationNode(Node):
         m = Bool()
         m.data = bool(on)
         self.cbf_enable_pub.publish(m)
+
+    def _cbf_pc_cb(self, _msg):
+        self._cbf_pc_t = time.monotonic()
+
+    def get_cbf_pc_age(self):
+        """障碍降采样点云距最近一帧的秒数; 从未收到过返回 None。
+        供安全模式开启前确认激光雷达链路在线。"""
+        if self._cbf_pc_t is None:
+            return None
+        return time.monotonic() - self._cbf_pc_t
 
     def publish_teleop_v_limit(self, v_xy, v_z):
         """发布遥控速度上限 (latched Float64MultiArray [v_xy, v_z], m/s):

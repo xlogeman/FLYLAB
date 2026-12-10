@@ -115,3 +115,6 @@ ROUTE_STATUS_TOPIC = '/flylab/route_status'
 # CBF 安全滤波开关 (latched Bool): teleop_panel"安全模式"按钮下发,
 # teleop_node 内嵌 CbfSafetyFilter 收 True 即对速度指令做防碰撞偏转
 CBF_ENABLE_TOPIC = '/flylab/cbf_enable'
+# CBF 障碍降采样点云: cbf_pc_selector 输出 (机体系 FRD 语义)。地面站订阅
+# 只为安全模式开启前确认雷达链路有数据 (与 flylab_control/cbf_topics.hpp 保持一致)
+CBF_OBSTACLE_TOPIC = '/cbf_pc_selector/output_pc'

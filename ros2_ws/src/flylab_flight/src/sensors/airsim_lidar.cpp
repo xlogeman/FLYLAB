@@ -7,13 +7,10 @@
 // 时间模型 (Cosys LiDAR 无逐点时间戳, 整帧一个 time_stamp):
 //   - CPU 雷达 (SensorType 6): 单 tick 瞬时快照, 统一填 sweep_dur,
 //     header = 快照时刻 - sweep_dur (窗口末 = 真实成像时刻);
-//   - GPU 雷达 (SensorType 8): 一帧 = 一个旋转周期内多段渲染累积,
-//     用插件逐段上报的真实渲染时刻生成逐点时间, 下游据此去畸变;
-//     无段数据时回退 CPU 雷达快照模型。
-//   未命中的 (0,0,0) 占位点被过滤。
 //   - 自研碰撞射线雷达 (SensorType 12, getRaycastLidarData): 点云自带逐点圈内
 //     时间 (第 6 个 float, 0..sweep_dur 秒), header = 快照时刻 - sweep_dur
-//     (帧首), time 直接采用真实值; 首次调用失败自动回退 GPU 雷达。
+//     (帧首), time 直接采用真实值; RPC 不可用直接报错, 不回退其他雷达。
+//   未命中的 (0,0,0) 占位点被过滤。
 // 时间戳: header 经 SimClockSync 统一映射, 与 airsim_imu/airsim_odom
 // 同一时间轴 (详见 airsim_common.hpp)。
 // 时钟基准共享: 订阅 airsim_odom 广播的 /sim_clock_offset 并锁定为本节点
@@ -21,7 +18,8 @@
 //   会偏"未来"数十 ms, bridge_super 拿未来位姿安放帧 -> 点云跟随飞机漂移。
 //   锁定后 to_ros 只做线性映射; 未收到广播时回退自校准。
 // 参数 (须与 UE 端 settings.json 的 Lidar1 配置一致):
-//   lidar_name, use_gpu_lidar, num_channels, rotation_frequency,
+//   lidar_name, use_gpu_lidar (true=碰撞射线雷达 SensorType 12 /
+//   false=CPU 雷达 SensorType 6), num_channels, rotation_frequency,
 //   intensity, lidar_period_ms, vehicle_name
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
@@ -80,7 +78,8 @@ public:
 
         const std::string ip = flylab::airsim_host();
         RCLCPP_INFO(this->get_logger(), "LiDAR 采集节点启动 (IP: %s, 传感器: %s, %s)",
-                    ip.c_str(), lidar_name_.c_str(), use_gpu_lidar_ ? "GPU 雷达" : "CPU 雷达");
+                    ip.c_str(), lidar_name_.c_str(),
+                    use_gpu_lidar_ ? "碰撞射线雷达" : "CPU 雷达");
         try {
             client_ = flylab::connect_airsim(ip);
         } catch (const rpc::rpc_error& e) {
@@ -93,8 +92,6 @@ public:
     }
 
 private:
-    struct SegStamp { double start_deg, sweep_deg; uint64_t t_ns; };
-
     static sensor_msgs::msg::PointField make_field(
         const std::string& name, uint32_t offset, uint8_t datatype) {
         sensor_msgs::msg::PointField f;
@@ -105,71 +102,20 @@ private:
         return f;
     }
 
-    // 按点方位角 (度, [0,360)) 查所属捕获段的真实渲染时刻; 找不到
-    // (方位角与段边界舍入误差) 回退到扫角中心最近的段
-    static uint64_t seg_time_for_azimuth(const std::vector<SegStamp>& segs, double theta_deg) {
-        uint64_t t_best = 0;
-        double dist_best = 1e9;
-        for (const auto& s : segs) {
-            const double sweep = std::max(s.sweep_deg, 1e-3);
-            const double fwd = std::fmod(theta_deg - s.start_deg + 720.0, 360.0);
-            if (fwd < sweep) {
-                return s.t_ns;
-            }
-            const double center = std::fmod(s.start_deg + sweep / 2.0, 360.0);
-            const double dist = std::fabs(std::fmod(theta_deg - center + 540.0, 360.0) - 180.0);
-            if (dist < dist_best) {
-                dist_best = dist;
-                t_best = s.t_ns;
-            }
-        }
-        return t_best;
-    }
-
     void grab_lidar() {
         try {
-            // 读取点云: GPU 雷达 (SensorType 8, getGPULidarData) 或 CPU 雷达
-            // (SensorType 6), 点云均为传感器局部 NED 系; GPU 雷达附带段级
-            // 真实渲染时刻列表
+            // 读取点云: 碰撞射线雷达 (SensorType 12, getRaycastLidarData) 或
+            // CPU 雷达 (SensorType 6), 点云均为传感器局部 NED 系
             uint64_t sim_stamp = 0;
             std::vector<float> points;
-            std::vector<SegStamp> seg_stamps;
             if (use_gpu_lidar_) {
-                // BEIMING patch: UE 端 Lidar1 已切自研碰撞射线雷达 (SensorType 12),
-                // 优先走新 RPC, 服务端不可用时自动回退 getGPULidarData
-                bool fetched = false;
-                if (raycast_mode_ != 0) {
-                    try {
-                        auto d = client_->getRaycastLidarData(lidar_name_, vehicle_name_);
-                        sim_stamp = d.time_stamp;
-                        points = std::move(d.point_cloud);
-                        raycast_mode_ = 1;
-                        fetched = true;
-                    } catch (const rpc::rpc_error& e) {
-                        if (raycast_mode_ == 1) {
-                            throw;
-                        }
-                        raycast_mode_ = 0;
-                        RCLCPP_WARN(this->get_logger(),
-                                    "getRaycastLidarData 不可用 (%s), 回退 getGPULidarData", e.what());
-                    }
-                }
-                if (!fetched) {
-                    try {
-                        auto d = client_->getGPULidarData(lidar_name_, vehicle_name_);
-                        sim_stamp = d.time_stamp;
-                        points = std::move(d.point_cloud);
-                        seg_stamps.reserve(d.segment_stamps.size());
-                        for (const auto& s : d.segment_stamps) {
-                            seg_stamps.push_back({s.start_angle, s.sweep_angle, s.time_stamp});
-                        }
-                    } catch (const rpc::rpc_error& e) {
-                        // BEIMING patch: gpulidar 也拿不到时重置探测状态,
-                        // 下个 tick 重试 raycast, 避免永久锁死在错误通道
-                        raycast_mode_ = -1;
-                        throw;
-                    }
-                }
+                // UE 端 Lidar1 为自研碰撞射线雷达, 只走 getRaycastLidarData;
+                // RPC 不可用即报错, 不回退 GPULidar (数据通道不同, 静默回退
+                // 只会让下游误判雷达在线)
+                auto d = client_->getRaycastLidarData(lidar_name_, vehicle_name_);
+                sim_stamp = d.time_stamp;
+                points = std::move(d.point_cloud);
+                raycast_ok_ = true;
             } else {
                 auto d = client_->getLidarData(lidar_name_, vehicle_name_);
                 sim_stamp = d.time_stamp;
@@ -184,17 +130,9 @@ private:
             }
             last_sim_stamp_ = sim_stamp;
 
-            // header 时刻模型见文件头; GPU 雷达有段级时刻时取最早段渲染时刻 (真实帧首)
-            bool use_seg_times = !seg_stamps.empty() && sim_stamp > 0;
-            uint64_t t_header_ns = 0;
+            // header 时刻模型见文件头
             double header_s;
-            if (use_seg_times) {
-                t_header_ns = UINT64_MAX;
-                for (const auto& s : seg_stamps) {
-                    t_header_ns = std::min(t_header_ns, s.t_ns);
-                }
-                header_s = clock_sync_.to_ros(t_header_ns * 1e-9, wall_s);
-            } else if (sim_stamp > 0) {
+            if (sim_stamp > 0) {
                 const double sim_s = static_cast<double>(sim_stamp) * 1e-9;
                 header_s = clock_sync_.to_ros(sim_s, wall_s) - sweep_dur;
             } else {
@@ -203,25 +141,9 @@ private:
             }
             const auto stamp = rclcpp::Time(static_cast<int64_t>(header_s * 1e9), RCL_ROS_TIME);
 
-            // 跨卡顿帧过滤: UE 卡顿恢复后同一帧累积了停顿前后两段渲染,
-            // 段时刻跨度远超扫描周期, 去畸变会把停顿期当真实运动 -> 整帧拖影,
-            // 直接丢弃 (3 倍容差覆盖参数舍入与渲染抖动)
-            if (use_seg_times) {
-                uint64_t t_max = 0;
-                for (const auto& s : seg_stamps) {
-                    t_max = std::max(t_max, s.t_ns);
-                }
-                const double span_s = static_cast<double>(t_max - t_header_ns) * 1e-9;
-                if (span_s > 3.0 * sweep_dur) {
-                    RCLCPP_WARN(this->get_logger(),
-                                "丢弃跨卡顿帧: 段时刻跨度 %.2fs > 3x 扫描周期 %.2fs (UE 端卡顿)",
-                                span_s, sweep_dur);
-                    return;
-                }
-            }
-            // 每点 float 数: CPU 雷达 3 (x,y,z); GPU 雷达 5 (x,y,z,分割rgb,intensity);
-            // BEIMING patch: 自研射线雷达 6 (x,y,z,rgb,intensity,逐点圈内时间秒)
-            const size_t point_stride = (raycast_mode_ == 1) ? 6 : (use_gpu_lidar_ ? 5 : 3);
+            // 每点 float 数: CPU 雷达 3 (x,y,z);
+            // 自研射线雷达 6 (x,y,z,rgb,intensity,逐点圈内时间秒)
+            const size_t point_stride = raycast_ok_ ? 6 : 3;
             const size_t total = points.size() / point_stride;
             if (total == 0) {
                 return;
@@ -252,25 +174,15 @@ private:
                 }
                 const uint16_t ring = static_cast<uint16_t>(i % num_channels_);
                 float time_s = kPointTime;
-                if (raycast_mode_ == 1) {
-                    // BEIMING patch: 自研射线雷达携带真实逐点圈内时间, 直接采用;
+                if (raycast_ok_) {
+                    // 自研射线雷达携带真实逐点圈内时间, 直接采用;
                     // 最小值避开 FAST-LIO "按方位角反推时间" 特判
                     time_s = points[i * point_stride + 5];
                     if (time_s < 1e-3f) time_s = 1e-3f;
-                } else if (use_seg_times) {
-                    double theta = std::atan2(py, px);  // [-pi, pi], 与激光角同坐标系
-                    if (theta < 0.0) theta += 2.0 * M_PI;
-                    const uint64_t t_seg =
-                        seg_time_for_azimuth(seg_stamps, theta * 180.0 / M_PI);
-                    if (t_seg > 0) {
-                        time_s = static_cast<float>((t_seg - t_header_ns) * 1e-9);
-                        // 避免恰为 0 触发 FAST-LIO 的方位角反推时间特判
-                        if (time_s < 1e-3f) time_s = 1e-3f;
-                    }
                 }
                 pts.push_back({px, py, pz,
-                               (raycast_mode_ == 1) ? points[i * point_stride + 4]
-                                                    : static_cast<float>(intensity_),
+                               raycast_ok_ ? points[i * point_stride + 4]
+                                           : static_cast<float>(intensity_),
                                ring, time_s});
             }
             if (pts.empty()) {
@@ -312,8 +224,7 @@ private:
     rclcpp::TimerBase::SharedPtr timer_;
     std::string vehicle_name_, lidar_name_, cloud_frame_;
     bool use_gpu_lidar_ = false;
-    // BEIMING patch: -1 未知(下次尝试 raycast) / 1 raycast 可用 / 0 已回退 gpulidar
-    int raycast_mode_ = -1;
+    bool raycast_ok_ = false;   // 当前帧点云取自碰撞射线雷达 (每点 6 float)
     uint16_t num_channels_ = 16;
     double rotation_hz_ = 10.0, intensity_ = 100.0;
     flylab::SimClockSync clock_sync_;

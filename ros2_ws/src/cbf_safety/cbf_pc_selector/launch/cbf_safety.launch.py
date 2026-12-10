@@ -4,8 +4,8 @@
 # 在飞行链路里 —— 纯遥控时点云会断流。本 launch 把雷达采集与降采样一并
 # 托管, 让 CBF 安全滤波在纯遥控下也有障碍输入:
 #   airsim_lidar      原始点云 /airsim/lidar/points_raw (传感器系 NED)
-#                     use_gpu_lidar=true 优先走 RaycastLidar (SensorType 12,
-#                     对齐 UE 端 Lidar1), 拿不到时回退 GPULidar
+#                     use_gpu_lidar=true 走 RaycastLidar (SensorType 12,
+#                     对齐 UE 端 Lidar1), 无回退 —— 拿不到即无点云
 #   pc_selector_node  角度 bin 降采样 → /cbf_pc_selector/output_pc (CBF 障碍输入)
 # 配置 sim_flylab.yaml 视场须与 Windows 端 settings.json Lidar1 对齐。
 import os

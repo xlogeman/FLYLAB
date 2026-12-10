@@ -12,6 +12,8 @@ offboard 接管之二 (与视觉反控互斥, 门控表在 takeover_panel.py):
 菜单项 (逻辑 QAction + 显示项) 构造也在本模块 (_build_teleop_menu_item),
 由接管控制按钮 (_build_takeover_button) 组装。
 """
+import time
+
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import QGroupBox, QHBoxLayout, QLabel, QPushButton, \
     QSlider, QVBoxLayout
@@ -132,11 +134,16 @@ class TeleopPanelMixin:
         self._safety_btn = QPushButton('安全模式')
         self._safety_btn.setCheckable(True)
         self._safety_btn.setToolTip('启则避障滤波覆盖遥控/降落/反控全链路, '
-                                    '障碍数据不可用时自动直通; '
+                                    '开启前须收到激光雷达点云 (未收到自动不开); '
                                     '仅控制接管中可开, 控制全部退出自动取消')
         self._safety_btn.setStyleSheet(
             'QPushButton:checked { background-color: #2d8a3e; color: white; }')
         self._safety_btn.toggled.connect(self._on_safety_toggle)
+        # 开启检测定时器: 拉起点云链路后轮询首帧障碍点云 (见 _on_safety_toggle)
+        self._safety_detect_timer = QTimer(self)
+        self._safety_detect_timer.setInterval(250)
+        self._safety_detect_timer.timeout.connect(self._safety_detect_tick)
+        self._safety_detect_deadline = 0.0
         gp_row.addWidget(self._safety_btn)
         # 启动即发布按钮初始状态 (latched, 默认关): 覆盖开关话题上可能残留
         # 的旧 latched 值 —— 面板所见即节点所用, 与限速滑杆启动同步同理
@@ -216,27 +223,60 @@ class TeleopPanelMixin:
     # ---------- 安全模式 (CBF 滤波开关) ----------
 
     def _on_safety_toggle(self, on):
-        """安全模式开关: 开启即启用 CBF 遥控安全滤波。
+        """安全模式开关: 开启先拉起雷达+降采样链路并确认收到障碍点云, 收到
+        才下发 cbf_enable=True; 超时未收到即判定无激光雷达, 自动弹起不开。
         滤波器本体已内嵌 teleop_node (composite_cbf/cbf_filter), 这里只负责:
-        发布 latched 开关 (/flylab/cbf_enable) + 拉起/回收障碍降采样节点
-        cbf_pc_selector。滤波失效 (点云超时/速度无效) 时节点端自动直通。"""
-        self.node.publish_cbf_enable(on)
-        if on:
-            # 平移限速自动收敛到安全值 (升限速常忘回调, CBF 机动包线按
-            # 10m/s 内标定, 限速越低修正越保守): 滑杆联动 + 立即下发
+        发布 latched 开关 (/flylab/cbf_enable) + 拉起/回收 cbf_pc_selector。"""
+        if not on:
+            self._safety_detect_timer.stop()
+            self.log.info('安全模式: 关闭 (指令直通)')
+            QTimer.singleShot(500, self.safety_proc.stop)   # 留订阅方收尾
+            return
+        if self.safety_proc.exited() is not None:
+            self.safety_proc.clear()
+        self.safety_proc.start(list(config.CBF_PC_SELECTOR_CMD),
+                               capture_output=True)
+        self._safety_detect_deadline = \
+            time.monotonic() + config.CBF_PC_DETECT_TIMEOUT
+        self._safety_detect_timer.start()
+        self.log.info('安全模式: 等待激光雷达点云 ...')
+
+    def _safety_detect_tick(self):
+        """安全模式开启检测轮询: 收到新鲜障碍点云才下发 cbf_enable=True;
+        超时未收到 / 链路进程提前退出则判定无激光雷达, 弹起按钮不开。"""
+        rc = self.safety_proc.exited()
+        if rc is not None:
+            self._finish_safety_detect(False)
+            self.log.error(f'安全模式: 未开启 (雷达链路进程退出, 退出码 {rc})')
+            return
+        age = self.node.get_cbf_pc_age()
+        if age is not None and age <= 2.0:
+            self._finish_safety_detect(True)
+            # 确认可开启后才收敛限速 (升限速常忘回调, CBF 机动包线按
+            # 10m/s 内标定, 限速越低修正越保守): 滑杆联动 + 立即下发,
+            # 检测失败则界面保持原值
             self._teleop_v_xy_slider.setValue(
                 int(round(config.TELEOP_V_XY_SAFE * 10)))
             self._publish_v_limit()
-            if self.safety_proc.exited() is not None:
-                self.safety_proc.clear()
-            self.safety_proc.start(list(config.CBF_PC_SELECTOR_CMD),
-                                   capture_output=True)
+            self.node.publish_cbf_enable(True)
             self.log.info(f'安全模式: 开启 (平移限速已自动设为 '
                           f'{config.TELEOP_V_XY_SAFE:.1f} m/s, '
                           'CBF 防碰撞偏转生效, 障碍数据不可用时自动直通)')
-        else:
-            self.log.info('安全模式: 关闭 (指令直通)')
-            QTimer.singleShot(500, self.safety_proc.stop)   # 留订阅方收尾
+            return
+        if time.monotonic() >= self._safety_detect_deadline:
+            self._finish_safety_detect(False)
+            self.log.error('安全模式: 未开启 (未收到激光雷达点云, '
+                           '检查 UE 端 Lidar1 与 AirSim RPC)')
+
+    def _finish_safety_detect(self, ok):
+        """收尾检测定时器; 失败时静默弹起按钮 (不走 toggled 链路, 此时
+        cbf_enable 尚未下发过 True, 无需再发 False) 并回收点云链路。"""
+        self._safety_detect_timer.stop()
+        if not ok:
+            self._safety_btn.blockSignals(True)
+            self._safety_btn.setChecked(False)
+            self._safety_btn.blockSignals(False)
+            QTimer.singleShot(500, self.safety_proc.stop)
 
     def _update_safety_gate(self, control_active):
         """安全模式按钮门控与联动取消 (主窗口门控轮询调用): 仅任一 offboard

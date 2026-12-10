@@ -67,6 +67,9 @@ ROUTE_NODE_CMD = ['ros2', 'run', 'flylab_vision', 'route_node']
 # CBF 滤波器本体已内嵌 teleop_node, 无需独立进程。
 # 配置 sim_flylab.yaml: 雷达话题/视场角, 已对齐 UE 端 Lidar1 (VFOV -7~+52)
 CBF_PC_SELECTOR_CMD = ['ros2', 'launch', 'cbf_pc_selector', 'cbf_safety.launch.py']
+# 安全模式开启前等待首帧障碍点云的超时 (秒): 覆盖 launch 拉起 + DDS 发现 +
+# AirSim RPC 连接 + 首帧点云; 超时未收到即判定无激光雷达, 不开启滤波
+CBF_PC_DETECT_TIMEOUT = 3.0
 
 # ---------- 通信链路 (地面站一键拉起) ----------
 # uXRCE-DDS: PX4 ↔ ROS2 直连桥, UDP 8888, 供 tracker:=uxrce / marker_landing 链路
