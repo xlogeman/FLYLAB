@@ -1,64 +1,67 @@
 #!/usr/bin/env python3
 """PX4 SITL 工具按钮面板 (MainWindow 的功能域 mixin)。
 
-机型菜单选型即启动, 再点即停, 选其他机型停旧换新;
-进程异常退出自动复位按钮。
+一键自动判型启停: 点击按钮按 AirSim 当前机型启动对应 airframe ——
+机型来自云台热换装轮询采纳的 simGetVehicleConfig (见 gimbal_controller),
+BP_X<数字> 按 x<数字> 后缀匹配注册表 (BP_X300 → none_fucker_coax_x300),
+default / 未同步 / 未知机型回退 none_iris; 再点运行中即停。
+机型注册表见 config.registry.PX4_MODELS。
 样式常量 _TOOL_BTN_STYLE 定义在 main_window (ui_style.TOOL_BTN_STYLE)。
 """
-from PyQt5.QtWidgets import QMenu, QToolButton
+import re
+
+from PyQt5.QtWidgets import QToolButton
 
 from .. import config
-from . import ui_style
 
 
 class Px4PanelMixin:
     """MainWindow 的 PX4 SITL 功能域 (self.* 为主窗口属性)。"""
 
-    # ---------- PX4 SITL (工具栏按钮: 菜单选机型, 选中即启动) ----------
+    # ---------- PX4 SITL (工具栏按钮: 点击自动判型启停) ----------
 
     def _build_px4_button(self):
-        """PX4 SITL 工具按钮: 点击弹出机型菜单, 点机型即启动 (运行中选
-        其他机型 = 停旧换新); 再点运行中的机型即停止。"""
+        """PX4 SITL 工具按钮: 点击自动判型启动 (AirSim 机型 → airframe),
+        再点即停。机型由云台轮询维护, 无需人工下拉选择。"""
         self.px4_btn = QToolButton()
         self.px4_btn.setText('PX4 SITL')
-        self.px4_btn.setPopupMode(QToolButton.InstantPopup)
         self.px4_btn.setStyleSheet(self._TOOL_BTN_STYLE)
         self.px4_btn.setToolTip(
-            '择机型即启, 复点则止, 择他则易')
-        menu = QMenu(self.px4_btn)
-        self.px4_btn.setMenu(menu)
-        menu.aboutToShow.connect(self._rebuild_px4_menu)
-        menu.triggered.connect(self._on_px4_action)
+            '点击自动判型启动: 按 AirSim 当前机型 (BP_X050/X100/X300 → '
+            '对应 coax 机型; default/未同步/未知 → none_iris), 再点停止')
+        self.px4_btn.clicked.connect(self._on_px4_clicked)
         return self.px4_btn
 
-    def _rebuild_px4_menu(self):
-        """重建机型菜单: 绿点 = 正在运行; 再点运行中的机型即停止
-        (与通信链路菜单同款交互, 不设独立"停止"项)。"""
-        menu = self.px4_btn.menu()
-        menu.clear()
-        cur = self.px4_model['name'] if self.px4_model else None
-        for model in config.PX4_MODELS:
-            act = menu.addAction(model['name'])
-            act.setData(model['target'])
-            ui_style.set_menu_icon(act, model['name'] == cur)
+    def _detect_airframe(self, airsim_model=None):
+        """AirSim 机型标识 → PX4 airframe (config.PX4_MODELS 注册表项)。
+        BP_X<数字> 从 target 的 x<数字> 后缀匹配 (coax 机型命名统一为
+        none_fucker_coax_x050/x100/x300); default / 未同步 (None, AirSim
+        未连上或未采纳) / 无法匹配的未知机型均回退 none_iris。
+        返回 (注册表项, 判型依据描述, 供日志)。"""
+        if airsim_model is None:
+            airsim_model = self.camera_tab.grabber.get_vehicle_model()
+        fallback = next(m for m in config.PX4_MODELS
+                        if m['target'] == 'none_iris')
+        if not airsim_model:
+            return fallback, '未同步到 AirSim 机型 (回退默认)'
+        m = re.search(r'X(\d+)', airsim_model)
+        if m:
+            num = m.group(1)
+            for model in config.PX4_MODELS:
+                if model['target'].endswith(f'x{num}'):
+                    return model, f'AirSim 机型 {airsim_model}'
+        return fallback, f'未知机型 {airsim_model} (回退默认)'
 
-    def _on_px4_action(self, act):
-        """菜单点击: 未运行 → 直接启动; 点运行中的机型 → 停止;
-        运行中点其他机型 → 停旧换新。"""
-        target = act.data()
-        if target is None:
-            return
-        model = next((m for m in config.PX4_MODELS
-                      if m['target'] == target), None)
-        if model is None:
-            return
+    def _on_px4_clicked(self):
+        """按钮点击: 运行中 → 停止; 未运行 → 自动判型启动。"""
         if self.px4.is_running():
-            was = self.px4_model            # 先记住 (stop 会清掉)
             self._stop_px4()
-            if was is model:                # 刚才运行的就是它 → 纯停止
-                return
+            return
+        model, basis = self._detect_airframe()
         self.px4_model = model
         self._start_px4()
+        if self.px4.is_running():
+            self.log.info(f'PX4 SITL 自动判型启动: {basis} → {model["name"]}')
 
     def _start_px4(self):
         """拉起 PX4 SITL (进程组回收/输出接管见 processes.ManagedProcess)。
@@ -85,7 +88,7 @@ class Px4PanelMixin:
 
     def _reset_px4_btn(self):
         """按钮复位为空闲态: 文案回 "PX4 SITL", 清除运行中机型 ——
-        菜单的绿点语义是"正在运行", 停止/崩溃/启动失败后不再标记。"""
+        启动/停止/崩溃后按钮不再标记机型 (下次点击重新判型)。"""
         self.px4_model = None
         self.px4_btn.setText('PX4 SITL')
         self._set_btn_on(self.px4_btn, False)   # 停止/崩溃/失败 → 熄灭

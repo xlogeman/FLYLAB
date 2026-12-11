@@ -270,6 +270,10 @@ class Grabber(threading.Thread):
         """实际生效 FOV; 未采纳返回 None (同步发布依据)。"""
         return self.gimbal.get_fov_applied()
 
+    def get_vehicle_model(self):
+        """AirSim 当前机型标识 (BP_X300 / default 等); 未同步返回 None。"""
+        return self.gimbal.get_vehicle_model()
+
     def get_cam_orientation(self):
         """当前相机的机体系姿态四元数; 非 AirSim 源返回 None。"""
         return self.gimbal.get_cam_orientation()

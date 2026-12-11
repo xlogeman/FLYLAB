@@ -87,8 +87,8 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         # 连接纪元 (0->1) 会话重置: 断连再连上 (切机型/UE 重启) 视为新
         # 会话, 清空旧飞机残留的界面状态 (见 _on_session_reset)
         self.camera_tab.session_reset.connect(self._on_session_reset)
-        # 机型变更 (云台热换装轮询察觉): 自动断开 PX4 SITL 与通信链路,
-        # 旧机型的进程/桥对换装后的飞机已失配 (见 _on_model_change)
+        # 机型变更 (云台热换装轮询察觉): PX4 在运行则按新机型自动重启
+        # (通信链路被动等待 PX4 重连, 无需断开, 见 _on_model_change)
         self.camera_tab.model_change.connect(self._on_model_change)
         # 航向跟随的算法通道转发 (反控算法 → 云台指令/跟随请求, 通道约定
         # 见 config; 回调在 GUI 线程执行, 复用摇杆速率通道的锁)
@@ -364,16 +364,23 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
     def _on_model_change(self, old, new):
         """机型变更 (云台热换装轮询察觉, 判据见 gimbal_controller
         .model_change_hook): UE 侧飞机已换成另一机型, 运行中的 PX4 SITL
-        与通信链路还是旧机型的 —— 自动断开并复位按钮, 由用户重新选机型、
-        开链路。只动 PX4 与链路两项 (未运行时跳过, 不误报); 算法/接管
-        等不在此联动, 由用户按需自行停止。"""
+        还是旧机型的 —— 自动停旧换新 (按新机型判型重启, 判型见
+        px4_panel._detect_airframe)。通信链路 (uXRCE Agent / MAVROS) 与
+        机型无关且被动等待 PX4 重连 (Agent 等 PX4 来连, MAVROS 监听
+        udp://:14542 等 PX4 推流), PX4 重启后自动恢复, 不参与断开。
+        PX4 未运行时无事可做 (链路空转无害, 不替用户做启动决策)。"""
+        if not self.px4.is_running():
+            self.log.info(f'机型变更 ({old} → {new}): PX4 未在运行, '
+                          '通信链路不受影响, 点击 PX4 按钮可按新机型启动')
+            return
+        self._stop_px4()
+        model, basis = self._detect_airframe(new)
+        self.px4_model = model
+        self._start_px4()
         if self.px4.is_running():
-            self._stop_px4()
-        for key, title, _ in self._LINKS:
-            if key in self.link_procs:
-                self._stop_link(key, title)
-        self.log.info(f'机型变更 ({old} → {new}): 已断开 PX4 SITL 与'
-                      '通信链路, 请重新选择机型并开启链路')
+            self.log.info(f'机型变更 ({old} → {new}): PX4 SITL 已按新机型'
+                          f'重启 ({basis} → {model["name"]}), 通信链路将'
+                          '随 PX4 上线自动重连')
 
     # ---------- ULG 日志分析 (独立窗口, 见 ulg_window.py / config.ULG_LOG_ROOT) ----------
 

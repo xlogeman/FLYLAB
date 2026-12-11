@@ -390,6 +390,13 @@ class GimbalController(threading.Thread):
         本机/图片/视频源返回 None。"""
         return self.get_fov()
 
+    def get_vehicle_model(self):
+        """当前采纳的机型标识 (simGetVehicleConfig 的 model, 如
+        BP_X300 / default); 未同步 (未连上 AirSim / 未采纳) 返回 None。
+        PX4 SITL 按钮自动判型的依据 (见 px4_panel._detect_airframe)。"""
+        with self.lock:
+            return self._model
+
     def get_cam_orientation(self):
         """当前显示相机的机体系姿态四元数 (x, y, z, w)；非 AirSim 源返回 None。
 
