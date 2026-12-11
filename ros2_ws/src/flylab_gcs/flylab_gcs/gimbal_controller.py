@@ -91,6 +91,11 @@ class GimbalController(threading.Thread):
         # 不再从"相机当前位姿"测量反推 —— UE 从不复位相机, 测量路线会被
         # 上个会话的残留位姿污染 (画面转到机身方向)
         self._model = None
+        # 最近一次采纳的机型配置指纹 (model + 各相机参数序列化, 见
+        # _cfg_fingerprint): model 相同但相机安装位/FOV/enabled 变化的
+        # 热换装 (配置面板改相机后 Tab 重选同机型) 也要能察觉, 故比对
+        # 全量配置而非仅 model
+        self._cfg_fp = None
         self._cams = list(DEFAULT_CAMERAS)   # 当前机型启用的相机 (默认全表)
         self._gimbal_mount = {}    # 相机安装位姿 (机体系, 来自 settings)
         self._gimbal_last = {}     # 最近一批成功下发的机体系姿态 (切相机补发判定用)
@@ -564,21 +569,34 @@ class GimbalController(threading.Thread):
         ang = 2.0 * math.degrees(math.acos(min(1.0, dot)))
         return dist, ang
 
+    @staticmethod
+    def _cfg_fingerprint(cfg):
+        """机型配置指纹: model + 各相机参数 (顺序无关) 的稳定序列化。
+        simGetVehicleConfig 的 JSON 浮点为 std::to_string 固定 6 位小数,
+        同一配置重复查询结果逐字节一致, 字符串比对即可。"""
+        cameras = cfg.get('cameras') or {}
+        items = sorted((name, json.dumps(d, sort_keys=True))
+                       for name, d in cameras.items())
+        return json.dumps({'model': cfg.get('model'), 'cameras': items},
+                          sort_keys=True)
+
     def _poll_model(self, client):
-        """周期查询机型身份 (热换装检测, 仅云台线程调用): UE 侧热换装
+        """周期查询机型配置 (热换装检测, 仅云台线程调用): UE 侧热换装
         原地重建相机 (RPC 连接不断, 连接纪元不触发), 只能靠轮询
-        simGetVehicleConfig 察觉 —— model 变化即整套重同步 (相机重置回
-        新机型安装位 + 采纳新基准/FOV + 云台回中)。查询失败静默, 下拍
-        重试。首次同步交给纪元机制 (_classify_epoch), 此处只在已有
-        model 缓存后比对变化。"""
-        if self._model is None:
+        simGetVehicleConfig 察觉 —— 配置指纹 (model + 各相机安装位/FOV/
+        enabled) 变化即整套重同步 (相机重置回新安装位 + 采纳新基准/FOV +
+        云台回中)。只比 model 会漏掉"机型不变仅改相机参数"的热换装
+        (配置面板改相机位置后 Tab 重选同机型), 那样旧安装基准会在云台
+        下发时把相机拖回旧位置 (画面跳变)。查询失败静默, 下拍重试。
+        首次同步交给纪元机制 (_classify_epoch), 此处只在已有配置缓存后
+        比对变化。"""
+        if self._cfg_fp is None:
             return
         try:
             cfg = json.loads(client.simGetVehicleConfig(VEHICLE))
         except Exception:
             return
-        model = cfg.get('model')
-        if model is None or model == self._model:
+        if self._cfg_fingerprint(cfg) == self._cfg_fp:
             return
         self._adopt_vehicle_config(client, cfg)
 
@@ -618,6 +636,7 @@ class GimbalController(threading.Thread):
             return False
         with self.lock:
             self._model = model
+            self._cfg_fp = self._cfg_fingerprint(cfg)   # 采纳成功后记指纹
             self._cams = [c for c in DEFAULT_CAMERAS if c in mounts]
             self._gimbal_mount = mounts
             self._gimbal_last = {}
