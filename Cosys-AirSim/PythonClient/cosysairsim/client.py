@@ -1243,6 +1243,15 @@ class VehicleClient:
         #TODO : below str() conversion is only needed for legacy reason and should be removed in future
         self.client.call('simSetCameraPose', str(camera_name), pose, vehicle_name)
 
+    def simGetVehicleConfig(self, vehicle_name=''):
+        """BEIMING patch: 机型身份与相机 settings 参数查询 (地面站机型同步)。
+        返回 JSON 字符串: {"model": ..., "cameras": {<名>: {pos, quat, fov, enabled}}}"""
+        return self.client.call('simGetVehicleConfig', vehicle_name)
+
+    def simResetCameraToSettings(self, camera_name, vehicle_name=''):
+        """BEIMING patch: 按 settings 把相机摆回安装位 (位姿+FOV)。"""
+        self.client.call('simResetCameraToSettings', str(camera_name), vehicle_name)
+
     def simSetCameraFov(self, camera_name, fov_degrees, vehicle_name=''):
         """
         - Control the field of view of a selected camera

@@ -25,6 +25,8 @@ logs/
 # ---- Python ----
 __pycache__/
 *.pyc
+# pip install -e Cosys-AirSim/PythonClient 产生的 egg-info 元数据
+Cosys-AirSim/PythonClient/*.egg-info/
 
 # ---- 编辑器/系统 ----
 .vscode/
