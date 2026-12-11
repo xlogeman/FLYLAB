@@ -96,6 +96,11 @@ class GimbalController(threading.Thread):
         # 热换装 (配置面板改相机后 Tab 重选同机型) 也要能察觉, 故比对
         # 全量配置而非仅 model
         self._cfg_fp = None
+        # 机型变更回调 (云台线程调用): (旧机型, 新机型)。机型同步采纳时
+        # 发现机型与上次不同 (热换装/UE 重启换机) 即触发; 首次同步
+        # (旧机型 None) 与仅改相机参数 (机型不变) 不触发。由 camera_widget
+        # 挂到 Qt 信号 (emit 跨线程投递到 GUI 线程, 见 session_hook 同款)
+        self.model_change_hook = None
         self._cams = list(DEFAULT_CAMERAS)   # 当前机型启用的相机 (默认全表)
         self._gimbal_mount = {}    # 相机安装位姿 (机体系, 来自 settings)
         self._gimbal_last = {}     # 最近一批成功下发的机体系姿态 (切相机补发判定用)
@@ -635,6 +640,7 @@ class GimbalController(threading.Thread):
             self.log('云台: 机型配置无启用相机, 保持现状')
             return False
         with self.lock:
+            old_model = self._model
             self._model = model
             self._cfg_fp = self._cfg_fingerprint(cfg)   # 采纳成功后记指纹
             self._cams = [c for c in DEFAULT_CAMERAS if c in mounts]
@@ -650,6 +656,14 @@ class GimbalController(threading.Thread):
                 self._fov_dirty = False
         self.log(f'云台: 机型 {model} 已同步 ({len(mounts)} 相机重置回 '
                  '安装位, 云台回中)')
+        # 机型真的变了 (热换装/UE 重启换机) 才通知界面层: 首次同步
+        # (old_model None) 与仅改相机参数 (model 不变) 都是静默采纳
+        hook = self.model_change_hook
+        if hook is not None and old_model is not None and old_model != model:
+            try:
+                hook(old_model, model)
+            except Exception as e:
+                self.log(f'云台: 机型变更回调失败 (忽略): {e}')
         return True
 
     def _classify_epoch(self, client):

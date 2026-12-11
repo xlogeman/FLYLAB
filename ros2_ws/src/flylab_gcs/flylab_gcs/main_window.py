@@ -87,6 +87,9 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         # 连接纪元 (0->1) 会话重置: 断连再连上 (切机型/UE 重启) 视为新
         # 会话, 清空旧飞机残留的界面状态 (见 _on_session_reset)
         self.camera_tab.session_reset.connect(self._on_session_reset)
+        # 机型变更 (云台热换装轮询察觉): 自动断开 PX4 SITL 与通信链路,
+        # 旧机型的进程/桥对换装后的飞机已失配 (见 _on_model_change)
+        self.camera_tab.model_change.connect(self._on_model_change)
         # 航向跟随的算法通道转发 (反控算法 → 云台指令/跟随请求, 通道约定
         # 见 config; 回调在 GUI 线程执行, 复用摇杆速率通道的锁)
         self.node.set_gimbal_algo_forwarders(
@@ -357,6 +360,20 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.disarm_route_flight()        # 布防状态同样不带入新会话
         self.log.info('已建立新连接会话: 界面状态已重置 '
                       '(云台回中/航迹/遥测/标注/追踪)')
+
+    def _on_model_change(self, old, new):
+        """机型变更 (云台热换装轮询察觉, 判据见 gimbal_controller
+        .model_change_hook): UE 侧飞机已换成另一机型, 运行中的 PX4 SITL
+        与通信链路还是旧机型的 —— 自动断开并复位按钮, 由用户重新选机型、
+        开链路。只动 PX4 与链路两项 (未运行时跳过, 不误报); 算法/接管
+        等不在此联动, 由用户按需自行停止。"""
+        if self.px4.is_running():
+            self._stop_px4()
+        for key, title, _ in self._LINKS:
+            if key in self.link_procs:
+                self._stop_link(key, title)
+        self.log.info(f'机型变更 ({old} → {new}): 已断开 PX4 SITL 与'
+                      '通信链路, 请重新选择机型并开启链路')
 
     # ---------- ULG 日志分析 (独立窗口, 见 ulg_window.py / config.ULG_LOG_ROOT) ----------
 
