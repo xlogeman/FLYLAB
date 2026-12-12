@@ -112,8 +112,8 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
                                   on_line=lambda text: self.log_line.emit('PX4', text))
         self.px4_model = None      # 运行中的机型 (config.PX4_MODELS 项), None=未运行
         self.link_procs = {}       # key -> ManagedProcess (有存活进程 = 链路开启中)
-        self.algo_proc = ManagedProcess(self.log, '视觉算法节点', on_line=proc_line)
-        self.flight_proc = ManagedProcess(self.log, '飞行链路', on_line=proc_line)  # ros2 launch 整链路
+        self.algo_proc = ManagedProcess(self.log, '图像算法节点', on_line=proc_line)
+        self.flight_proc = ManagedProcess(self.log, '自主飞行', on_line=proc_line)  # ros2 launch 整链路
         self.land_proc = ManagedProcess(self.log, '降落节点', on_line=proc_line)
         self.teleop_proc = ManagedProcess(self.log, '遥控节点', on_line=proc_line)
         self.route_proc = ManagedProcess(self.log, '航线执行节点', on_line=proc_line)
@@ -414,8 +414,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.cap_btn.setText('截屏/录制')
         self.cap_btn.setPopupMode(QToolButton.InstantPopup)
         self.cap_btn.setStyleSheet(self._TOOL_BTN_STYLE)
-        self.cap_btn.setToolTip('截屏: 整窗存 PNG; 录制: 整窗录视频 '
-                                '(含工具栏/地图/摇杆/日志)')
+        self.cap_btn.setToolTip('截屏则整窗存 PNG, 录则摄之')
         menu = QMenu(self.cap_btn)
         self.cap_btn.setMenu(menu)
         act_shot = menu.addAction('截屏')
@@ -424,7 +423,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         # Qt 画成空心方块, 见 ui_style 头注); 失败时由 screen_cap 弹起逻辑项。
         # make_action_pair 默认全置灰 (等门控轮询解锁), 录制项无门控, 手动启用
         self.rec_act, self.rec_disp = make_action_pair(
-            menu, '录制', '勾选即整窗录制, 再点停止')
+            menu, '录制', '勾则摄, 复点则止')
         self.rec_act.setEnabled(True)
         self.rec_disp.setEnabled(True)
         self.rec_act.toggled.connect(self.screen_cap.toggle_record)

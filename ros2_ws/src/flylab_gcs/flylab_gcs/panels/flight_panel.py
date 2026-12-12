@@ -21,7 +21,7 @@ class FlightPanelMixin:
         桥接/算法/跟踪器), 再点运行中的链路即停止, 选其他停旧换新。
         互不携带启停指令 (launch 进程生命周期 = 链路开关)。"""
         self.flight_btn = QToolButton()
-        self.flight_btn.setText('飞行链路')
+        self.flight_btn.setText('自主飞行')
         self.flight_btn.setPopupMode(QToolButton.InstantPopup)
         self.flight_btn.setStyleSheet(self._TOOL_BTN_STYLE)
         self.flight_btn.setToolTip(
@@ -96,13 +96,13 @@ class FlightPanelMixin:
         self.flight_proc.stop()
         self.running_flight = None
         self._update_flight_state()
-        self.log.info(f'飞行链路已停止: {link["name"]}')
+        self.log.info(f'自主飞行已停止: {link["name"]}')
 
     def _check_flight_alive(self):
         """轮询: 链路进程异常退出 (launch 失败/崩溃) 则复位按钮并提示。"""
         if self.running_flight is not None and self.flight_proc.exited() is not None:
             rc = self.flight_proc.proc.returncode
-            self.log.error(f'飞行链路进程退出 (退出码 {rc}): '
+            self.log.error(f'自主飞行进程退出 (退出码 {rc}): '
                            f'{self.running_flight["name"]}')
             self.flight_proc.clear()
             self.running_flight = None
@@ -111,5 +111,5 @@ class FlightPanelMixin:
     def _update_flight_state(self):
         """按钮文字跟随当前运行的链路, 无则回到"飞行链路"; 运行中点亮。"""
         running = self.running_flight['name'] if self.running_flight else None
-        self.flight_btn.setText(f'飞行链路: {running}' if running else '飞行链路')
+        self.flight_btn.setText(f'自主飞行: {running}' if running else '自主飞行')
         self._set_btn_on(self.flight_btn, running is not None)

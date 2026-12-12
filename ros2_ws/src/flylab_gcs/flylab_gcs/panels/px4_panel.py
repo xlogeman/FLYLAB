@@ -26,9 +26,7 @@ class Px4PanelMixin:
         self.px4_btn = QToolButton()
         self.px4_btn.setText('PX4 SITL')
         self.px4_btn.setStyleSheet(self._TOOL_BTN_STYLE)
-        self.px4_btn.setToolTip(
-            '点击自动判型启动: 按 AirSim 当前机型 (BP_X050/X100/X300 → '
-            '对应 coax 机型; default/未同步/未知 → none_iris), 再点停止')
+        self.px4_btn.setToolTip('点之自察机型而启, 复点则止')
         self.px4_btn.clicked.connect(self._on_px4_clicked)
         return self.px4_btn
 

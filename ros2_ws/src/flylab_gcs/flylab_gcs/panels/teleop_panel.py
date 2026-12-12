@@ -133,9 +133,8 @@ class TeleopPanelMixin:
         # 防碰撞偏转; 同时拉起障碍降采样节点 cbf_pc_selector
         self._safety_btn = QPushButton('安全模式')
         self._safety_btn.setCheckable(True)
-        self._safety_btn.setToolTip('启则避障滤波覆盖遥控/降落/反控全链路, '
-                                    '开启前须收到激光雷达点云 (未收到自动不开); '
-                                    '仅控制接管中可开, 控制全部退出自动取消')
+        self._safety_btn.setToolTip('启则避障之滤御遥控/降/反控诸途; '
+                                    '未得雷达之云则不得启, 控权尽还则自罢')
         self._safety_btn.setStyleSheet(
             'QPushButton:checked { background-color: #2d8a3e; color: white; }')
         self._safety_btn.toggled.connect(self._on_safety_toggle)

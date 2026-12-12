@@ -21,7 +21,7 @@ class AlgoPanelMixin:
 
     def _build_algo_button(self):
         self.algo_btn = QToolButton()
-        self.algo_btn.setText('视觉算法')
+        self.algo_btn.setText('图像算法')
         self.algo_btn.setPopupMode(QToolButton.InstantPopup)
         self.algo_btn.setStyleSheet(self._TOOL_BTN_STYLE)
         self.algo_btn.setToolTip(
@@ -152,6 +152,6 @@ class AlgoPanelMixin:
         """按钮文字跟随当前运行的算法, 无则回到"算法"; 运行中点亮状态灯。
         算法启停/切换同时联动接管控制菜单的视觉反控形态 (子菜单/单项)。"""
         running = self.running_algo['name'] if self.running_algo else None
-        self.algo_btn.setText(f'视觉算法: {running}' if running else '视觉算法')
+        self.algo_btn.setText(f'图像算法: {running}' if running else '图像算法')
         self._set_btn_on(self.algo_btn, running is not None)
         self._update_landing_menu_shape()
