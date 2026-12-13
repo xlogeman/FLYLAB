@@ -76,24 +76,62 @@ Visualization Manager:
         Value: /fsm/path
       Value: true
     - Class: rviz_default_plugins/MarkerArray
-      Enabled: true
+      Enabled: false
       Marker Topic: /visualization/committed_traj
       Name: SUPER Traj
       Queue Size: 20
-      Value: true
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Value: /visualization/committed_traj
+      Value: false
     - Class: rviz_default_plugins/MarkerArray
-      Enabled: true
+      Enabled: false
+      Marker Topic: /visualization/exp_traj
+      Name: SUPER Exp Traj
+      Queue Size: 20
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Value: /visualization/exp_traj
+      Value: false
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: false
       Marker Topic: /visualization/goal
       Name: SUPER Goal
       Queue Size: 20
-      Value: true
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Value: /visualization/goal
+      Value: false
     - Alpha: 0.5
-      Class: rviz_default_plugins/MarkerArray
-      Enabled: true
-      Marker Topic: /rog_map/occ
+      Autocompute Intensity Bounds: true
+      Class: rviz_default_plugins/PointCloud2
+      Color: 128; 128; 128
+      Color Transformer: FlatColor
+      Enabled: false
       Name: ROG Map
-      Queue Size: 10
-      Value: true
+      Position Transformer: XYZ
+      Queue Size: 2
+      Selectable: false
+      Size (m): 0.2
+      Size (Pixels): 3
+      Style: Boxes
+      Topic:
+        Depth: 2
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Value: /rog_map/occ
+      Use Fixed Frame: true
+      Value: false
     - Alpha: 1
       Class: rviz_default_plugins/Odometry
       Enabled: true
@@ -121,7 +159,7 @@ Visualization Manager:
   Global Options:
     Background Color: 35; 38; 46
     Fixed Frame: world
-    Frame Rate: 30
+    Frame Rate: 15
   Name: root
   Tools:
     - Class: rviz_default_plugins/MoveCamera

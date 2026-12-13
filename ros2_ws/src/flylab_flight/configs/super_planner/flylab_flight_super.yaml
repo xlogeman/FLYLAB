@@ -42,8 +42,9 @@ super_planner:
   planning_horizon: 7.0
   sensing_horizon: -1
   receding_dis: 4.0
-  # 机体安全半径 (米): 传感器节点已过滤 0.8m 内机身回波, 此处取 0.25
-  robot_r: 0.5
+  # 机体安全半径 (米): 传感器节点已过滤 0.8m 内机身回波; A* 膨胀格数=floor(robot_r/0.1),
+  # 取 0.4 -> 0.4m 余量 (0.25 实际只膨胀 0.2m 贴障; 0.5 走廊过窄易卡死, 0.3 仍偏近)
+  robot_r: 0.4
   yaw_dot_max: 3.0
   # Yaw mode: 1 heading to velocity, 2 heading to goal
   yaw_mode: 1
@@ -160,7 +161,8 @@ rog_map:
 
 
   visualization:
-    enable: true
+    # 关闭 ROG-Map 可视化发布 (占位体云 2Hz): WSL CPU 过载会卡断指令链路, 省一点是一点
+    enable: false
     # when enabled, use rqt_reconfigure to change the visualization parameters.
     use_dynamic_reconfigure: false
     # The rate of visualization [Hz], if set to 0, the visualization will not be triggered by frame.

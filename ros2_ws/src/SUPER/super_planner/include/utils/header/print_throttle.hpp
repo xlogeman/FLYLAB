@@ -17,6 +17,6 @@
             std::chrono::steady_clock::now().time_since_epoch()).count();                 \
         if (_log_throttle_now - _log_throttle_last_t > 1.0) {                             \
             _log_throttle_last_t = _log_throttle_now;                                     \
-            print_expr;                                                                   \
+            print_expr();                                                                 \
         }                                                                                 \
     } while (0)
