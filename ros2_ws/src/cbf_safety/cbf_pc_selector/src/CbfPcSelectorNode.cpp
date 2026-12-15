@@ -91,8 +91,10 @@ CbfPcSelectorNode::CbfPcSelectorNode(const rclcpp::NodeOptions& options)
     }
     RCLCPP_INFO(get_logger(), "logged sensor config successfully");
 
+    // TF 就绪轮询: 1Hz 重试, 就绪即出循环 (frame==frame_body 时 lookupTransform
+    // 恒等且无需 TF 数据, 首拍即成功; 此前循环前后各有一个写死的 1s sleep,
+    // 订阅创建被无谓推迟 2s, 地面站安全模式 3s 开启检测窗口因此大概率超时)
     rclcpp::Rate rate{1};
-    rate.sleep();
     while (!allSensorsAreInit())
     {
         for (auto& sensor : _sensors)
@@ -138,7 +140,10 @@ CbfPcSelectorNode::CbfPcSelectorNode(const rclcpp::NodeOptions& options)
                 }
             }
         }
-        rate.sleep();
+        if (!allSensorsAreInit())
+        {
+            rate.sleep();
+        }
     }
 
     // get mavros transform is specified
