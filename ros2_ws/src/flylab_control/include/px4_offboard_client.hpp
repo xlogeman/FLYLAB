@@ -26,6 +26,8 @@
 ///
 /// 共同封装内容: 诊断日志 (链路建立/模式切换跟踪/failsafe 与断链告警)、
 /// 机体系 FRD 速度 setpoint (自动旋到链路约定系)、悬停、
+/// ENU 规划轨迹 setpoint 通道 (sendPlannerSetpointENU, 避障 tracker 对接,
+/// 内部按链路编码: uxrce 转 NED / mavros ENU 透传)、
 /// 切 OFFBOARD / AUTO.LAND / AUTO.LOITER、offboard 接管状态机
 /// takeoverTick() (心跳预热 → 周期请求 → 成功/超时, PX4 要求先收到流才接受切模式)。
 ///

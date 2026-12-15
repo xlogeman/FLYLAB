@@ -103,6 +103,27 @@ public:
   virtual void requestOffboard() = 0;
   virtual void requestAutoLand() = 0;
   virtual void requestLoiter() = 0;
+
+  // ---------------- 规划轨迹通道 (避障 tracker 用, ENU 语义) ----------------
+  /// 规划轨迹点: 规划器输出原样 (位置/速度/加速度/yaw/yaw_rate, ENU map 系)。
+  /// 与速度通道并行: 速度指令是机体系 FRD, 轨迹点是 ENU, 两通道不混用
+  struct PlannerSetpointENU
+  {
+    double x = 0.0, y = 0.0, z = 0.0;      // 位置 (ENU)
+    double vx = 0.0, vy = 0.0, vz = 0.0;   // 速度
+    double ax = 0.0, ay = 0.0, az = 0.0;   // 加速度
+    double yaw = 0.0;                      // 偏航 (ENU, x轴=东 为 0, 右手系正)
+    double yaw_rate = 0.0;                 // 偏航角速率 (ENU 语义, 正=左转)
+  };
+
+  /// 全量轨迹 setpoint 下发, 同时携带规划通道 offboard 心跳 (位置/速度/加速度
+  /// 控制模式)。offboard 模式下必须持续调用 (断流会触发 offboard failsafe)
+  virtual void sendPlannerSetpointENU(const PlannerSetpointENU & s) = 0;
+  /// 只发规划通道 offboard 心跳, 不发 setpoint (等规划器出轨迹期间补流用)
+  virtual void plannerHeartbeat() = 0;
+  /// 规划通道悬停保护: 位置定点 (当前位置+当前机头, 两链路统一语义),
+  /// 无定位时零速度兜底。等待规划器出轨迹期间持续调用
+  virtual void sendPlannerHover() = 0;
 };
 
 }  // namespace flylab_control

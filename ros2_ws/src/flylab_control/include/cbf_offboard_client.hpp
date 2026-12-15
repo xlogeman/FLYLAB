@@ -169,6 +169,15 @@ public:
   /// 原地悬停: 永远直通 (悬停防撞是飞控定点环的职责, 见文件头注)
   void sendHover() override {inner_->sendHover();}
 
+  // ---------------- 规划轨迹通道: 直通转发 ----------------
+  // 不过 CBF: 轨迹由规划器基于地图避障生成, CBF 只保护机体系速度指令通道
+  void sendPlannerSetpointENU(const PlannerSetpointENU & s) override
+  {
+    inner_->sendPlannerSetpointENU(s);
+  }
+  void plannerHeartbeat() override {inner_->plannerHeartbeat();}
+  void sendPlannerHover() override {inner_->sendPlannerHover();}
+
   void requestOffboard() override {inner_->requestOffboard();}
   void requestAutoLand() override {inner_->requestAutoLand();}
   void requestLoiter() override {inner_->requestLoiter();}

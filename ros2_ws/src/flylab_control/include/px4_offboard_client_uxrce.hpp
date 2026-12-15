@@ -266,6 +266,53 @@ public:
   /// 原地悬停 (零速度 setpoint)
   void sendHover() override {sendVelocityFRD(0.0, 0.0, 0.0);}
 
+  // ---------------- 规划轨迹通道 (避障 tracker, 与 tracker_uxrce 同一套换算) ----------------
+
+  /// 规划通道心跳: 位置/速度/加速度控制模式全开 (轨迹 setpoint 三段都带)
+  void plannerHeartbeat() override
+  {
+    px4_msgs::msg::OffboardControlMode msg;
+    msg.position = true;
+    msg.velocity = true;
+    msg.acceleration = true;
+    msg.attitude = false;
+    msg.body_rate = false;
+    msg.timestamp = timestamp_now();
+    offboard_control_mode_pub_->publish(msg);
+  }
+
+  /// 全量轨迹 setpoint: ENU -> NED (x_NED=y_ENU, y_NED=x_ENU, z_NED=-z_ENU;
+  /// yaw_NED = π/2 − yaw_ENU, yaw_rate_NED = −yaw_rate_ENU)
+  void sendPlannerSetpointENU(const PlannerSetpointENU & s) override
+  {
+    plannerHeartbeat();
+    px4_msgs::msg::TrajectorySetpoint sp;
+    sp.position = {static_cast<float>(s.y), static_cast<float>(s.x), static_cast<float>(-s.z)};
+    sp.velocity = {static_cast<float>(s.vy), static_cast<float>(s.vx), static_cast<float>(-s.vz)};
+    sp.acceleration = {static_cast<float>(s.ay), static_cast<float>(s.ax), static_cast<float>(-s.az)};
+    sp.yaw = static_cast<float>(M_PI / 2.0) - static_cast<float>(s.yaw);
+    sp.yawspeed = -static_cast<float>(s.yaw_rate);
+    sp.timestamp = timestamp_now();
+    trajectory_setpoint_pub_->publish(sp);
+  }
+
+  /// 规划通道悬停保护: 位置定点 (统一两链路悬停语义, 原 tracker_uxrce 为
+  /// 零速度 setpoint); 无定位时零速度兜底
+  void sendPlannerHover() override
+  {
+    plannerHeartbeat();
+    px4_msgs::msg::TrajectorySetpoint sp;
+    if (position_.xy_valid && position_.z_valid) {
+      sp.position = {position_.x, position_.y, position_.z};
+    } else {
+      sp.velocity = {0.0f, 0.0f, 0.0f};
+    }
+    sp.yaw = position_.heading;
+    sp.yawspeed = NAN;
+    sp.timestamp = timestamp_now();
+    trajectory_setpoint_pub_->publish(sp);
+  }
+
   void requestOffboard() override {requestMode(kMainOffboard, 0.0f);}
   void requestAutoLand() override {requestMode(kMainAuto, kSubLand);}
   void requestLoiter() override {requestMode(kMainAuto, kSubLoiter);}

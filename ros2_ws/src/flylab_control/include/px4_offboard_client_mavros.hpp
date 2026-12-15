@@ -209,6 +209,37 @@ public:
   void requestAutoLand() override {requestMode("AUTO.LAND");}
   void requestLoiter() override {requestMode("AUTO.LOITER");}
 
+  // ---------------- 规划轨迹通道 (避障 tracker, 与 tracker_mavros 同一套透传) ----------------
+
+  /// 规划通道心跳: 持续 setpoint 流即心跳, 无需额外消息 (与速度通道一致)
+  void plannerHeartbeat() override {}
+
+  /// 全量轨迹 setpoint: ENU 语义透传, 插件内部 ENU->NED (含 yaw/yaw_rate 取反)。
+  /// type_mask = 0: 位置+速度+加速度+yaw+yaw_rate 全字段生效, 不带 IGNORE 位;
+  /// 切勿置 FORCE 位(512)——PX4 不支持力设定点, 见到即丢弃整条 setpoint
+  void sendPlannerSetpointENU(const PlannerSetpointENU & s) override
+  {
+    mavros_msgs::msg::PositionTarget sp;
+    sp.header.stamp = node_.now();
+    sp.coordinate_frame = mavros_msgs::msg::PositionTarget::FRAME_LOCAL_NED;
+    sp.type_mask = 0;
+    sp.position.x = s.x;
+    sp.position.y = s.y;
+    sp.position.z = s.z;
+    sp.velocity.x = s.vx;
+    sp.velocity.y = s.vy;
+    sp.velocity.z = s.vz;
+    sp.acceleration_or_force.x = s.ax;
+    sp.acceleration_or_force.y = s.ay;
+    sp.acceleration_or_force.z = s.az;
+    sp.yaw = s.yaw;
+    sp.yaw_rate = s.yaw_rate;
+    setpoint_pub_->publish(sp);
+  }
+
+  /// 规划通道悬停保护: 与 sendHover 同语义 (位置定点, 无定位时零速度兜底)
+  void sendPlannerHover() override {sendHover();}
+
   // ---------------- offboard 接管状态机 (与 uXRCE 版同逻辑) ----------------
   void takeoverReset(const rclcpp::Time & now) override
   {
