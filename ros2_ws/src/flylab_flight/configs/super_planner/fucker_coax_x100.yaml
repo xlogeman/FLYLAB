@@ -19,6 +19,10 @@ fsm:
   click_height: -10
   click_yaw_en: true
   replan_rate: 15.0
+  # 终端状态板 (flylab 定制): 打印汇总为常驻表格, stdout 非 TTY 时自动回退普通日志
+  status_board_en: true
+  # 状态板事件日志: 每次运行清空重写同一份文件, 事件全量落盘
+  status_board_log: /tmp/super_events.log
   cmd_topic: "/super/pos_cmd"
   mpc_cmd_topic: "/super/poly_traj"
   timer_en: true
@@ -42,9 +46,7 @@ super_planner:
   planning_horizon: 7.0
   sensing_horizon: -1
   receding_dis: 4.0
-  # 机体安全半径 (米): 传感器节点已过滤 0.8m 内机身回波; A* 膨胀格数=floor(robot_r/0.1),
-  # 取 0.4 -> 0.4m 余量 (0.25 实际只膨胀 0.2m 贴障; 0.5 走廊过窄易卡死, 0.3 仍偏近)
-  robot_r: 0.4
+  robot_r: 0.3
   yaw_dot_max: 3.0
   # Yaw mode: 1 heading to velocity, 2 heading to goal
   yaw_mode: 1
@@ -57,7 +59,6 @@ traj_opt:
     print_optimizer_log: false
 
   boundary:
-    # 与 EGO 链路一致的速度/加速度限制
     max_vel: 3.0
     max_acc: 3.0
     max_jerk: 30.0

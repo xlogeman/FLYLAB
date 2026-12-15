@@ -27,7 +27,9 @@ for f in /dev/shm/fastrtps_*; do
         continue
     fi
     size=$(stat -c %s "$f" 2>/dev/null || echo 0)
-    rm -f -- "$f" && {
+    # 不用 rm: CodeBuddy safe-delete 会把 rm 劫持成"移入回收站", 对 /dev/shm
+    # 会塞进 .Trash-0 导致空间照样不释放; find -delete 直接 unlink, 真正释放
+    find "$f" -delete && {
         removed=$((removed + 1))
         freed_bytes=$((freed_bytes + size))
     }

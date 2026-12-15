@@ -22,6 +22,7 @@
 */
 
 #include <super_core/ciri.h>
+#include <super_core/status_board.hpp>
 #include <utils/header/print_throttle.hpp>
 using namespace color_text;
 using namespace optimization_utils;
@@ -104,9 +105,16 @@ namespace super_planner {
 //                        infeasible_problem = true;
                         infeasible_pt_w = pt_w;
                         LOG_THROTTLE([&] {
-                            cout << YELLOW << " -- [CIRI] WARNING! The problem is not feasible, the min dis to "
-                                 << "obstacle is only: " << dis << ", obstacle pt: [" << pt_w.transpose() << "]"
-                                 << RESET << endl;
+                            auto &sb = StatusBoard::instance();
+                            if (sb.active()) {
+                                sb.event(StatusBoard::Level::WARN,
+                                         "[CIRI] 走廊膨胀无解: min_dis={:.3f} < robot_r, pt=[{:.2f} {:.2f} {:.2f}]",
+                                         dis, pt_w.x(), pt_w.y(), pt_w.z());
+                            } else {
+                                cout << YELLOW << " -- [CIRI] WARNING! The problem is not feasible, the min dis to "
+                                     << "obstacle is only: " << dis << ", obstacle pt: [" << pt_w.transpose() << "]"
+                                     << RESET << endl;
+                            }
                         });
                         return FAILED;
                         cout<<" -- [CIRI] dis: "<<dis<<endl;

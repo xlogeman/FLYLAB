@@ -22,7 +22,9 @@
 */
 
 #include <super_core/corridor_generator.h>
+#include <super_core/status_board.hpp>
 #include <utils/header/print_throttle.hpp>
+#include <iomanip>
 
 using namespace super_utils;
 
@@ -265,10 +267,23 @@ namespace super_planner {
             return true;
         } else {
             LOG_THROTTLE([&] {
-                cout << YELLOW << " -- [SUPER] CSpaceFiri failed." << RESET << endl;
-                cout << YELLOW << "\t box_min =" << box_min.transpose() << endl;
-                cout << YELLOW << "\t box_max = " << box_max.transpose() << endl;
-                cout << YELLOW << "\t seed pt = " << pt.transpose() << endl;
+                auto &sb = StatusBoard::instance();
+                if (sb.active()) {
+                    sb.event(StatusBoard::Level::WARN,
+                             "[CIRI] CSpaceFiri 失败 box=[{:.2f} {:.2f} {:.2f}]~[{:.2f} {:.2f} {:.2f}]",
+                             box_min.x(), box_min.y(), box_min.z(),
+                             box_max.x(), box_max.y(), box_max.z());
+                    sb.event(StatusBoard::Level::WARN,
+                             "[CIRI] CSpaceFiri 失败 seed pt=({:.2f} {:.2f} {:.2f})",
+                             pt.x(), pt.y(), pt.z());
+                } else {
+                    // Eigen 默认按 double 全精度打印, 这里显式限 2 位小数
+                    cout << YELLOW << std::fixed << std::setprecision(2)
+                         << " -- [SUPER] CSpaceFiri failed." << RESET << endl;
+                    cout << YELLOW << "\t box_min =" << box_min.transpose() << endl;
+                    cout << YELLOW << "\t box_max = " << box_max.transpose() << endl;
+                    cout << YELLOW << "\t seed pt = " << pt.transpose() << endl;
+                }
             });
             polytope.Reset();
             return false;
@@ -365,10 +380,23 @@ namespace super_planner {
         } else {
             polytope.Reset();
             LOG_THROTTLE([&] {
-                cout << YELLOW << "\t box_min = " << box_min.transpose() << RESET << endl;
-                cout << YELLOW << "\t box_max =" << box_max.transpose() << RESET << endl;
-                cout << YELLOW << "\t seed line =" << line.first.transpose() << " --> " << line.second.transpose()
-                     << RESET << endl;
+                auto &sb = StatusBoard::instance();
+                if (sb.active()) {
+                    sb.event(StatusBoard::Level::WARN,
+                             "[CIRI] 走廊无解 box=[{:.2f} {:.2f} {:.2f}]~[{:.2f} {:.2f} {:.2f}]",
+                             box_min.x(), box_min.y(), box_min.z(),
+                             box_max.x(), box_max.y(), box_max.z());
+                    sb.event(StatusBoard::Level::WARN,
+                             "[CIRI] 走廊无解 seed=({:.2f} {:.2f} {:.2f})→({:.2f} {:.2f} {:.2f})",
+                             line.first.x(), line.first.y(), line.first.z(),
+                             line.second.x(), line.second.y(), line.second.z());
+                } else {
+                    cout << YELLOW << std::fixed << std::setprecision(2)
+                         << "\t box_min = " << box_min.transpose() << RESET << endl;
+                    cout << YELLOW << "\t box_max =" << box_max.transpose() << RESET << endl;
+                    cout << YELLOW << "\t seed line =" << line.first.transpose() << " --> " << line.second.transpose()
+                         << RESET << endl;
+                }
             });
 
 //            failed_traj_log << 889900 << endl;

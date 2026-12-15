@@ -24,6 +24,7 @@
 #include <cmath>
 using std::isnan;
 #include <super_core/super_planner.h>
+#include <super_core/status_board.hpp>
 #include <memory>
 #include <super_utils/scope_timer.hpp>
 #include <fmt/color.h>
@@ -32,6 +33,10 @@ using std::isnan;
 using namespace super_utils;
 
 namespace super_planner {
+    // (flylab) 日志/状态板用: Vec3f 格式化为 2 位小数, 替代 Eigen 全精度打印
+    static inline std::string p3(const Vec3f &v) {
+        return fmt::format("{:.2f} {:.2f} {:.2f}", v.x(), v.y(), v.z());
+    }
     SuperPlanner::SuperPlanner
             (const std::string &cfg_path,
              const ros_interface::RosInterface::Ptr &ros_ptr,
@@ -77,7 +82,7 @@ namespace super_planner {
         latest_replan.setGoal(goal_p, goal_yaw, robot_state_);
         if (robot_state_.rcv == false) {
             LOG_THROTTLE([&] {
-                ros_ptr_->warn(" -- [SUPER] in [PlanFromRest]: No odom, force return.");
+                ros_ptr_->warn(" -- [PlanFromRest] 无里程计, 强制返回.");
             });
             latest_replan.setRetCode(SUPER_RET_CODE::SUPER_NO_ODOM);
             return FAILED;
@@ -100,8 +105,8 @@ namespace super_planner {
         if (!map_ptr_->getNearestCellNot(GridType::OCCUPIED, robot_state_.p, local_star_pt, 3.0)) {
             LOG_THROTTLE([&] {
                 ros_ptr_->error(
-                        " -- [SUPER] in [PlanFromRest] Local start point is deeply occupied (cur [{}]), "
-                        "which should not happened.", robot_state_.p.transpose());
+                        " -- [PlanFromRest] 局部起点深陷障碍 (cur [{}]), "
+                        "不应发生.", p3(robot_state_.p));
             });
             latest_replan.setRetCode(SUPER_RET_CODE::SUPER_NO_START_POINT);
             return FAILED;
@@ -117,15 +122,15 @@ namespace super_planner {
         //GenerateRestToRestExpTraj(local_star_pt, exp_traj_info);
         if (exp_ret_code == FAILED) {
             LOG_THROTTLE([&] {
-                ros_ptr_->warn(" -- [SUPER] in [PlanFromRest] GenerateExpTrajectory failed with {} "
+                ros_ptr_->warn(" -- [PlanFromRest] 生成期望轨迹失败 [{}] "
                                "(cur [{}], goal [{}]).",
-                               RET_CODE_STR[exp_ret_code].c_str(), robot_state_.p.transpose(),
-                               gi_.goal_p.transpose());
+                               RET_CODE_STR[exp_ret_code].c_str(), p3(robot_state_.p),
+                               p3(gi_.goal_p));
             });
             return FAILED;
         } else {
             LOG_THROTTLE([&] {
-                ros_ptr_->info(" -- [SUPER] in [PlanFromRest] GenerateExpTrajectory SUCCESS.");
+                ros_ptr_->info(" -- [PlanFromRest] 生成期望轨迹 成功.");
             });
         }
 
@@ -134,7 +139,7 @@ namespace super_planner {
 
         if (back_ret_code == SUCCESS) {
             if (cfg_.print_log) {
-                ros_ptr_->info(" -- [SUPER] in [PlanFromRest] generateBackupTrajectory SUCCESS.");
+                ros_ptr_->info(" -- [PlanFromRest] 生成备份轨迹 成功.");
             }
 
             cmd_traj_info_.setTrajectory(exp_traj_info, back_traj_info);
@@ -153,7 +158,7 @@ namespace super_planner {
             return SUCCESS;
         } else if (back_ret_code == FINISH || back_ret_code == NO_NEED) {
             if (cfg_.print_log) {
-                ros_ptr_->info(" -- [SUPER] in [PlanFromRest] generateBackupTrajectory Finish or NO_NEED.");
+                ros_ptr_->info(" -- [PlanFromRest] 生成备份轨迹 结束或无需.");
             }
             robot_on_backup_traj_ = false;
             cmd_traj_info_.setTrajectory(exp_traj_info);
@@ -170,10 +175,10 @@ namespace super_planner {
             return SUCCESS;
         }
         LOG_THROTTLE([&] {
-            ros_ptr_->warn(" -- [SUPER] in [PlanFromRest] generateBackupTrajectory return [{}] "
-                           "(cur [{}], goal [{}]), force return",
-                           RET_CODE_STR[back_ret_code].c_str(), robot_state_.p.transpose(),
-                           gi_.goal_p.transpose());
+            ros_ptr_->warn(" -- [PlanFromRest] 生成备份轨迹返回 [{}] "
+                           "(cur [{}], goal [{}]), 强制返回",
+                           RET_CODE_STR[back_ret_code].c_str(), p3(robot_state_.p),
+                           p3(gi_.goal_p));
         });
         return FAILED;
     }
@@ -210,28 +215,28 @@ namespace super_planner {
 
         if (exp_ret_code == FAILED) {
             LOG_THROTTLE([&] {
-                ros_ptr_->warn(" -- [SUPER] in [ReplanOnce]: GenerateExpTrajectory failed, force return "
-                               "(cur [{}], goal [{}])", robot_state_.p.transpose(), gi_.goal_p.transpose());
+                ros_ptr_->warn(" -- [ReplanOnce] 生成期望轨迹失败, 强制返回 "
+                               "(cur [{}], goal [{}])", p3(robot_state_.p), p3(gi_.goal_p));
             });
             return FAILED;
         } else if (exp_ret_code == NEW_TRAJ) {
             if (cfg_.print_log) {
-                ros_ptr_->info(" -- [SUPER] in [ReplanOnce]: Last epx traj end, switch to new traj.");
+                ros_ptr_->info(" -- [ReplanOnce] 旧轨迹已飞完, 切换新轨迹.");
             }
             return NEW_TRAJ;
         } else if (exp_ret_code == EMER) {
             LOG_THROTTLE([&] {
-                ros_ptr_->warn(" -- [SUPER] in [ReplanOnce]: Replan failed, switch to emer. (cur [{}], goal [{}])",
-                               robot_state_.p.transpose(), gi_.goal_p.transpose());
+                ros_ptr_->warn(" -- [ReplanOnce] 重规划失败, 切换备份轨迹滑行 (cur [{}], goal [{}])",
+                               p3(robot_state_.p), p3(gi_.goal_p));
             });
             return EMER;
         } else if (exp_ret_code == SUCCESS) {
             if (cfg_.print_log) {
-                ros_ptr_->info(" -- [SUPER] in [ReplanOnce]: Replan a new exp traj success.");
+                ros_ptr_->info(" -- [ReplanOnce] 新期望轨迹重规划成功.");
             }
         } else if (exp_ret_code == NO_NEED) {
             if (cfg_.print_log)
-                ros_ptr_->info(" -- [SUPER] in [ReplanOnce]: No need to replan a new exp traj, use last one.");
+                ros_ptr_->info(" -- [ReplanOnce] 无需重规划, 沿用旧期望轨迹.");
         }
 
         {
@@ -257,7 +262,7 @@ namespace super_planner {
         double replan_dt = replan_total_t.stop();
         if (replan_dt > cfg_.replan_forward_dt * 0.9) {
             LOG_THROTTLE([&] {
-                ros_ptr_->warn(" -- [SUPER] in [ReplanOnce]: Replan overtime, check parameters, replan dt = {}.",
+                ros_ptr_->warn(" -- [ReplanOnce] 重规划超时({}s), 超过前向周期, 请检查参数.",
                                replan_dt);
             });
             return FAILED;
@@ -278,7 +283,7 @@ namespace super_planner {
 
             latest_replan.setRetCode(SUPER_SUCCESS_WITH_BACKUP);
             if (cfg_.print_log)
-                ros_ptr_->info(" -- [SUPER] in [ReplanOnce]: Replan a new back traj success, all replan success.");
+                ros_ptr_->info(" -- [ReplanOnce] 备份轨迹生成成功, 本次重规划全部成功.");
             return SUCCESS;
         } else if (back_ret_code == NO_NEED) {
             // 这次生成backup轨迹的点没有意义,
@@ -295,7 +300,7 @@ namespace super_planner {
             }
 
             if (cfg_.print_log)
-                ros_ptr_->info(" -- [SUPER] in [ReplanOnce]: No need back traj success, all replan success.");
+                ros_ptr_->info(" -- [ReplanOnce] 无需备份轨迹, 本次重规划成功.");
             latest_replan.setRetCode(SUPER_SUCCESS_NO_BACKUP);
             return SUCCESS;
         } else if (back_ret_code == FINISH) {
@@ -312,14 +317,14 @@ namespace super_planner {
             }
 
             if (cfg_.print_log)
-                ros_ptr_->info(" -- [SUPER] in [ReplanOnce]: No need back traj success, all replan success.");
+                ros_ptr_->info(" -- [ReplanOnce] 无需备份轨迹, 本次重规划成功.");
             latest_replan.setRetCode(SUPER_SUCCESS_NO_BACKUP);
             return SUCCESS;
         }
         LOG_THROTTLE([&] {
-            ros_ptr_->warn(" -- [SUPER] in [ReplanOnce]: generateBackupTrajectory return {}, replan Failed return "
+            ros_ptr_->warn(" -- [ReplanOnce] 生成备份轨迹返回 {}, 重规划失败 "
                            "(cur [{}], goal [{}])", RET_CODE_STR[back_ret_code].c_str(),
-                           robot_state_.p.transpose(), gi_.goal_p.transpose());
+                           p3(robot_state_.p), p3(gi_.goal_p));
         });
         return FAILED;
     }
@@ -460,13 +465,13 @@ namespace super_planner {
                 if (robot_on_backup_traj_) {
                     if (cfg_.print_log)
                         ros_ptr_->warn(
-                                " -- [SUPER] Replan, emergency stop, return FAILED and wait for plan form rest.");
+                                " -- [SUPER] 重规划时正处于备份轨迹滑行, 返回失败并等待静止重规划.");
                     return FAILED;
                 }
 
                 if (cfg_.print_log) {
                     ros_ptr_->warn(
-                            " -- [generateExpTraj] replan_state_TT >= cmd_traj_info_.pos_traj.getTotalDuration(), return NONEED and wait for plan form rest.");
+                            " -- [generateExpTraj] 重规划时刻超出主轨迹时长, 返回无需并等待静止重规划.");
                 }
                 return NO_NEED;
             }
@@ -476,11 +481,11 @@ namespace super_planner {
                     out_exp_traj_info = last_exp_traj_info;
                     if (cfg_.print_log)
                         ros_ptr_->warn(
-                                " -- [generateExpTraj] replan_state_TT >= last_exp_traj.getTotalDuration(), return NONEED and wait for plan form rest.");
+                                " -- [generateExpTraj] 重规划时刻超出旧轨迹时长, 返回无需并等待静止重规划.");
                     if (robot_on_backup_traj_) {
                         if (cfg_.print_log)
                             ros_ptr_->warn(
-                                    " -- [SUPER] Replan, emergency stop, return FAILED and wait for plan form rest.");
+                                    " -- [SUPER] 重规划时正处于备份轨迹滑行, 返回失败并等待静止重规划.");
                         return FAILED;
                     } else {
                         return NO_NEED;
@@ -491,14 +496,14 @@ namespace super_planner {
                 if (!gi_.new_goal && last_exp_traj_info.getSFCSize() == 1 && last_exp_traj_info.connectedToGoal()) {
                     if (cfg_.print_log) {
                         ros_ptr_->warn(
-                                " -- [SUPER] Replan, last exp have only one corridor and connected to goal return NONEED.");
+                                " -- [SUPER] 旧轨迹仅一段走廊且已连通目标, 返回无需.");
                     }
 
                     out_exp_traj_info = last_exp_traj_info;
                     if (robot_on_backup_traj_) {
                         if (cfg_.print_log)
                             ros_ptr_->warn(
-                                    " -- [SUPER] Replan, emergency stop, return FAILED and wait for plan form rest.");
+                                    " -- [SUPER] 重规划时正处于备份轨迹滑行, 返回失败并等待静止重规划.");
                         return FAILED;
                     } else {
                         return NO_NEED;
@@ -511,10 +516,10 @@ namespace super_planner {
                     out_exp_traj_info = last_exp_traj_info;
                     out_exp_traj_info.setGoalConnectedFlag(true);
 
-                    ros_ptr_->warn(" -- [SUPER] Replan, close to goal and return NONEED.");
+                    ros_ptr_->warn(" -- [SUPER] 已接近目标, 返回无需.");
                     if (robot_on_backup_traj_) {
                         ros_ptr_->warn(
-                                " -- [SUPER] Replan, emergency stop, return FAILED and wait for plan form rest.");
+                                " -- [SUPER] 重规划时正处于备份轨迹滑行, 返回失败并等待静止重规划.");
                         return FAILED;
                     } else {
                         return NO_NEED;
@@ -572,7 +577,7 @@ namespace super_planner {
 
             // * 7）Begin replan process, first get the replan state from the committed trajectory.
             if (!guide_pos_traj.getState(replan_state_TT, pos_init_state)) {
-                ros_ptr_->warn(" -- [SUPER] Invalid traj or eval t");
+                ros_ptr_->warn(" -- [SUPER] 轨迹无效或采样时刻越界");
                 return FAILED;
             }
             // * Generate guide path with time stampe, for hot trajectory initialization
@@ -594,7 +599,7 @@ namespace super_planner {
                     last_exp_traj_time_pos.pop_back();
                     last_exp_traj_vel.pop_back();
                     if (last_exp_traj_time_pos.empty()) {
-                        ros_ptr_->warn(" -- [SUPER] WARN, all traj is collide in INF2");
+                        ros_ptr_->warn(" -- [SUPER] 警告: 轨迹在 INF2 图上全部碰撞");
                         break;
                     }
                     temp_pt = last_exp_traj_time_pos.back().second;
@@ -669,11 +674,11 @@ namespace super_planner {
 //                    }
 //                }
                 if (!PathSearch(guide_path.back(), gi_.goal_p, temp_horizon, new_path)) {
-                    ros_ptr_->warn(" -- [SUPER] PathSearch for new path failed");
+                    ros_ptr_->warn(" -- [SUPER] 新路径搜索失败");
                     return FAILED;
                 }
                 if (new_path.size() < 2) {
-                    ros_ptr_->warn(" -- [SUPER] PathSearch for new path failed");
+                    ros_ptr_->warn(" -- [SUPER] 新路径搜索失败");
                     return FAILED;
                 }
 
@@ -741,9 +746,9 @@ namespace super_planner {
 
         if (!bool_ret_code) {
             LOG_THROTTLE([&] {
-                ros_ptr_->warn(" -- [SUPER] SearchPolytopeOnPath for new path failed "
-                               "(cur [{}], guide [{}] -> [{}])", robot_state_.p.transpose(),
-                               guide_path.front().transpose(), guide_path.back().transpose());
+                ros_ptr_->warn(" -- [SUPER] 沿引导路径搜索走廊失败 "
+                               "(cur [{}], 引导 [{}] -> [{}])", p3(robot_state_.p),
+                               p3(guide_path.front()), p3(guide_path.back()));
             });
             return FAILED;
         }
@@ -786,16 +791,16 @@ namespace super_planner {
         }
         if (!temp_ret) {
             LOG_THROTTLE([&] {
-                ros_ptr_->warn(" -- [SUPER] OptimizationExpTrajInPolytopes for new path failed "
-                               "(cur [{}], goal [{}], sfc {} pieces)", robot_state_.p.transpose(),
-                               gi_.goal_p.transpose(), sfc.size());
+                ros_ptr_->warn(" -- [SUPER] 走廊内轨迹优化失败 "
+                               "(cur [{}], goal [{}], 走廊 {} 段)", p3(robot_state_.p),
+                               p3(gi_.goal_p), sfc.size());
             });
             return FAILED;
         }
         double replan_total_t = (ros_ptr_->getSimTime() - replan_process_start_WT);
         if (replan_total_t > cfg_.replan_forward_dt) {
             LOG_THROTTLE([&] {
-                ros_ptr_->warn(" -- [SUPER] Replan over time({})!!!! Return FAILED", replan_total_t);
+                ros_ptr_->warn(" -- [SUPER] 重规划超时({}s)!!!! 返回失败", replan_total_t);
             });
             return FAILED;
         }
@@ -814,7 +819,7 @@ namespace super_planner {
             !guide_pos_traj.getPartialTrajectoryByTime(replan_process_start_TT, replan_state_TT,
                                                        temp_exp_traj)) {
             LOG_THROTTLE([&] {
-                ros_ptr_->error(" -- [SUPER] in [generateExpTraj]: getPartialTrajectoryByTime failed, force return");
+                ros_ptr_->error(" -- [generateExpTraj] 轨迹按时刻截取失败, 强制返回");
             });
             return FAILED;
         }
@@ -826,7 +831,7 @@ namespace super_planner {
             StatePVAJ yaw_replan_state;
             if (!guide_yaw_traj.getState(replan_state_TT, yaw_replan_state)) {
                 LOG_THROTTLE([&] {
-                    ros_ptr_->warn(" -- [SUPER] Invalid traj or eval t");
+                    ros_ptr_->warn(" -- [SUPER] 轨迹无效或采样时刻越界");
                 });
                 return FAILED;
             }
@@ -842,13 +847,13 @@ namespace super_planner {
         Trajectory new_traj, old_traj;
 
         if (!yaw_traj_opt_->optimize(init_yaw, fina_yaw, out_traj, new_traj, 3, false, free_end)) {
-            ros_ptr_->error(" -- [SUPER] in [generateExpTraj]: YawTrajOpt failed, force return");
+            ros_ptr_->error(" -- [generateExpTraj] 偏航轨迹优化失败, 强制返回");
             return FAILED;
         }
         if (!last_exp_traj_info.empty()) {
             if (!guide_yaw_traj.getPartialTrajectoryByTime(replan_process_start_TT, replan_state_TT,
                                                            old_traj)) {
-                ros_ptr_->error(" -- [SUPER] in [generateExpTraj]: getPartialTrajectoryByTime failed, force return");
+                ros_ptr_->error(" -- [generateExpTraj] 轨迹按时刻截取失败, 强制返回");
                 return FAILED;
             }
         }
@@ -964,8 +969,8 @@ namespace super_planner {
         if (!map_ptr_->getNearestCellNot(GridType::OCCUPIED, shifted_robot_p, shifted_robot_p, 3.0)) {
             LOG_THROTTLE([&] {
                 ros_ptr_->error(
-                        " -- [SUPER] in [PlanFromRest] Local start point is deeply occupied (cur [{}]), "
-                        "which should not happened.", robot_state_.p.transpose());
+                        " -- [PlanFromRest] 局部起点深陷障碍 (cur [{}]), "
+                        "不应发生.", p3(robot_state_.p));
             });
             latest_replan.setRetCode(SUPER_RET_CODE::SUPER_NO_START_POINT);
             return FAILED;
@@ -975,8 +980,8 @@ namespace super_planner {
         Polytope temp_poly;
         if (!cg_ptr_->GeneratePolytopeFromLine(line, temp_poly)) {
             LOG_THROTTLE([&] {
-                ros_ptr_->warn(" -- [SUPER] GeneratePolytopeFromLine failed, force return "
-                               "(cur [{}], seed [{}])", shifted_robot_p.transpose(), seed_point.transpose());
+                ros_ptr_->warn(" -- [SUPER] 由种子线生成走廊失败, 强制返回 "
+                               "(cur [{}], seed [{}])", p3(shifted_robot_p), p3(seed_point));
             });
             return FAILED;
         }
@@ -984,8 +989,8 @@ namespace super_planner {
         Eigen::Matrix3Xd vPoly;
         if (!geometry_utils::findInterior(temp_poly.GetPlanes(), inner)) {
             LOG_THROTTLE([&] {
-                ros_ptr_->warn(" -- [SUPER] Cannot generate feasible backup sfc, force return "
-                               "(cur [{}], seed [{}])", shifted_robot_p.transpose(), seed_point.transpose());
+                ros_ptr_->warn(" -- [SUPER] 无法生成可行备份走廊, 强制返回 "
+                               "(cur [{}], seed [{}])", p3(shifted_robot_p), p3(seed_point));
             });
             vec_Vec3f seed{back_traj_info.getRobotPos(), seed_point};
             return FAILED;
@@ -995,8 +1000,8 @@ namespace super_planner {
             if (!fov_checker_->cutPolyByFov(robot_state_.p, robot_state_.q, seed_point,
                                             temp_poly)) {
                 LOG_THROTTLE([&] {
-                    ros_ptr_->warn(" -- [SUPER] cutPolyByFov failed, force return (cur [{}], seed [{}])",
-                                   robot_state_.p.transpose(), seed_point.transpose());
+                    ros_ptr_->warn(" -- [SUPER] 视场裁剪走廊失败, 强制返回 (cur [{}], seed [{}])",
+                                   p3(robot_state_.p), p3(seed_point));
                 });
                 return FAILED;
             }
@@ -1006,8 +1011,8 @@ namespace super_planner {
             !fov_checker_->cutPolyBySensingHorizon(robot_state_.p, seed_point, cfg_.sensing_horizon,
                                                    temp_poly)) {
             LOG_THROTTLE([&] {
-                ros_ptr_->warn(" -- [SUPER] cutPolyBySensingHorizon failed, force return (cur [{}], seed [{}])",
-                               robot_state_.p.transpose(), seed_point.transpose());
+                ros_ptr_->warn(" -- [SUPER] 感知范围裁剪走廊失败, 强制返回 (cur [{}], seed [{}])",
+                               p3(robot_state_.p), p3(seed_point));
             });
             vec_Vec3f seed{back_traj_info.getRobotPos(), seed_point};
             return FAILED;
@@ -1225,21 +1230,35 @@ namespace super_planner {
         if (ret_code == NO_PATH) {
             flag = ON_PROB_MAP | (cfg_.frontend_in_known_free ? UNKNOWN_AS_OCCUPIED : UNKNOWN_AS_FREE) |
                    USE_INF_NEIGHBOR;
-            fmt::print(fg(fmt::color::indian_red) | fmt::emphasis::bold,
-                       " -- [Astar] Path search failed on inf map, try again on prob map.\n");
+            {
+                auto &sb = StatusBoard::instance();
+                if (sb.active()) {
+                    sb.event(StatusBoard::Level::WARN, "[Astar] inf 图搜索失败, 降级到 prob 图重试");
+                } else {
+                    fmt::print(fg(fmt::color::indian_red) | fmt::emphasis::bold,
+                               " -- [Astar] Path search failed on inf map, try again on prob map.\n");
+                }
+            }
             ret_code = astar_ptr_->pointToPointPathSearch(temp_start_point, goal, flag, temp_plannning_horizon,
                                                           path);
+            auto &sb = StatusBoard::instance();
             if (ret_code == SUCCESS || ret_code == REACH_HORIZON || ret_code == REACH_GOAL) {
-                fmt::print(fg(fmt::color::lime_green) | fmt::emphasis::bold,
-                           " -- [Astar] Path search on prob map success.\n");
+                if (!sb.active()) {
+                    fmt::print(fg(fmt::color::lime_green) | fmt::emphasis::bold,
+                               " -- [Astar] Path search on prob map success.\n");
+                }
             } else {
-                fmt::print(fg(fmt::color::indian_red) | fmt::emphasis::bold,
-                           " -- [Astar] Path search failed on prob map still failed.\n");
+                if (sb.active()) {
+                    sb.event(StatusBoard::Level::ERROR, "[Astar] prob 图搜索也失败 [{}]", RET_CODE_STR[ret_code]);
+                } else {
+                    fmt::print(fg(fmt::color::indian_red) | fmt::emphasis::bold,
+                               " -- [Astar] Path search failed on prob map still failed.\n");
+                }
             }
         }
         if (ret_code != REACH_HORIZON && ret_code != REACH_GOAL) {
             ros_ptr_->error(
-                    " -- [SUPER] Path search failed with [{}], force return.\n", RET_CODE_STR[ret_code].c_str());
+                    " -- [SUPER] 路径搜索失败 [{}], 强制返回.\n", RET_CODE_STR[ret_code].c_str());
             return false;
         }
         if (!start_point_escape_path.empty()) {

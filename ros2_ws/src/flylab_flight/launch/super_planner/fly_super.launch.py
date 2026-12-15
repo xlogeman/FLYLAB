@@ -26,6 +26,9 @@ from launch_ros.actions import Node
 #   config:=<文件名>        SUPER 配置文件 (configs/super_planner/ 下的文件名,
 #                           默认 flylab_flight_super.yaml; 地面站按机型注入
 #                           机型专用配置 <机型>.yaml)
+#   board_tty:=/dev/pts/N   状态板输出终端 (flylab 定制: 打印汇总为常驻表格).
+#                           ros2 launch 给节点 stdout 的管道上无法原位刷新表格,
+#                           地面站会自动传入自己的终端; 手动终端启动时可传 $(tty)
 
 
 def generate_launch_description():
@@ -42,6 +45,8 @@ def generate_launch_description():
     # SUPER 配置文件名 (configs/super_planner/ 下), 地面站按机型传
     # <机型>.yaml, 未传时用默认 flylab_flight_super.yaml
     super_config = LaunchConfiguration('config', default='flylab_flight_super.yaml')
+    # 状态板输出终端: 空 = 回退检测 stdout 是否为 TTY (经 ros2 launch 时恒否)
+    board_tty = LaunchConfiguration('board_tty', default='')
 
     # MAVROS 启动条件: tracker 选了 mavros 且 mavros 参数未关闭
     need_mavros = PythonExpression([
@@ -59,6 +64,8 @@ def generate_launch_description():
                               description='UE 端是否使用 GPULidar (需 settings.json 中 Lidar1 SensorType=8)'),
         DeclareLaunchArgument('config', default_value='flylab_flight_super.yaml',
                               description='SUPER 配置文件名 (configs/super_planner/ 下), 可按机型选择'),
+        DeclareLaunchArgument('board_tty', default_value='',
+                              description='状态板输出终端 (/dev/pts/N), 地面站自动注入'),
 
         # 可选: MicroXRCEAgent (PX4 与 ROS2 的 uXRCE-DDS 桥)
         ExecuteProcess(
@@ -95,6 +102,7 @@ def generate_launch_description():
             executable='bridge_super',
             name='bridge_super',
             output='screen',
+            parameters=[{'body_filter_radius': 0.5}],
         ),
 
         # 2. SUPER 规划器 (配置真源: flylab_flight/configs/super_planner/<config>.yaml,
@@ -106,7 +114,8 @@ def generate_launch_description():
             name='super_fsm_node',
             output='screen',
             parameters=[{'config_name': [
-                pkg_share, '/configs/super_planner/', super_config]}],
+                pkg_share, '/configs/super_planner/', super_config]},
+                {'status_board_tty': board_tty}],
         ),
 
         # 3. SUPER 输出桥接: /super/pos_cmd (mars) -> /planning/pos_cmd (标准, tracker 订阅)

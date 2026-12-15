@@ -28,6 +28,8 @@
 
 #include "ros_interface/ros2/ros2_adapter.hpp"
 
+#include "super_core/status_board.hpp"
+
 
 namespace ros_interface {
 
@@ -73,19 +75,40 @@ namespace ros_interface {
             RCLCPP_DEBUG(nh_->get_logger(), "%s", msg.c_str());
         }
 
+        // 状态板启用时: 消息转入事件区显示, 不再直接打印 (flylab 定制)
         void info(const std::string& msg) override {
+            if (super_planner::StatusBoard::instance().active()) {
+                super_planner::StatusBoard::instance().event(
+                        super_planner::StatusBoard::Level::INFO, msg);
+                return;
+            }
             RCLCPP_INFO(nh_->get_logger(), "%s", msg.c_str());
         }
 
         void warn(const std::string& msg) override {
+            if (super_planner::StatusBoard::instance().active()) {
+                super_planner::StatusBoard::instance().event(
+                        super_planner::StatusBoard::Level::WARN, msg);
+                return;
+            }
             RCLCPP_WARN(nh_->get_logger(), "%s", msg.c_str());
         }
 
         void error(const std::string& msg) override {
+            if (super_planner::StatusBoard::instance().active()) {
+                super_planner::StatusBoard::instance().event(
+                        super_planner::StatusBoard::Level::ERROR, msg);
+                return;
+            }
             RCLCPP_ERROR(nh_->get_logger(), "%s", msg.c_str());
         }
 
         void fatal(const std::string& msg) override {
+            if (super_planner::StatusBoard::instance().active()) {
+                super_planner::StatusBoard::instance().event(
+                        super_planner::StatusBoard::Level::ERROR, msg);
+                return;
+            }
             RCLCPP_FATAL(nh_->get_logger(), "%s", msg.c_str());
         }
 

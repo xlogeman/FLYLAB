@@ -119,6 +119,9 @@ namespace rog_map {
 
         void updateRobotState(const Pose& pose);
 
+        /// 带速度版本: odom 有 twist 时调用, robot_state_.v 供状态板等显示 (flylab 定制)
+        void updateRobotState(const Pose& pose, const Vec3f& vel);
+
         bool findNearestCellThat(const bool & is, const GridType& target_type,
             const Vec3f & start_pos, Vec3f& nearest_pt, const double & max_dis) const ;
 

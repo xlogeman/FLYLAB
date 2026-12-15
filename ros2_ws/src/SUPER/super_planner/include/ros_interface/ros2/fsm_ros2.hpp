@@ -249,7 +249,12 @@ namespace fsm {
             }
             getOnePositionCommand(pid_cmd_, traj_finish_);
             if (traj_finish_) {
-                cout << GREEN << " -- [Fsm] Traj finish." << RESET << endl;
+                if (super_planner::StatusBoard::instance().active()) {
+                    super_planner::StatusBoard::instance().event(
+                            super_planner::StatusBoard::Level::INFO, "[Fsm] 轨迹执行完毕");
+                } else {
+                    cout << GREEN << " -- [Fsm] Traj finish." << RESET << endl;
+                }
                 if (closeToGoal(0.1)) {
                     ChangeState("getPoseFromTraj", WAIT_GOAL);
                 } else {
@@ -291,6 +296,20 @@ namespace fsm {
             // 初始化参数读取
             nh_ = nh;
             cfg_ = Config(cfg_path);
+            // 状态板 (flylab 定制): yaml fsm/status_board_en 开启;
+            // 输出终端优先用节点参数 status_board_tty (GCS 经 launch 的 board_tty:=
+            // /dev/pts/N 注入, 绕过 ros2 launch 的 stdout 管道), 其次 yaml
+            // fsm/status_board_tty, 都为空则要求 stdout 是 TTY
+            if (cfg_.status_board_en) {
+                std::string tty;
+                try {
+                    tty = nh_->declare_parameter<std::string>("status_board_tty", "");
+                } catch (const rclcpp::exceptions::ParameterAlreadyDeclaredException &) {
+                    nh_->get_parameter("status_board_tty", tty);
+                }
+                if (tty.empty()) tty = cfg_.status_board_tty;
+                super_planner::StatusBoard::instance().enable(tty, cfg_.status_board_log);
+            }
             map_ptr_ = std::make_shared<rog_map::ROGMapROS>(nh_, cfg_path);
             // 初始化Planner
             ros_ptr_ = std::make_shared<ros_interface::Ros2Interface>(nh_);

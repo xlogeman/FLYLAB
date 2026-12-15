@@ -79,7 +79,11 @@ namespace rog_map {
                                             Quatf(odom_msg->pose.pose.orientation.w,
                                                   odom_msg->pose.pose.orientation.x,
                                                   odom_msg->pose.pose.orientation.y,
-                                                  odom_msg->pose.pose.orientation.z)));
+                                                  odom_msg->pose.pose.orientation.z)),
+                             // 速度: twist 可能是 child (机体) 系, 取模后与坐标系无关
+                             Vec3f(odom_msg->twist.twist.linear.x,
+                                   odom_msg->twist.twist.linear.y,
+                                   odom_msg->twist.twist.linear.z));
 
 
             geometry_msgs::msg::TransformStamped transformStamped;

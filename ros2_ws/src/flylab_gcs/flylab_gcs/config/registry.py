@@ -176,7 +176,8 @@ FLIGHT_LINKS = [
      # 未启动 PX4 或无对应文件时用 launch 默认配置 flylab_flight_super.yaml。
      # 为新机型调参: 复制 flylab_flight_super.yaml 改名为 <机型>.yaml 即可。
      'config_arg': 'config',
-     'config_dir': SUPER_CONFIG_DIR},
+     'config_dir': SUPER_CONFIG_DIR,
+     'external_output': True},
     {'name': 'OpenVINS',
      'cmd': ['ros2', 'launch', 'flylab_flight', 'openvins_msckf.launch.py']},
     {'name': 'VINS 单目',

@@ -97,6 +97,11 @@ namespace super_planner {
             return ret_code;
         }
 
+        /// 本次规划的安全走廊段数 (状态板显示用; 未生成时为 0)
+        int getSfcPieces() const {
+            return exp_sfc.size();
+        }
+
         Vec3f getRobotP() const {
             return robot_p;
         }

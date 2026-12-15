@@ -5,6 +5,8 @@ flylab_flight 一键 ros2 launch 整链路 (感知建图/避障/VIO/SLAM), 再�
 切换即停; need_link 的避障链路在通信链路未开启或遥控接管中置灰。
 样式常量 _TOOL_BTN_STYLE 定义在 main_window (ui_style.TOOL_BTN_STYLE)。
 """
+import os
+
 from PyQt5.QtWidgets import QMenu, QToolButton
 
 from .. import config
@@ -84,8 +86,31 @@ class FlightPanelMixin:
             if was is link:                  # 刚才运行的就是它 → 纯停止
                 return
         self.running_flight = link
-        self.flight_proc.start(self._flight_start_cmd(link), capture_output=True)
+        cmd = self._flight_start_cmd(link)
+        # external_output 链路 (SUPER): ros2 launch 给节点 stdout 的管道上无法
+        # 原位刷新状态板表格 (isatty 恒为假), 把地面站自己的终端设备路径经
+        # board_tty:= 注入, 状态板直写该终端
+        if link.get('external_output'):
+            tty = self._gcs_tty()
+            if tty:
+                cmd.append(f'board_tty:={tty}')
+                self.log.info(f'{link["name"]}: 状态板输出到终端 {tty}')
+            else:
+                self.log.info(f'{link["name"]}: 地面站未运行在终端上, '
+                              f'状态板禁用 (规划器回退普通日志)')
+        self.flight_proc.start(cmd,
+                               capture_output=not link.get('external_output'))
         self._update_flight_state()
+
+    @staticmethod
+    def _gcs_tty():
+        """地面站自身 stdout/stderr 所在终端设备; 不在终端上运行返回 None。"""
+        for fd in (1, 2):
+            try:
+                return os.ttyname(fd)
+            except OSError:
+                continue
+        return None
 
     def _stop_flight(self):
         """停止飞行链路: SIGTERM 整个进程组 (ros2 launch 及其全部子进程,

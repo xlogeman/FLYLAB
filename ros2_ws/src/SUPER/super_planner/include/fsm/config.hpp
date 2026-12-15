@@ -50,6 +50,14 @@ namespace fsm {
         string cmd_topic, mpc_cmd_topic, click_goal_topic;
         double yaw_dot_max{};
 
+        // flylab 定制: 终端状态板 (表格化显示替代高频打印), 默认关闭保持上游行为
+        bool status_board_en{false};
+        // 状态板输出终端 (GCS 经 board_tty:=/dev/pts/N 传入, 绕过 ros2 launch
+        // 的 stdout 管道); 空则回退检测 stdout 是否为 TTY
+        string status_board_tty{""};
+        // 事件日志文件 (flylab 定制): 状态板启用时每次运行清空重写, 事件全量落盘
+        string status_board_log{"/tmp/super_events.log"};
+
         Config() = default;
 
         Config(const std::string & cfg_path) {
@@ -63,6 +71,9 @@ namespace fsm {
             loader.LoadParam("fsm/cmd_topic", cmd_topic, string("/planning/pos_cmd"));
             loader.LoadParam("fsm/mpc_cmd_topic", mpc_cmd_topic, string("/planning_cmd/mpc"));
             loader.LoadParam("fsm/click_goal_topic", click_goal_topic, string("/planning/click_goal_topic"));
+            loader.LoadParam("fsm/status_board_en", status_board_en, false);
+            loader.LoadParam("fsm/status_board_tty", status_board_tty, string(""));
+            loader.LoadParam("fsm/status_board_log", status_board_log, string("/tmp/super_events.log"));
 
 
             loader.LoadParam("super_planner/yaw_dot_max", yaw_dot_max, 1.0, true);

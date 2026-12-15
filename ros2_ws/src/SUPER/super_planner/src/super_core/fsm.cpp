@@ -25,12 +25,14 @@
 using std::isnan;
 #include <fsm/fsm.h>
 #include <utils/header/print_throttle.hpp>
+#include <super_core/status_board.hpp>
 #include <memory>
 
 using namespace super_utils;
 
 namespace fsm {
     Fsm::~Fsm() {
+        StatusBoard::instance().shutdown();
         write_time_.close();
     }
 
@@ -68,9 +70,26 @@ namespace fsm {
         TimeConsuming replan_once_time("replan_once_time", false);
 
         RET_CODE ret_code = planner_ptr_->ReplanOnce(gi_.goal_p, gi_.goal_yaw, gi_.new_goal);
+        // 状态板: 记录一次重规划结果 (成功/失败计数 + 返回码 + 走廊段数 + 耗时)
+        {
+            auto &sb = StatusBoard::instance();
+            if (sb.active()) {
+                const auto &log = planner_ptr_->getLatestReplanLog();
+                int sfc = log.getSfcPieces();
+                double ms = log.getTotalCompT() * 1000.0;
+                if (ret_code == SUCCESS || ret_code == FINISH) {
+                    sb.setReplan(true, RET_CODE_STR[ret_code], sfc, ms);
+                } else if (ret_code == FAILED || ret_code == EMER) {
+                    sb.setReplan(false, RET_CODE_STR[ret_code], sfc, ms);
+                } else {
+                    // NEW_TRAJ / NO_NEED 等中性结果: 只刷新显示, 不计数
+                    sb.setLastRet(RET_CODE_STR[ret_code], sfc, ms);
+                }
+            }
+        }
         if (ret_code == FAILED) {
 //            cout << YELLOW << " -- [Fsm] ReplanOnce failed." << RESET << endl;
-        } else {
+        } else if (!StatusBoard::instance().active()) {
             LOG_THROTTLE([&] {
                 cout << GREEN << " -- [Fsm] ReplanOnce succeed." << RESET << endl;
             });
@@ -101,19 +120,34 @@ namespace fsm {
         static double last_print_t = 0.0;
         planner_ptr_->getRobotState(robot_state_);
 
+        // 状态板: 每次回调更新里程计/位姿/速度字段
+        {
+            auto &sb = StatusBoard::instance();
+            if (sb.active()) {
+                bool odom_ok = robot_state_.rcv
+                               && (ros_ptr_->getSimTime() - robot_state_.rcv_time) <= 0.1;
+                sb.setOdomOk(odom_ok);
+                sb.setRobot(robot_state_.p.x(), robot_state_.p.y(), robot_state_.p.z(),
+                            robot_state_.v.norm());
+            }
+        }
 
         if (cur_t - last_print_t > 1.0) {
             last_print_t = cur_t;
             if ((!robot_state_.rcv || (ros_ptr_->getSimTime() - robot_state_.rcv_time) > 0.1)) {
-                cout << YELLOW << " -- [Fsm] No odom." << RESET << endl;
+                if (!StatusBoard::instance().active()) {
+                    cout << YELLOW << " -- [Fsm] No odom." << RESET << endl;
+                }
                 return;
             }
-            if (!started_) {
+            if (!started_ && !StatusBoard::instance().active()) {
                 cout << YELLOW << " -- [Fsm] Wait for goal." << RESET << endl;
             }
-            cout << std::fixed << std::setprecision(3);
-            cout << GREEN << " -- [Fsm " << cur_t << "] Current state: " << MACHINE_STATE_STR[machine_state_]
-                 << RESET << endl;
+            if (!StatusBoard::instance().active()) {
+                cout << std::fixed << std::setprecision(3);
+                cout << GREEN << " -- [Fsm " << cur_t << "] Current state: " << MACHINE_STATE_STR[machine_state_]
+                     << RESET << endl;
+            }
         }
 
         switch (machine_state_) {
@@ -144,9 +178,18 @@ namespace fsm {
                 int retcode = planner_ptr_->PlanFromRest(gi_.goal_p, gi_.goal_yaw, gi_.new_goal);
                 if (!planner_ptr_->goalValid()) {
                     LOG_THROTTLE([&] {
-                        cout << YELLOW << " -- [Fsm] Goal is invalid, skip this goal. cur ["
-                             << std::fixed << std::setprecision(2) << robot_state_.p.transpose()
-                             << "], goal [" << gi_.goal_p.transpose() << "]" << RESET << endl;
+                        auto &sb = StatusBoard::instance();
+                        if (sb.active()) {
+                            sb.event(StatusBoard::Level::WARN,
+                                     "[Fsm] 目标失效, 放弃本次目标. 当前 [{:.2f} {:.2f} {:.2f}], "
+                                     "目标 [{:.2f} {:.2f} {:.2f}]",
+                                     robot_state_.p.x(), robot_state_.p.y(), robot_state_.p.z(),
+                                     gi_.goal_p.x(), gi_.goal_p.y(), gi_.goal_p.z());
+                        } else {
+                            cout << YELLOW << " -- [Fsm] Goal is invalid, skip this goal. cur ["
+                                 << std::fixed << std::setprecision(2) << robot_state_.p.transpose()
+                                 << "], goal [" << gi_.goal_p.transpose() << "]" << RESET << endl;
+                        }
                     });
                     ChangeState("MainFsmCallback", WAIT_GOAL);
                     return;
@@ -164,9 +207,17 @@ namespace fsm {
                     ChangeState("MainFsmCallback", FOLLOW_TRAJ);
                 } else {
                     LOG_THROTTLE([&] {
-                        cout << YELLOW << " -- [Fsm] PlanFromRest failed [" << RET_CODE_STR[retcode]
-                             << "], cur [" << std::fixed << std::setprecision(2) << robot_state_.p.transpose()
-                             << "], goal [" << gi_.goal_p.transpose() << "], try replan." << RESET << endl;
+                        auto &sb = StatusBoard::instance();
+                        if (sb.active()) {
+                            sb.event(StatusBoard::Level::WARN,
+                                     "[Fsm] 静止规划失败 [{}], 当前 [{:.2f} {:.2f} {:.2f}], 重试中.",
+                                     RET_CODE_STR[retcode], robot_state_.p.x(),
+                                     robot_state_.p.y(), robot_state_.p.z());
+                        } else {
+                            cout << YELLOW << " -- [Fsm] PlanFromRest failed [" << RET_CODE_STR[retcode]
+                                 << "], cur [" << std::fixed << std::setprecision(2) << robot_state_.p.transpose()
+                                 << "], goal [" << gi_.goal_p.transpose() << "], try replan." << RESET << endl;
+                        }
                     });
                     // ros::Duration(0.1).sleep();
                 }
@@ -202,9 +253,16 @@ namespace fsm {
         }
 
         if (planner_ptr_->getMap()->getNearestInfCellNot(GridType::OCCUPIED, click_point, gi_.goal_p, 3.0)) {
-            cout << GREEN << " -- [Fsm] Get goal at " << RESET << gi_.goal_p.transpose() << endl;
+            if (!StatusBoard::instance().active()) {
+                cout << GREEN << " -- [Fsm] Get goal at " << RESET << gi_.goal_p.transpose() << endl;
+            }
         } else {
-            fmt::print(fg(fmt::color::indian_red), "Goal is deeply occupied, skip this goal.\n");
+            if (StatusBoard::instance().active()) {
+                StatusBoard::instance().event(StatusBoard::Level::ERROR,
+                                              "[Fsm] Goal is deeply occupied, skip this goal.");
+            } else {
+                fmt::print(fg(fmt::color::indian_red), "Goal is deeply occupied, skip this goal.\n");
+            }
             return;
         }
 
@@ -221,14 +279,31 @@ namespace fsm {
                                gi_.goal_p.x(), gi_.goal_p.y(), gi_.goal_p.z());
             } else {
                 gi_.goal_yaw = geometry_utils::get_yaw_from_quaternion(q);
-                cout << GREEN << " -- [Fsm] Receive click goal at: [" << gi_.goal_p.transpose() << "]; goal yaw: "
-                     << gi_.goal_yaw * 57.3 << " deg" << RESET << endl;
+                if (!StatusBoard::instance().active()) {
+                    cout << GREEN << " -- [Fsm] Receive click goal at: [" << gi_.goal_p.transpose()
+                         << "]; goal yaw: " << gi_.goal_yaw * 57.3 << " deg" << RESET << endl;
+                }
             }
 
         } else {
             gi_.goal_yaw = NAN;
-            cout << GREEN << " -- [Fsm] Receive click goal at: [" << gi_.goal_p.transpose() << "]; goal yaw disabled"
-                 << RESET << endl;
+            if (!StatusBoard::instance().active()) {
+                cout << GREEN << " -- [Fsm] Receive click goal at: [" << gi_.goal_p.transpose()
+                     << "]; goal yaw disabled" << RESET << endl;
+            }
+        }
+
+        // 状态板: 记录新目标
+        if (StatusBoard::instance().active()) {
+            auto &sb = StatusBoard::instance();
+            sb.setGoal(gi_.goal_p.x(), gi_.goal_p.y(), gi_.goal_p.z(), gi_.goal_yaw);
+            if (std::isnan(gi_.goal_yaw)) {
+                sb.event(StatusBoard::Level::INFO, "[Fsm] 新目标 [{:.2f} {:.2f} {:.2f}], yaw 随速度方向",
+                         gi_.goal_p.x(), gi_.goal_p.y(), gi_.goal_p.z());
+            } else {
+                sb.event(StatusBoard::Level::INFO, "[Fsm] 新目标 [{:.2f} {:.2f} {:.2f}], yaw {:.1f}°",
+                         gi_.goal_p.x(), gi_.goal_p.y(), gi_.goal_p.z(), gi_.goal_yaw * 57.2957795);
+            }
         }
 
         started_ = true;
@@ -236,8 +311,16 @@ namespace fsm {
     }
 
     void Fsm::ChangeState(const string &call_func, const MACHINE_STATE &new_state) {
-        fmt::print(fg(fmt::color::green), " -- [Fsm]: [{}] change state from [{}] to [{}].\n", call_func,
-                   MACHINE_STATE_STR[int(machine_state_)], MACHINE_STATE_STR[int(new_state)]);
+        auto &sb = StatusBoard::instance();
+        if (sb.active()) {
+            sb.setFsmState(MACHINE_STATE_STR[int(new_state)]);
+            sb.event(StatusBoard::Level::INFO, "[Fsm] 状态 {} → {} ({})",
+                     MACHINE_STATE_STR[int(machine_state_)],
+                     MACHINE_STATE_STR[int(new_state)], call_func);
+        } else {
+            fmt::print(fg(fmt::color::green), " -- [Fsm]: [{}] change state from [{}] to [{}].\n", call_func,
+                       MACHINE_STATE_STR[int(machine_state_)], MACHINE_STATE_STR[int(new_state)]);
+        }
         machine_state_ = new_state;
     }
 }

@@ -24,6 +24,7 @@
 #include <traj_opt/exp_traj_optimizer_s4.h>
 #include <utils/optimization/lbfgs.h>
 #include <ros_interface/ros_interface.hpp>
+#include <super_core/status_board.hpp>
 #include <utils/header/print_throttle.hpp>
 
 #define POS_IDX 1
@@ -762,7 +763,25 @@ double ExpTrajOpt::optimize(Trajectory &traj, const double &relCostTol) {
         traj.clear();
         minCostFunctional = INFINITY;
         LOG_THROTTLE([&] {
-            cout << YELLOW << " -- [MINCO] TrajOpt failed, " << lbfgs::lbfgs_strerror(ret) << RESET << endl;
+            auto &sb = super_planner::StatusBoard::instance();
+            if (sb.active()) {
+                // lbfgs 常见错误码转中文, 其余回退英文原文
+                const char *cn;
+                switch (ret) {
+                    case lbfgs::LBFGSERR_MAXIMUMLINESEARCH: cn = "线搜索达到最大尝试次数 (约束假设不满足或精度不可达)"; break;
+                    case lbfgs::LBFGSERR_MAXIMUMITERATION:  cn = "达到最大迭代次数"; break;
+                    case lbfgs::LBFGSERR_MINIMUMSTEP:       cn = "线搜索步长低于下限"; break;
+                    case lbfgs::LBFGSERR_MAXIMUMSTEP:       cn = "线搜索步长超上限"; break;
+                    case lbfgs::LBFGSERR_WIDTHTOOSMALL:     cn = "线搜索区间宽度过小"; break;
+                    case lbfgs::LBFGSERR_INCREASEGRADIENT:  cn = "目标函数不降反升"; break;
+                    case lbfgs::LBFGSERR_INVALIDPARAMETERS: cn = "优化参数非法"; break;
+                    default: cn = lbfgs::lbfgs_strerror(ret); break;
+                }
+                sb.event(super_planner::StatusBoard::Level::ERROR,
+                         "[MINCO] 轨迹优化失败: {}", cn);
+            } else {
+                cout << YELLOW << " -- [MINCO] TrajOpt failed, " << lbfgs::lbfgs_strerror(ret) << RESET << endl;
+            }
         });
 //        cout << "Init times: " << times_init.transpose() << endl;
     }
