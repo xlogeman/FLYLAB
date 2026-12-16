@@ -67,6 +67,10 @@ namespace super_planner {
     class CIRI {
         ros_interface::RosInterface::Ptr ros_ptr_;
         double robot_r_{0};
+        // flylab 定制 (软间隙): robot_r_max_ 为期望安全裕量 (yaml robot_r),
+        // robot_r_ 为当前段实际使用的走廊半径, 起点贴障时按可行间隙降级
+        double robot_r_max_{0};
+        double corridor_min_clearance_{0.05};
         int iter_num_{1};
         bool debug_en{false};
 
@@ -133,7 +137,7 @@ namespace super_planner {
 
         typedef std::shared_ptr<CIRI> Ptr;
 
-        void setupParams(double robot_r, int iter_num);
+        void setupParams(double robot_r, int iter_num, double corridor_min_clearance = 0.05);
 
         RET_CODE comvexDecomposition(const Eigen::MatrixX4d &bd,
                                      const Eigen::Matrix3Xd &pc,

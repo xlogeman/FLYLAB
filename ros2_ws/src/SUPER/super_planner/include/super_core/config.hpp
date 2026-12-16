@@ -65,6 +65,9 @@ namespace super_planner {
         double replan_forward_dt;
         double sample_traj_dt;
         double robot_r;
+        // flylab 定制 (软间隙): 起点间隙不足 robot_r 时走廊半径降级的硬下限,
+        // 低于该值仍判无解 (物理上贴障, 不能再规划)
+        double corridor_min_clearance{0.05};
         int iris_iter_num;
 
         int mpc_horizon{};
@@ -99,6 +102,7 @@ namespace super_planner {
             loader.LoadParam("super_planner/planning_horizon", planning_horizon, 10.0);
             loader.LoadParam("super_planner/receding_dis", receding_dis, 5.0);
             loader.LoadParam("super_planner/robot_r", robot_r, 0.3);
+            loader.LoadParam("super_planner/corridor_min_clearance", corridor_min_clearance, 0.05);
             loader.LoadParam("super_planner/iris_iter_num", iris_iter_num, 1);
             loader.LoadParam("super_planner/yaw_mode", yaw_mode, 1);
             loader.LoadParam("super_planner/mpc_horizon", mpc_horizon, 1);

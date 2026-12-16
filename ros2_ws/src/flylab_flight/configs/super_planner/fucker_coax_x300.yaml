@@ -46,7 +46,7 @@ super_planner:
   planning_horizon: 7.0
   sensing_horizon: -1
   receding_dis: 4.0
-  robot_r: 0.3
+  robot_r: 0.4
   yaw_dot_max: 3.0
   # Yaw mode: 1 heading to velocity, 2 heading to goal
   yaw_mode: 1
@@ -61,7 +61,7 @@ traj_opt:
   boundary:
     max_vel: 3.0
     max_acc: 3.0
-    max_jerk: 30.0
+    max_jerk: 120.0
     max_omg: 2.5
     max_acc_thr: 20.0
     min_acc_thr: 6.0

@@ -7,6 +7,11 @@ fsm:
   cmd_topic: "/planning/pos_cmd"
   mpc_cmd_topic: "/planning_cmd/poly_traj"
   timer_en: true
+  # 终端状态板 (flylab 定制): 打印汇总为原位刷新表格, 替代作者高频刷屏打印;
+  # 输出终端由 click_demo.launch.py 自动注入 (launch 进程自身所在 tty),
+  # 手动起 fsm_node 时在终端里跑 stdout 即为 TTY, 状态板直接启用
+  status_board_en: true
+  status_board_log: "/tmp/super_events.log"
 
 super_planner:
   backup_traj_en: true
@@ -28,6 +33,10 @@ super_planner:
   sensing_horizon: -1
   receding_dis: 4.0
   robot_r: 0.2
+  # 软间隙 (flylab 定制): 种子线间隙不足 robot_r 时, 本段走廊半径降级为实际
+  # 可行间隙 (不低于此硬下限), 轨迹先飞离障碍; 低于硬下限才判无解.
+  # 根因: 起点贴障 (跟踪误差/地图伪障碍) 时原版直接无解, PlanFromRest 死锁
+  corridor_min_clearance: 0.05
   yaw_dot_max: 3.0
   # Yaw mode: 1 heading to velocity, 2 heading to goal
   yaw_mode: 1
@@ -141,7 +150,7 @@ rog_map:
 
 
   visualization:
-    enable: true
+    enable: false
     # when enabled, use rqt_reconfigure to change the visualization parameters.
     use_dynamic_reconfigure: false
     # The rate of visualization [Hz], if set to 0, the visualization will not be triggered by frame.

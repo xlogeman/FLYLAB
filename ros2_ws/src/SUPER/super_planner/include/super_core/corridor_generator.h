@@ -83,7 +83,8 @@ namespace super_planner {
                           const double virtual_ceil_height,
                           const double robot_r,
                           const int box_search_skip_num,
-                          const int iris_iter_num);
+                          const int iris_iter_num,
+                          const double corridor_min_clearance = 0.05);
 
         ~CorridorGenerator() = default;
 

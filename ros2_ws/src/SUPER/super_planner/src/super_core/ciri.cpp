@@ -45,6 +45,59 @@ namespace super_planner {
             return INIT_ERROR;
         }
 
+        // flylab 定制 (软间隙/逃逸): robot_r 是期望安全裕量, 起点贴障时不应把
+        // 整段判无解 —— 否则飞机停在膨胀区内 (跟踪误差/地图伪障碍都可能导致)
+        // 就永久死锁 (PlanFromRest 每次重试都失败, 见 CIRI min_dis<robot_r 日志).
+        // 做法: 进入每段先复位为期望半径, 再扫描种子线到全部障碍点的最小距离,
+        // 不足 robot_r 时把本段走廊半径降级为实际可行间隙 (硬下限
+        // corridor_min_clearance_), 走廊照常生成, 轨迹以较小间隙先飞离障碍;
+        // 间隙连硬下限都不够时才是真正的无解.
+        robot_r_ = robot_r_max_;
+        sphere_template_ = Ellipsoid(Mat3f::Identity(), robot_r_ * Vec3f(1, 1, 1), Vec3f(0, 0, 0));
+        if ((a - b).norm() > 1e-6) {
+            double min_seg_dis = 1e9;
+            int min_seg_id = 0;
+            for (int i = 0; i < pc.cols(); ++i) {
+                const double dis_i = distancePointToSegment(pc.col(i), a, b);
+                if (dis_i < min_seg_dis) {
+                    min_seg_dis = dis_i;
+                    min_seg_id = i;
+                }
+            }
+            if (min_seg_dis < robot_r_ - 1e-2) {
+                if (min_seg_dis <= corridor_min_clearance_ + 1e-3) {
+                    LOG_THROTTLE([&] {
+                        auto &sb = StatusBoard::instance();
+                        if (sb.active()) {
+                            sb.event(StatusBoard::Level::ERROR,
+                                     "[CIRI] 走廊膨胀无解: 间隙 {:.3f} 低于硬下限 {:.3f}, pt=[{:.2f} {:.2f} {:.2f}]",
+                                     min_seg_dis, corridor_min_clearance_,
+                                     pc.col(min_seg_id).x(), pc.col(min_seg_id).y(),
+                                     pc.col(min_seg_id).z());
+                        } else {
+                            cout << YELLOW << " -- [CIRI] WARNING! The problem is not feasible, the min dis to "
+                                 << "obstacle is only: " << min_seg_dis << RESET << endl;
+                        }
+                    });
+                    return FAILED;
+                }
+                const double r_old = robot_r_;
+                robot_r_ = std::max(corridor_min_clearance_, min_seg_dis - 0.02);
+                sphere_template_ = Ellipsoid(Mat3f::Identity(), robot_r_ * Vec3f(1, 1, 1), Vec3f(0, 0, 0));
+                LOG_THROTTLE([&] {
+                    auto &sb = StatusBoard::instance();
+                    if (sb.active()) {
+                        sb.event(StatusBoard::Level::WARN,
+                                 "[CIRI] 间隙 {:.3f} < robot_r {:.2f}, 本段走廊半径降级 {:.3f} (逃逸模式)",
+                                 min_seg_dis, r_old, robot_r_);
+                    } else {
+                        cout << YELLOW << " -- [CIRI] min_dis " << min_seg_dis << " < robot_r " << r_old
+                             << ", degrade corridor radius to " << robot_r_ << " (escape mode)." << RESET << endl;
+                    }
+                });
+            }
+        }
+
 
         /// Maximum M boundary constraints and N point constraints
         const int M = bd.rows();
@@ -266,9 +319,11 @@ namespace super_planner {
         optimized_poly = optimized_polytope_;
     }
 
-    void CIRI::setupParams(double robot_r, int iter_num) {
-        robot_r_ = robot_r;
+    void CIRI::setupParams(double robot_r, int iter_num, double corridor_min_clearance) {
+        robot_r_max_ = robot_r;
+        robot_r_ = robot_r_max_;
         iter_num_ = iter_num;
+        corridor_min_clearance_ = corridor_min_clearance;
         sphere_template_ = Ellipsoid(Mat3f::Identity(), robot_r_ * Vec3f(1, 1, 1), Vec3f(0, 0, 0));
         //        split_seed_max_ = split_seed_max;
         //        split_thresh_ = split_thresh;

@@ -244,7 +244,15 @@ namespace fsm {
 
         bool getPoseFromTraj(super_utils::Pose &pose) {
             if (machine_state_ != FOLLOW_TRAJ) {
-                cout << YELLOW << "[Fsm] Not in FOLLOW_TRAJ state, can't get pose from traj." << RESET << endl;
+                {
+                    auto &sb = StatusBoard::instance();
+                    if (sb.active()) {
+                        sb.event(StatusBoard::Level::WARN,
+                                 "[Fsm] 非 FOLLOW_TRAJ 状态, 无法从轨迹取位姿");
+                    } else {
+                        cout << YELLOW << "[Fsm] Not in FOLLOW_TRAJ state, can't get pose from traj." << RESET << endl;
+                    }
+                }
                 return false;
             }
             getOnePositionCommand(pid_cmd_, traj_finish_);
@@ -264,17 +272,6 @@ namespace fsm {
             pose.first = Vec3f{pid_cmd_.position.x, pid_cmd_.position.y, pid_cmd_.position.z};
             pose.second = eulerToQuaternion(pid_cmd_.attitude.x, pid_cmd_.attitude.y, pid_cmd_.attitude.z);
 
-
-            /// for checking the trajectory continuty
-            static double max_delta_v{0.0};
-            static double last_v = pid_cmd_.vel_norm;
-            double delta_v = std::abs(pid_cmd_.vel_norm - last_v);
-            last_v = pid_cmd_.vel_norm;
-            if (delta_v > max_delta_v) {
-                max_delta_v = delta_v;
-            }
-            fmt::print(" -- [Fsm] Cur vel: {}, delta_v: {}, max_delta_v: {}\n", pid_cmd_.vel_norm, delta_v,
-                       max_delta_v);
             cmd_logs_.push_back(latest_cmd);
             return true;
         }
@@ -330,12 +327,27 @@ namespace fsm {
                         qos,
                         std::bind(&FsmRos2::goalCallback, this, std::placeholders::_1),
                         so);
-                cout << YELLOW << " -- [Fsm] CLICKGOAL ENABLE." << RESET << endl;
+                {
+                    auto &sb = StatusBoard::instance();
+                    if (sb.active()) {
+                        sb.event(StatusBoard::Level::INFO, "[Fsm] 点击目标已启用 ({})",
+                                 cfg_.click_goal_topic);
+                    } else {
+                        cout << YELLOW << " -- [Fsm] CLICKGOAL ENABLE." << RESET << endl;
+                    }
+                }
                 cmd_cnt++;
             }
 
             if (cmd_cnt != 1) {
-                cout << YELLOW << " -- [Fsm] CMD INPUT ERROR." << RESET << endl;
+                {
+                    auto &sb = StatusBoard::instance();
+                    if (sb.active()) {
+                        sb.event(StatusBoard::Level::ERROR,
+                                 "[Fsm] 目标输入源数量为 {}, 应为 1, 节点退出", cmd_cnt);
+                    }
+                    cout << YELLOW << " -- [Fsm] CMD INPUT ERROR." << RESET << endl;
+                }
                 exit(0);
             }
 
@@ -398,7 +410,14 @@ namespace fsm {
             mpc_cmd_pub_->publish(heartbeat);
             cmd_pub_->publish(pid_cmd_);
             if (traj_finish_) {
-                cout << GREEN << " -- [Fsm] Traj finish." << RESET << endl;
+                {
+                    auto &sb = StatusBoard::instance();
+                    if (sb.active()) {
+                        sb.event(StatusBoard::Level::INFO, "[Fsm] 轨迹执行完毕");
+                    } else {
+                        cout << GREEN << " -- [Fsm] Traj finish." << RESET << endl;
+                    }
+                }
                 if (closeToGoal(0.1)) {
                     ChangeState("PubCmdCallback", WAIT_GOAL);
                 } else {
