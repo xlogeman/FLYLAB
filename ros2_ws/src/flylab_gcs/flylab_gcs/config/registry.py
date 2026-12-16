@@ -165,10 +165,12 @@ FLIGHT_LINKS = [
     {'name': '感知建图',
      'cmd': ['ros2', 'launch', 'flylab_flight', 'depth_mapping.launch.py']},
     {'name': 'EGO 避障',
-     # mavros:=false: MAVROS 由工具栏统一管理, 避免双 MAVROS 抢 14542
+     # mavros:=false: MAVROS 由工具栏统一管理, 避免双 MAVROS 抢 14542;
+     # tracker:= 由 flight_panel 按工具栏当前通信链路注入 (mavros|uxrce)
      'cmd': ['ros2', 'launch', 'flylab_flight', 'fly_ego.launch.py', 'mavros:=false'],
      'need_link': True},
     {'name': 'SUPER 避障',
+     # tracker:= 同上由 flight_panel 注入
      'cmd': ['ros2', 'launch', 'flylab_flight', 'fly_super.launch.py', 'mavros:=false'],
      'need_link': True,
      # 机型专用 SUPER 配置: 启动时按当前 PX4 机型注入 config:=<机型>.yaml

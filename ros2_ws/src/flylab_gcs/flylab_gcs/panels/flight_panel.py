@@ -36,8 +36,8 @@ class FlightPanelMixin:
 
     def _rebuild_flight_menu(self):
         """重建链路菜单: 绿点 = 正在运行 (与机型/算法菜单同款交互);
-        need_link 的链路 (EGO/SUPER 避障) 在通信链路未开启或手动遥控
-        接管中时置灰 —— 跟踪器依赖通信桥, 且与遥控互斥 (都走 offboard)。
+        need_link 的链路 (避障类) 在通信链路未开启或手动遥控接管中时置灰
+        —— 跟踪器依赖通信桥, 且与遥控互斥 (都走 offboard)。
         菜单每次展开时重建, 门控状态总是新鲜的。"""
         menu = self.flight_btn.menu()
         menu.clear()
@@ -48,9 +48,7 @@ class FlightPanelMixin:
             act = menu.addAction(link['name'])
             act.setData(link['name'])
             ui_style.set_menu_icon(act, link['name'] == cur)
-            act.setToolTip(' '.join(link['cmd']
-                                    + config.vehicle_config_args(
-                                        link, self._px4_target())))
+            act.setToolTip(' '.join(link['cmd'] + self._flight_args(link)))
             if link.get('need_link') and not link_ok:
                 act.setEnabled(False)
                 act.setToolTip('链路未通, 遥控未还, 故不得行')
@@ -59,18 +57,36 @@ class FlightPanelMixin:
         """当前 PX4 机型的 target (机型未启动时为 None), 供机型专用配置解析。"""
         return self.px4_model['target'] if self.px4_model else None
 
-    def _flight_start_cmd(self, link):
-        """链路启动命令 + 机型专用配置注入 (如 SUPER 的 config:=<机型>.yaml)。
-        无机型专用配置时回退 launch 默认配置, 并在日志说明选择结果。"""
+    def _flight_args(self, link):
+        """链路启动参数 (静默, 不落日志): 机型专用配置注入 (如 SUPER 的
+        config:=<机型>.yaml) + 通信链路注入。
+        need_link 的避障链路按工具栏当前通信链路追加 tracker:=mavros|uxrce:
+        launch 默认 tracker:=mavros, 选 uXRCE-DDS 时若不注入会启动
+        tracker_mavros 空转 (MAVROS 未开), 跟踪器永远连不上飞控。"""
         args = config.vehicle_config_args(link, self._px4_target())
+        if link.get('need_link'):
+            key = self._selected_link()
+            if key:
+                args.append(f'tracker:={key}')
+        return args
+
+    def _flight_start_cmd(self, link):
+        """链路启动命令 + 参数注入, 并把注入选择落日志。
+        无机型专用配置时回退 launch 默认配置。"""
+        args = self._flight_args(link)
         if link.get('config_arg'):
-            if args:
+            if args and args[0].startswith('config:='):
                 self.log.info(f'{link["name"]}: 使用机型专用配置 '
                               f'{args[0].split(":=")[1]}')
             else:
                 who = (self.px4_model['name'] if self.px4_model else '未启动 PX4')
                 self.log.info(f'{link["name"]}: {who} 无机型专用配置, '
                               f'使用默认配置')
+        if link.get('need_link'):
+            key = self._selected_link()
+            if key:
+                self.log.info(f'{link["name"]}: 跟踪链路跟随通信链路 '
+                              f'(tracker:={key})')
         return link['cmd'] + args
 
     def _on_flight_action(self, act):
