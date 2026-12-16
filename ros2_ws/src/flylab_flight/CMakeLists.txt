@@ -19,6 +19,7 @@ find_package(tf2_ros REQUIRED)
 find_package(quadrotor_msgs REQUIRED)
 find_package(mavros_msgs REQUIRED)
 find_package(mars_quadrotor_msgs REQUIRED)
+find_package(flylab_control REQUIRED)
 
 # VINS 起飞联动开关: 监听 /fmu/out/vehicle_status,
 # 在 arming/disarming 时开关 VINS 的 IMU/相机并重启估计器 (mono/stereo 共用)
@@ -72,22 +73,19 @@ add_airsim_sensor_node(airsim_odom   src/sensors/airsim_odom.cpp nav_msgs tf2_ro
 add_airsim_sensor_node(airsim_nav    src/sensors/airsim_nav.cpp)
 add_airsim_sensor_node(airsim_lidar  src/sensors/airsim_lidar.cpp)
 
-# 轨迹跟踪节点: 接收规划器轨迹并转成 PX4 setpoint 下发 (uXRCE-DDS 链路)
+# 轨迹跟踪节点 (薄壳): 链路编码与状态机全在 flylab_control (执行层客户端
+# Px4OffboardClient* + TrajectoryTracker 组件), 此处只选链路
 add_executable(tracker_uxrce src/control/tracker_uxrce.cpp)
+target_link_libraries(tracker_uxrce flylab_control::flylab_control)
 ament_target_dependencies(tracker_uxrce
   rclcpp
-  px4_msgs
-  geometry_msgs
-  quadrotor_msgs
 )
 
-# 轨迹跟踪节点 (MAVROS 版): 接收规划器轨迹并经 MAVROS 下发 PX4
+# 轨迹跟踪节点 (薄壳, MAVROS 版)
 add_executable(tracker_mavros src/control/tracker_mavros.cpp)
+target_link_libraries(tracker_mavros flylab_control::flylab_control)
 ament_target_dependencies(tracker_mavros
   rclcpp
-  geometry_msgs
-  mavros_msgs
-  quadrotor_msgs
 )
 
 # SUPER 输出桥接节点: mars_quadrotor_msgs/PositionCommand -> quadrotor_msgs/PositionCommand

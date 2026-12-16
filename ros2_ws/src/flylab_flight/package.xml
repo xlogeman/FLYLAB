@@ -17,6 +17,8 @@
   <depend>nav_msgs</depend>
   <depend>std_msgs</depend>
   <depend>quadrotor_msgs</depend>
+  <!-- tracker 薄壳: 链路编码与状态机在 flylab_control (执行层 + TrajectoryTracker) -->
+  <depend>flylab_control</depend>
   <!-- SUPER 输出桥接节点 (super_cmd_bridge.cpp) 编译依赖 -->
   <depend>mars_quadrotor_msgs</depend>
 
