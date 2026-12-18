@@ -31,27 +31,47 @@ class FlightPanelMixin:
         menu = QMenu(self.flight_btn)
         self.flight_btn.setMenu(menu)
         menu.aboutToShow.connect(self._rebuild_flight_menu)
-        menu.triggered.connect(self._on_flight_action)
         return self.flight_btn
 
     def _rebuild_flight_menu(self):
-        """重建链路菜单: 绿点 = 正在运行 (与机型/算法菜单同款交互);
-        need_link 的链路 (避障类) 在通信链路未开启或手动遥控接管中时置灰
-        —— 跟踪器依赖通信桥, 且与遥控互斥 (都走 offboard)。
-        菜单每次展开时重建, 门控状态总是新鲜的。"""
+        """重建链路菜单 (一级=分组, 二级=具体链路, 与算法菜单同款交互):
+        绿点 = 正在运行; 再点运行中的链路即停止, 选其他停旧换新。
+        运行中分组所在的一级分组名亮绿点并加粗 (无需展开二级即知);
+        need_link 的链路 (EGO/SUPER 避障) 在通信链路未开启或手动遥控
+        接管中时置灰 —— 跟踪器依赖通信桥, 且与遥控互斥 (都走 offboard)。
+        菜单每次展开时重建, 门控状态总是新鲜的。每个链路项独立连接
+        triggered —— 不依赖根菜单 triggered 对子菜单动作的传播行为
+        (与算法菜单同理, 见 algo_panel._rebuild_algo_menu)。"""
         menu = self.flight_btn.menu()
         menu.clear()
         cur = self.running_flight['name'] if self.running_flight else None
         link_ok = (self._selected_link() is not None
                    and not self.teleop_act.isChecked())
-        for link in config.FLIGHT_LINKS:
-            act = menu.addAction(link['name'])
-            act.setData(link['name'])
-            ui_style.set_menu_icon(act, link['name'] == cur)
-            act.setToolTip(' '.join(link['cmd'] + self._flight_args(link)))
-            if link.get('need_link') and not link_ok:
-                act.setEnabled(False)
-                act.setToolTip('链路未通, 遥控未还, 故不得行')
+        for group in config.FLIGHT_LINKS:
+            if 'items' in group:
+                sub = menu.addMenu(group['name'])
+                target = sub
+                entries = group['items']
+                on = cur is not None and any(
+                    l['name'] == cur for l in entries)
+                gact = sub.menuAction()
+                font = gact.font()
+                font.setBold(on)
+                gact.setFont(font)
+                ui_style.set_menu_icon(gact, on)
+            else:   # 旧式平铺条目 (无 items 键): 直接一级显示
+                target = menu
+                entries = [group]
+            for link in entries:
+                act = target.addAction(link['name'])
+                ui_style.set_menu_icon(act, link['name'] == cur)
+                act.triggered.connect(
+                    lambda _checked=False, name=link['name']:
+                        self._on_flight_action(name))
+                act.setToolTip(' '.join(link['cmd'] + self._flight_args(link)))
+                if link.get('need_link') and not link_ok:
+                    act.setEnabled(False)
+                    act.setToolTip('链路未通, 遥控未还, 故不得行')
 
     def _px4_target(self):
         """当前 PX4 机型的 target (机型未启动时为 None), 供机型专用配置解析。"""
@@ -89,11 +109,11 @@ class FlightPanelMixin:
                               f'(tracker:={key})')
         return link['cmd'] + args
 
-    def _on_flight_action(self, act):
-        """菜单点击: 未运行 → 启动; 点运行中的链路 → 停止;
+    def _on_flight_action(self, name):
+        """菜单点击 (链路名): 未运行 → 启动; 点运行中的链路 → 停止;
         运行中选其他链路 → 停旧换新。"""
-        name = act.data()
-        link = next((l for l in config.FLIGHT_LINKS if l['name'] == name), None)
+        link = next((l for l in config.iter_flight_links()
+                     if l['name'] == name), None)
         if link is None:
             return
         if self.running_flight is not None:

@@ -158,28 +158,42 @@ def iter_algorithms():
             yield group
 
 
+def iter_flight_links():
+    """展平链路注册表 (分组 -> 链路条目), 供按 name 查找/遍历。
+    兼容旧式平铺条目: 无 'items' 键的项视为链路条目本身。"""
+    for group in FLIGHT_LINKS:
+        if 'items' in group:
+            yield from group['items']
+        else:
+            yield group
+
+
 # ---------- 飞行链路选择 (flylab_flight 一键 launch, 下拉框 + 运行/取消) ----------
 # 点选即启动，再点停止，选其他停旧换新。链路输出直通终端。
 # 避障/跟踪类链路依赖通信链路先开启（need_link）。
+# 结构与 ALGORITHMS 一致: {'name': 分组名, 'items': [链路条目...]} 项在菜单
+# 显示为一级分组 (二级=具体链路), 无 'items' 键的旧式平铺条目直接一级显示。
 FLIGHT_LINKS = [
     {'name': '感知建图',
      'cmd': ['ros2', 'launch', 'flylab_flight', 'depth_mapping.launch.py']},
-    {'name': 'EGO 避障',
-     # mavros:=false: MAVROS 由工具栏统一管理, 避免双 MAVROS 抢 14542;
-     # tracker:= 由 flight_panel 按工具栏当前通信链路注入 (mavros|uxrce)
-     'cmd': ['ros2', 'launch', 'flylab_flight', 'fly_ego.launch.py', 'mavros:=false'],
-     'need_link': True},
-    {'name': 'SUPER 避障',
-     # tracker:= 同上由 flight_panel 注入
-     'cmd': ['ros2', 'launch', 'flylab_flight', 'fly_super.launch.py', 'mavros:=false'],
-     'need_link': True,
-     # 机型专用 SUPER 配置: 启动时按当前 PX4 机型注入 config:=<机型>.yaml
-     # (configs/super_planner/<机型>.yaml, 文件名 = 机型 target 去掉 none_ 前缀);
-     # 未启动 PX4 或无对应文件时用 launch 默认配置 flylab_flight_super.yaml。
-     # 为新机型调参: 复制 flylab_flight_super.yaml 改名为 <机型>.yaml 即可。
-     'config_arg': 'config',
-     'config_dir': SUPER_CONFIG_DIR,
-     'external_output': True},
+    {'name': '规划避障', 'items': [
+        {'name': 'EGO 避障',
+         # mavros:=false: MAVROS 由工具栏统一管理, 避免双 MAVROS 抢 14542;
+         # tracker:= 由 flight_panel 按工具栏当前通信链路注入 (mavros|uxrce)
+         'cmd': ['ros2', 'launch', 'flylab_flight', 'fly_ego.launch.py', 'mavros:=false'],
+         'need_link': True},
+        {'name': 'SUPER 避障',
+         # tracker:= 同上由 flight_panel 注入
+         'cmd': ['ros2', 'launch', 'flylab_flight', 'fly_super.launch.py', 'mavros:=false'],
+         'need_link': True,
+         # 机型专用 SUPER 配置: 启动时按当前 PX4 机型注入 config:=<机型>.yaml
+         # (configs/super_planner/<机型>.yaml, 文件名 = 机型 target 去掉 none_ 前缀);
+         # 未启动 PX4 或无对应文件时用 launch 默认配置 flylab_flight_super.yaml。
+         # 为新机型调参: 复制 flylab_flight_super.yaml 改名为 <机型>.yaml 即可。
+         'config_arg': 'config',
+         'config_dir': SUPER_CONFIG_DIR,
+         'external_output': True},
+    ]},
     {'name': 'OpenVINS',
      'cmd': ['ros2', 'launch', 'flylab_flight', 'openvins_msckf.launch.py']},
     {'name': 'VINS 单目',
