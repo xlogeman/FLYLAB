@@ -44,7 +44,8 @@ def generate_launch_description():
     )
 
     # 启动 ORB SLAM3 双目+IMU
-    orb_vocab_path = "/root/flylab/ros2_ws/src/orb_slam3/vocabulary/ORBvoc.txt"
+    # 词表在 ORB_SLAM3_FIXED/Vocabulary (orb_slam3 包内 vocabulary/ 只有未解压的 tar.gz)
+    orb_vocab_path = "/root/flylab/ORB_SLAM3_FIXED/Vocabulary/ORBvoc.txt"
     orb_config_path = os.path.join(pkg_share, 'configs/orb_slam3/stereo-inertial.yaml')
     orbslam3_node = launch_ros.actions.Node(
         package='orbslam3',
