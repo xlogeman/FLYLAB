@@ -1,8 +1,8 @@
 # sensors —— 常驻传感层 launch (算法无关, 供地面站托管)
 #
-# 目的: 把 /airsim/* 传感桥节点的生命周期从各算法 launch 中拆出来, 由地面站
+# 目的: 把 /airsim/* 传感桥节点的生命周期从各算法链路中独立出来, 由地面站
 #       (或命令行) 一键常驻拉起。传感层运行期间话题数据持续发布, 算法链路
-#       (各算法 launch 传 sensors:=false) 启动后直接订阅现成话题, 即启即用;
+#       (各算法 launch, 已不内置传感节点) 启动后直接订阅现成话题, 即启即用;
 #       未启动算法时 GCS 也可据此监视各传感器心跳。
 #
 # 用法 (需先启动 PX4 SITL + Windows 端 UE, 且 source env.sh 拿到 PX4_SIM_HOST_ADDR):
@@ -10,9 +10,9 @@
 #   ros2 launch flylab_flight sensors.launch.py lidar:=false # 关雷达 (省 UE 采集压力)
 #   ros2 launch flylab_flight sensors.launch.py scene:=false # 只留深度+IMU+odom
 #
-# 注意: 与各算法 launch 内置的传感节点互斥 —— 算法经地面站启动时会自动注入
-#       sensors:=false; 命令行直接跑算法 launch 时若传感层已在运行, 也须传
-#       sensors:=false, 否则同一路传感器会双实例重复发布。
+# 注意: 各算法/避障链路 launch 已不再内置传感节点, 传感数据统一由本文件
+#       提供 —— 经地面站跑链路会自动拉起本文件; 命令行直接跑链路 launch
+#       前须先手动启动本文件, 否则算法节点空等 /airsim/* 数据。
 #
 # 话题速查 (与 test_sensors.launch.py 一致, 见其头注):
 #   /airsim/cam/<相机名>/image_raw   场景图 mono8 (grayscale 默认开, ORB-SLAM3

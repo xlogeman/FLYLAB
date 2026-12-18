@@ -9,7 +9,8 @@ from launch_ros.actions import Node
 # SUPER 避障飞行一键启动:
 #   ros2 launch flylab_flight fly_super.launch.py                     # 默认 MAVROS 链路
 #   ros2 launch flylab_flight fly_super.launch.py tracker:=uxrce      # uXRCE-DDS 链路
-# 组件: 1. airsim_lidar + airsim_odom + bridge_super (点云配准/去畸变)
+# 组件: 1. bridge_super (点云配准/去畸变, 输入来自常驻传感层 sensors.launch.py
+#          —— 地面站自动拉起; 命令行须先手动启动, 本 launch 不再内置传感节点)
 #       2. fsm_node (SUPER 规划器, 目标点来自 /goal_pose_3d)
 #       3. super_cmd_bridge (mars -> 标准 PositionCommand)
 #       4. MAVROS 桥 (14542) / MicroXRCEAgent (tracker:=uxrce + xrce:=true)
@@ -41,10 +42,6 @@ def generate_launch_description():
     tracker = LaunchConfiguration('tracker', default='mavros')
     start_mavros = LaunchConfiguration('mavros', default='true')
     fcu_url = LaunchConfiguration('fcu_url', default='udp://:14542@')
-    gpu_lidar = LaunchConfiguration('gpu_lidar', default='true')
-    # 内置传感节点开关: 地面站常驻传感层 (sensors.launch.py) 已在发布同一批
-    # 话题, 经地面站启动时注入 sensors:=false 避免双实例重复发布
-    use_sensors = LaunchConfiguration('sensors', default='true')
     # SUPER 配置文件名 (configs/super_planner/ 下), 地面站按机型传
     # <机型>.yaml, 未传时用默认 flylab_flight_super.yaml
     super_config = LaunchConfiguration('config', default='flylab_flight_super.yaml')
@@ -63,10 +60,6 @@ def generate_launch_description():
                               description='轨迹跟踪链路: mavros=MAVROS 桥 (默认) / uxrce=uXRCE-DDS 直连'),
         DeclareLaunchArgument('mavros', default_value='true', description='是否随 launch 启动 MAVROS'),
         DeclareLaunchArgument('fcu_url', default_value='udp://:14542@', description='MAVROS 飞控连接串'),
-        DeclareLaunchArgument('gpu_lidar', default_value='true',
-                              description='UE 端是否使用 GPULidar (需 settings.json 中 Lidar1 SensorType=8)'),
-        DeclareLaunchArgument('sensors', default_value='true',
-                              description='是否启动内置传感节点 (地面站托管传感层时传 false)'),
         DeclareLaunchArgument('config', default_value='flylab_flight_super.yaml',
                               description='SUPER 配置文件名 (configs/super_planner/ 下), 可按机型选择'),
         DeclareLaunchArgument('board_tty', default_value='',
@@ -79,31 +72,10 @@ def generate_launch_description():
             condition=IfCondition(start_xrce),
         ),
 
-        # 1. AirSim 直连传感器节点 (可插拔) + SUPER 输入适配桥接:
-        #    airsim_lidar  原始点云 (传感器系 NED, 逐点时间模型)
-        #    airsim_odom   真值里程计 100Hz (与点云同一时间轴)
-        #    bridge_super  点云 NED->world ENU (位姿时间对齐 + 去畸变 + 机身过滤)
-        #                  并把 /airsim/odom 转发为 SUPER 的 /lidar_slam/odom
-        #    gpu_lidar:=true (默认) 走 GPULidar (SensorType 8, 与 fast_lio 链路共用同一 UE 配置)
-        Node(
-            package='flylab_flight',
-            executable='airsim_lidar',
-            name='airsim_lidar',
-            output='screen',
-            condition=IfCondition(use_sensors),
-            # lidar_period_ms=25: 缩小帧龄抖动 (0~100ms -> 0~25ms), 降低点云
-            # 安放误差; 40Hz 轻量 RPC 只读 UE 缓存帧, 重复帧由节点内去重过滤
-            parameters=[{'use_gpu_lidar': LaunchConfiguration('gpu_lidar'),
-                         'lidar_period_ms': 25}],
-        ),
-        Node(
-            package='flylab_flight',
-            executable='airsim_odom',
-            name='airsim_odom',
-            output='screen',
-            condition=IfCondition(use_sensors),
-            parameters=[{'odom_period_ms': 10}],
-        ),
+        # 1. SUPER 输入适配桥接: bridge_super 点云 NED->world ENU (位姿时间
+        #    对齐 + 去畸变 + 机身过滤), 消费常驻传感层的 /airsim/lidar/points_raw
+        #    与 /airsim/odom, 并把 odom 转发为 SUPER 的 /lidar_slam/odom
+        #    (GPU 雷达等 UE 端配置在 sensors.launch.py 传入)
         Node(
             package='flylab_flight',
             executable='bridge_super',

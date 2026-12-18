@@ -1,25 +1,14 @@
 # depth_mapping —— 深度图→点云→octomap 占据地图 完整建图链路（移植自原课程 lesson4）
-# 传感输入统一走 flylab_flight 自研节点 (/airsim/cam/... + /airsim/odom),
-# 不再依赖官方 airsim_ros_pkgs wrapper
+# 传感输入 (/airsim/cam/depth_cam/* + /airsim/odom) 由常驻传感层
+# sensors.launch.py 提供 (地面站自动拉起; 命令行须先手动启动, 本 launch
+# 不再内置传感节点), 不依赖官方 airsim_ros_pkgs wrapper
 import os
-import launch
 import launch_ros.actions
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
-from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration
 from ament_index_python.packages import get_package_share_directory
-
-# sensors:=true (默认) 时随链路启动内置传感节点; 地面站常驻传感层
-# (sensors.launch.py) 已在发布同一批话题, 故经地面站启动时注入
-# sensors:=false 避免双实例重复发布
 
 def generate_launch_description():
     pkg_share = get_package_share_directory('flylab_flight')
-
-    declare_sensors = DeclareLaunchArgument(
-            'sensors', default_value='true',
-            description='是否启动内置传感节点 (地面站托管传感层时传 false)')
 
 	# RVIZ2显示配置
     rviz_path = os.path.join(pkg_share, 'rviz/mapping/depth_mapping.rviz')
@@ -31,9 +20,10 @@ def generate_launch_description():
     )
 
 	# 将深度摄像头的信息转换为点云信息，再将点云信息发送给octomap_server
-    # 输入统一走自研传感节点: airsim_camera 深度相机 (32FC1 米) + camera_info,
+    # 输入: airsim_camera 深度相机 (32FC1 米) + camera_info (常驻传感层发布),
     # 静态 TF 由 airsim_camera 广播 (base_link -> PX4/depth_cam_body/_optical),
-    # world -> base_link 动态 TF 与 /sim_clock_offset 时钟基准由 airsim_odom 提供
+    # world -> base_link 动态 TF 与 /sim_clock_offset 时钟基准由常驻传感层的
+    # airsim_odom 提供
     lensson4_depth_image_proc_node = launch_ros.actions.Node(
             package='depth_image_proc',
             executable='point_cloud_xyz_node',
@@ -79,31 +69,7 @@ def generate_launch_description():
             ]
     )
 
-	# 启动自研 AirSim 直连传感节点 (统一话题: /airsim/cam/... /airsim/odom):
-    # 深度相机 (image_type=1 DepthPlanar, 附 camera_info + 安装静态 TF) 与
-    # 真值里程计 (TF world->base_link + 各传感节点共享时钟基准, 必须启动,
-    # 否则相机时间轴自校准漂移且 octomap 缺 TF 无法落图)
-    airsim_camera_node = launch_ros.actions.Node(
-            package='flylab_flight',
-            executable='airsim_camera',
-            name='airsim_camera_depth',
-            output='screen',
-            condition=IfCondition(LaunchConfiguration('sensors')),
-            parameters=[{'camera_names': 'depth_cam', 'image_type': 1}],
-    )
-    airsim_odom_node = launch_ros.actions.Node(
-            package='flylab_flight',
-            executable='airsim_odom',
-            name='airsim_odom',
-            output='screen',
-            condition=IfCondition(LaunchConfiguration('sensors')),
-            parameters=[{'odom_period_ms': 10}],
-    )
-
     ld = LaunchDescription()
-    ld.add_action(declare_sensors)
-    ld.add_action(airsim_camera_node)
-    ld.add_action(airsim_odom_node)
     ld.add_action(lensson4_depth_image_proc_node)
     ld.add_action(lensson4_octomap_server_node)
     ld.add_action(lensson4_rviz_node)

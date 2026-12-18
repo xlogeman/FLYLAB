@@ -1,22 +1,15 @@
 import os
 import launch_ros.actions
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
-from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration
 from ament_index_python.packages import get_package_share_directory
 
-# sensors:=true (默认) 时随链路启动内置传感节点; 地面站常驻传感层
-# (sensors.launch.py) 已在发布同一批话题, 故经地面站启动时注入
-# sensors:=false 避免双实例重复发布
+# 依赖: 传感数据 (/airsim/cam/{left,right}_cam/image_raw + /airsim/imu/data
+# + world->base_link TF) 由常驻传感层 sensors.launch.py 提供 (地面站自动
+# 拉起; 命令行须先手动启动, 本 launch 不再内置传感节点)
 
 
 def generate_launch_description():
     pkg_share = get_package_share_directory('flylab_flight')
-
-    declare_sensors = DeclareLaunchArgument(
-            'sensors', default_value='true',
-            description='是否启动内置传感节点 (地面站托管传感层时传 false)')
 
     # RVIZ2显示配置
     orb_slam3_rviz_path = os.path.join(pkg_share, 'rviz/orb_slam3/orb_slam3.rviz')
@@ -26,35 +19,6 @@ def generate_launch_description():
         name='rviz2',
         arguments=['-d', orb_slam3_rviz_path],
         output='screen'
-    )
-
-    # AirSim 直连传感器节点 (可插拔): 双目灰度相机 + FLU IMU + 真值里程计,
-    # 供 ORB-SLAM3 使用。airsim_odom 必须启动: 发布 world->base_link TF
-    # (RViz Fixed Frame=world 依赖此 frame, 缺失则全部显示无法变换),
-    # 并广播 /sim_clock_offset 统一相机/IMU 时间轴 (视觉惯性同步前提)
-    airsim_camera = launch_ros.actions.Node(
-        package='flylab_flight',
-        executable='airsim_camera',
-        name='airsim_camera_stereo',
-        output='screen',
-        condition=IfCondition(LaunchConfiguration('sensors')),
-        parameters=[{'camera_names': 'left_cam,right_cam', 'grayscale': True}]
-    )
-    airsim_imu = launch_ros.actions.Node(
-        package='flylab_flight',
-        executable='airsim_imu',
-        name='airsim_imu',
-        output='screen',
-        condition=IfCondition(LaunchConfiguration('sensors')),
-        parameters=[{'period_ms': 5}]
-    )
-    airsim_odom = launch_ros.actions.Node(
-        package='flylab_flight',
-        executable='airsim_odom',
-        name='airsim_odom',
-        output='screen',
-        condition=IfCondition(LaunchConfiguration('sensors')),
-        parameters=[{'odom_period_ms': 10}]
     )
 
     # 启动 ORB SLAM3 双目+IMU
@@ -80,10 +44,6 @@ def generate_launch_description():
 
     # Create the launch description and populate
     ld = LaunchDescription()
-    ld.add_action(declare_sensors)
-    ld.add_action(airsim_camera)
-    ld.add_action(airsim_imu)
-    ld.add_action(airsim_odom)
     ld.add_action(orb_slam3_rviz_node)
     ld.add_action(orbslam3_node)
     return ld

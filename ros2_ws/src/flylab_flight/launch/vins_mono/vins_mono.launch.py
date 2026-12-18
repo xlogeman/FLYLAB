@@ -1,27 +1,15 @@
 import os
-import launch
 import launch_ros.actions
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
-from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from ament_index_python.packages import get_package_share_directory
 
-# VINS 单目链路: 传感输入统一走 flylab_flight 自研节点
-# (/airsim/cam/left_cam/image_raw + /airsim/imu/data + /airsim/gps),
-# 不再依赖官方 airsim_ros_pkgs wrapper
-#
-# sensors:=true (默认) 时随链路启动内置传感节点; 地面站常驻传感层
-# (sensors.launch.py) 已在发布同一批话题, 故经地面站启动时注入
-# sensors:=false 避免双实例重复发布
+# VINS 单目链路: 传感输入 (/airsim/cam/left_cam/image_raw + /airsim/imu/data
+# + /airsim/gps) 由常驻传感层 sensors.launch.py 提供 (地面站自动拉起; 命令行
+# 须先手动启动, 本 launch 不再内置传感节点), 不依赖官方 airsim_ros_pkgs wrapper
 
 def generate_launch_description():
     pkg_share = get_package_share_directory('flylab_flight')
-
-    declare_sensors = DeclareLaunchArgument(
-            'sensors', default_value='true',
-            description='是否启动内置传感节点 (地面站托管传感层时传 false)')
 
     # RVIZ2显示配置
     vins_mono_rviz_path = os.path.join(pkg_share, 'rviz/vins_mono/vins_mono.rviz')
@@ -32,34 +20,7 @@ def generate_launch_description():
             arguments=['-d', vins_mono_rviz_path]
     )
 
-    # 自研 AirSim 直连传感节点 (统一话题): 左相机 (Scene) / IMU (FLU 200Hz) /
-    # 低频导航 (GPS 50Hz, 供 global_fusion GPS 融合)
-    airsim_camera_node = launch_ros.actions.Node(
-            package='flylab_flight',
-            executable='airsim_camera',
-            name='airsim_camera_mono',
-            output='screen',
-            condition=IfCondition(LaunchConfiguration('sensors')),
-            parameters=[{'camera_names': 'left_cam', 'image_type': 0}],
-    )
-    airsim_imu_node = launch_ros.actions.Node(
-            package='flylab_flight',
-            executable='airsim_imu',
-            name='airsim_imu',
-            output='screen',
-            condition=IfCondition(LaunchConfiguration('sensors')),
-            parameters=[{'period_ms': 5}],
-    )
-    airsim_nav_node = launch_ros.actions.Node(
-            package='flylab_flight',
-            executable='airsim_nav',
-            name='airsim_nav',
-            output='screen',
-            condition=IfCondition(LaunchConfiguration('sensors')),
-            parameters=[{'period_ms': 20}],
-    )
-
-    # GPS 降频 (自研 airsim_nav 50Hz → 5Hz, VINS global_fusion 按低频消费)
+    # GPS 降频 (常驻传感层 airsim_nav 50Hz → 5Hz, VINS global_fusion 按低频消费)
     gps_throttle_node = launch_ros.actions.Node(
             package='topic_tools',
             executable='throttle',
@@ -141,10 +102,6 @@ def generate_launch_description():
     ld = LaunchDescription()
 
     # Create the launch description and populate
-    ld.add_action(declare_sensors)
-    ld.add_action(airsim_camera_node)
-    ld.add_action(airsim_imu_node)
-    ld.add_action(airsim_nav_node)
     ld.add_action(gps_throttle_node)
     ld.add_action(static_tf_map_to_world)
     ld.add_action(vins_mono_rviz_node)
