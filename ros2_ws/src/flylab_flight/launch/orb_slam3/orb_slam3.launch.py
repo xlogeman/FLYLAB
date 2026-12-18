@@ -17,7 +17,10 @@ def generate_launch_description():
         output='screen'
     )
 
-    # AirSim 直连传感器节点 (可插拔): 双目灰度相机 + FLU IMU, 供 ORB-SLAM3 使用
+    # AirSim 直连传感器节点 (可插拔): 双目灰度相机 + FLU IMU + 真值里程计,
+    # 供 ORB-SLAM3 使用。airsim_odom 必须启动: 发布 world->base_link TF
+    # (RViz Fixed Frame=world 依赖此 frame, 缺失则全部显示无法变换),
+    # 并广播 /sim_clock_offset 统一相机/IMU 时间轴 (视觉惯性同步前提)
     airsim_camera = launch_ros.actions.Node(
         package='flylab_flight',
         executable='airsim_camera',
@@ -31,6 +34,13 @@ def generate_launch_description():
         name='airsim_imu',
         output='screen',
         parameters=[{'period_ms': 5}]
+    )
+    airsim_odom = launch_ros.actions.Node(
+        package='flylab_flight',
+        executable='airsim_odom',
+        name='airsim_odom',
+        output='screen',
+        parameters=[{'odom_period_ms': 10}]
     )
 
     # 启动 ORB SLAM3 双目+IMU
@@ -57,6 +67,7 @@ def generate_launch_description():
     ld = LaunchDescription()
     ld.add_action(airsim_camera)
     ld.add_action(airsim_imu)
+    ld.add_action(airsim_odom)
     ld.add_action(orb_slam3_rviz_node)
     ld.add_action(orbslam3_node)
     return ld
