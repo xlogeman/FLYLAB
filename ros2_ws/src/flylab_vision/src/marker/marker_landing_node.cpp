@@ -32,6 +32,10 @@
 /// 面积最大层即可, 无需目标锁定; 遮挡时关键点跟踪接管位姿。
 /// 执行层经 px4_offboard_client (link:=mavros|uxrce 选链路)。
 ///
+/// 分层: 检测器适配与两条降落伺服控制律已下沉 flylab_control
+/// (marker/landing_detector.hpp 与 marker/landing_control_law.hpp),
+/// 本节点只保留 状态机/参数装配/ROS 接口/面板输出。
+///
 /// 话题: 图像 /flylab/display/image_raw (地面站转发帧, 需俯视看到码);
 ///       云台 /flylab/gimbal_state (相机相对机体姿态, 必需, 断流则悬停等待);
 ///       云台指令 /flylab/gimbal_cmd ([yaw_rate, pitch_rate] °/s, 地面站软云台);
@@ -66,6 +70,8 @@
 
 #include "marker/aruco_detector.hpp"
 #include "marker/fractal_detector.hpp"
+#include "marker/landing_control_law.hpp"
+#include "marker/landing_detector.hpp"
 #include "marker/landing_math.hpp"
 #include "marker/marker_link.hpp"
 #include "marker/target_selector.hpp"
@@ -92,30 +98,80 @@ constexpr const char kStatusLanding[] = "landing";       // 已切 AUTO.LAND
 constexpr const char kStatusLanded[] = "landed";         // 降落成功 (飞机上锁)
 constexpr const char kStatusIdle[] = "idle";             // 流程结束/取消/中止
 constexpr double kStartPendingTimeout = 15.0;  // 挂起的 landing_start 等待飞控状态的最长时间 (s)
-
-// AttitudeNED -> 四元数消息 (quat_rot 的输入约定: R(q)·v)
-geometry_msgs::msg::Quaternion quat_from(const Px4OffboardClientBase::AttitudeNED & a)
-{
-  geometry_msgs::msg::Quaternion q;
-  q.w = a.w; q.x = a.x; q.y = a.y; q.z = a.z;
-  return q;
 }
 
-// 四元数共轭 (单位四元数的逆: R(q*)·v = R(q)^T·v, 反向旋转)
-geometry_msgs::msg::Quaternion quat_conj(const geometry_msgs::msg::Quaternion & q)
+/// 检测器适配器: aruco / fractal 双模统一到 LandingDetectorBase 接口
+/// (模式分支收敛在此, 降落节点不再散播 fractal_mode_ 判断)
+class LandingDetectorAdapter : public LandingDetectorBase
 {
-  geometry_msgs::msg::Quaternion r;
-  r.w = q.w; r.x = -q.x; r.y = -q.y; r.z = -q.z;
-  return r;
-}
+public:
+  LandingDetectorAdapter(
+    bool fractal_mode, const DetectorConfig & aruco_cfg,
+    const FractalDetectorConfig & fractal_cfg)
+  : fractal_mode_(fractal_mode)
+  {
+    if (fractal_mode_) {
+      fractal_det_ = std::make_unique<FractalDetector>(fractal_cfg);
+    } else {
+      aruco_det_ = std::make_unique<ArucoDetector>(aruco_cfg);
+    }
+  }
 
-double point3_dist(const cv::Point3d & a, const cv::Point3d & b)
-{
-  const cv::Point3d d = a - b;
-  return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-}
+  bool isFractal() const {return fractal_mode_;}
 
-}  // namespace
+  std::vector<Detection> detect(const cv::Mat & bgr) override
+  {
+    return fractal_mode_ ? fractal_det_->detect(bgr) : aruco_det_->detect(bgr);
+  }
+
+  bool calibrated() const override
+  {
+    return fractal_mode_ ? fractal_det_->calibrated() : aruco_det_->calibrated();
+  }
+
+  double fx() const override
+  {
+    return fractal_mode_ ? fractal_det_->fx() : aruco_det_->fx();
+  }
+
+  void set_marker_length(double length_m) override
+  {
+    if (fractal_mode_) {
+      fractal_det_->set_marker_length(length_m);
+    } else {
+      aruco_det_->set_marker_length(length_m);
+    }
+  }
+
+  void set_fov(double fov_deg) override
+  {
+    if (fractal_mode_) {
+      fractal_det_->set_fov(fov_deg);
+    } else {
+      aruco_det_->set_fov(fov_deg);
+    }
+  }
+
+  /// 运行中换 ArUco 字典 (仅 aruco 模式; 未知名字抛 std::invalid_argument,
+  /// 调用方须自行处理, 保持原字典不变)
+  void applyDictionary(const std::string & name)
+  {
+    aruco_det_->set_dictionary(name);
+  }
+
+  /// 运行中换分形配置 (仅 fractal 模式; 非法配置抛 std::runtime_error)
+  void applyFractalConfig(const std::string & name)
+  {
+    FractalDetectorConfig cfg = fractal_det_->config();
+    cfg.config_name = name;
+    fractal_det_ = std::make_unique<FractalDetector>(cfg);
+  }
+
+private:
+  bool fractal_mode_;
+  std::unique_ptr<ArucoDetector> aruco_det_;
+  std::unique_ptr<FractalDetector> fractal_det_;
+};
 
 class ArucoLandingNode : public rclcpp::Node
 {
@@ -123,7 +179,7 @@ public:
   ArucoLandingNode()
   : Node("marker_landing_node")
   {
-    // ---------- 参数 ----------
+    // ---------- 参数: 话题 ----------
     const auto image_topic = declare_parameter<std::string>(
       "image_topic", topics::DISPLAY_IMAGE_TOPIC);
     const auto cmd_topic = declare_parameter<std::string>("cmd_topic", topics::CMD_TOPIC);
@@ -158,37 +214,28 @@ public:
       declare_parameter<std::string>("gimbal_topic", topics::GIMBAL_STATE_TOPIC);
     gimbal_timeout_sec_ = declare_parameter<double>("gimbal_timeout_sec", 0.5);
 
-    target_id_ = declare_parameter<int>("target_id", 41);        // 指定精准落点码 ID, 不可见时回退最大码;
-                                                                 // -1 = 任一 (取画面里最大的并锁定)
-    target_fallback_ = declare_parameter<bool>("target_fallback", true);  // 指定 ID 不可见时回退画面最大码
-    land_cx_ = declare_parameter<double>("land_cx", 0.5);        // 期望对中的画面位置 (归一化)
-    land_cy_ = declare_parameter<double>("land_cy", 0.5);
-    vel_gain_ = declare_parameter<double>("vel_gain", 1.0);      // 水平对齐 P 增益
-    max_h_vel_ = declare_parameter<double>("max_h_vel", 1.2);    // 水平速度限幅 (m/s)
-    align_ref_alt_ = declare_parameter<double>("align_ref_alt", 2.5);    // 高度增益缩放基准高度 (m, 0=禁用)
-    max_height_scale_ = declare_parameter<double>("max_height_scale", 3.0);   // 高度缩放上限
-    align_gate_width_ = declare_parameter<double>("align_gate_width", 0.15);  // 对齐门控斜坡宽度 (归一化误差): 对齐误差超出 align_tol 后下降线性衰减到 0
-    const double yaw_gate_width = declare_parameter<double>("yaw_gate_width", 15.0);  // 航向门控斜坡宽度 (度): 云台/跟随偏差超出 yaw_tol 后下降线性衰减到 0
-    floor_alt_ = declare_parameter<double>("floor_alt", 1.0);                 // 近地高度下限 (m): 低于此高度且航向未锁定时停降; 0=禁用
-    descend_close_ = declare_parameter<double>("descend_close", 0.3);    // 面积大(近)时下降速度 (正值=向下, m/s)
-    descend_far_ = declare_parameter<double>("descend_far", 0.5);        // 面积小(远)时下降速度 (正值=向下, m/s)
-    area_s_thresh_ = declare_parameter<double>("area_s_thresh", 0.85);   // 速度调度分段点
-    align_tol_ = declare_parameter<double>("align_tol", 0.06);   // 对齐容差 (归一化画面)
+    // ---------- 参数: 状态机层 (伺服参数装配进控制律) ----------
+    const int target_id = declare_parameter<int>("target_id", 41);  // 指定精准落点码 ID;
+                                                                    // -1 = 任一 (取画面里最大的并锁定)
+    const bool target_fallback =
+      declare_parameter<bool>("target_fallback", true);  // 指定 ID 不可见时回退画面最大码
+    const double reacquire_sec =
+      declare_parameter<double>("reacquire_sec", 0.5);  // 锁定 ID 持续丢失多久后重新选目标
     land_area_thresh_ = declare_parameter<double>("land_area_thresh", 0.12);
     vertical_threshold_deg_ =
       declare_parameter<double>("vertical_threshold_deg", 15.0);  // 降落趋势角门限
     min_landing_frames_ = declare_parameter<int>("min_landing_frames", 4);
-    angle_window_min_ = declare_parameter<int>("angle_window_min", 5);
-    angle_window_max_ = declare_parameter<int>("angle_window_max", 50);
+    const int angle_window_min = declare_parameter<int>("angle_window_min", 5);
+    const int angle_window_max = declare_parameter<int>("angle_window_max", 50);
     lost_timeout_sec_ = declare_parameter<double>("lost_timeout_sec", 8.0);
-    reacquire_sec_ = declare_parameter<double>("reacquire_sec", 0.5);  // 锁定 ID 持续丢失多久后重新选目标
     offboard_warmup_sec_ = declare_parameter<double>("offboard_warmup_sec", 1.0);
     offboard_retry_sec_ = declare_parameter<double>("offboard_retry_sec", 10.0);
-    control_hz_ = declare_parameter<double>("control_hz", 20.0);
+    const double control_hz = declare_parameter<double>("control_hz", 20.0);
+    floor_alt_ = declare_parameter<double>("floor_alt", 1.0);  // 近地高度下限 (m):
+                                                               // 低于此高度且航向未锁定时停降; 0=禁用
 
     // 降落模式: image = 图像空间伺服 (默认, 不依赖 3D 位姿);
-    // pose3d = 3D 位姿闭环 (位姿尺度可信时): tvec 经云台姿态旋到机体系,
-    // 按米级水平误差 P 对中 + 下降速度随离码高度调度, 触发条件换米级
+    // pose3d = 3D 位姿闭环 (位姿尺度可信时)
     const auto landing_mode = declare_parameter<std::string>("landing_mode", "image");
     pose3d_mode_ = landing_mode == "pose3d";
     if (!pose3d_mode_ && landing_mode != "image") {
@@ -197,25 +244,6 @@ public:
         landing_mode.c_str());
       throw std::invalid_argument("landing_mode must be image or pose3d");
     }
-    // pose3d 模式参数 (image 模式忽略):
-    // 水平增益 1/s —— 速度 = 增益 × 米级偏移, 增益即误差收敛时间常数的倒数
-    pose_h_gain_ = declare_parameter<double>("pose_h_gain", 0.8);
-    // 下降速度 = 增益 × 离码高度, 夹在 [min, max] 内再乘对齐/航向门控
-    pose_descend_gain_ = declare_parameter<double>("pose_descend_gain", 0.15);
-    pose_descend_max_ = declare_parameter<double>("pose_descend_max", 1.0);
-    pose_descend_min_ = declare_parameter<double>("pose_descend_min", 0.2);
-    pose_align_tol_ = declare_parameter<double>("pose_align_tol", 0.20);  // 水平对齐容差 (m)
-    pose_gate_width_ = declare_parameter<double>("pose_gate_width", 0.50);  // 对齐门控斜坡宽度 (m)
-    pose_land_alt_ = declare_parameter<double>("pose_land_alt", 1.5);  // 切 AUTO.LAND 的离码高度 (m)
-    // 落点估计滤波 (NED 世界系): 码固定于世界, EMA 低通压 IPPE 深度噪声;
-    // 单帧跳变超过野值门限 (IPPE 歧义/角点失败) 直接剔除保旧值
-    pose_filter_alpha_ = declare_parameter<double>("pose_filter_alpha", 0.25);
-    pose_outlier_m_ = declare_parameter<double>("pose_outlier_m", 1.5);
-    // 云台支点相对机体中心的安装偏置 (机体系 FRD, 米): pose3d 模式把码偏移
-    // 平移到机体中心; 支点在旋转中心时全 0 (AirSim 云台默认在机体原点)
-    cam_offset_fwd_ = declare_parameter<double>("cam_offset_fwd", 0.0);
-    cam_offset_right_ = declare_parameter<double>("cam_offset_right", 0.0);
-    cam_offset_down_ = declare_parameter<double>("cam_offset_down", 0.0);
 
     // 降落朝向对齐 (全程并行, 不等水平对齐): 云台对准码 0° 方向 + 偏置,
     // 机头经跟随通道同步追随云台; 云台对准且机头跟上连续 N 帧锁定航向
@@ -227,6 +255,9 @@ public:
     yaw_rate_max_deg_ = declare_parameter<double>("yaw_rate_max_deg", 30.0);
     const int min_yaw_frames = declare_parameter<int>("min_yaw_frames", 5);
     const double yaw_timeout_sec = declare_parameter<double>("yaw_timeout_sec", 30.0);
+    const double yaw_gate_width =
+      declare_parameter<double>("yaw_gate_width", 15.0);  // 航向门控斜坡宽度 (度):
+                                                          // 云台/跟随偏差超出 yaw_tol 后下降线性衰减到 0
     const auto yaw_offset_topic = declare_parameter<std::string>(
       "yaw_offset_topic", topics::LANDING_YAW_OFFSET_TOPIC);
 
@@ -250,37 +281,110 @@ public:
     const auto follow_err_topic = declare_parameter<std::string>(
       "follow_err_topic", topics::GIMBAL_YAW_ERR_TOPIC);
 
+    // ---------- 降落伺服控制律 (逻辑拆分, 参数在此装配) ----------
+    // 两模式输出同一组量 (landing_control_law.hpp), 触发条件/门控合成/面板
+    // 无感差异; image 模式参数:
+    const double land_cx = declare_parameter<double>("land_cx", 0.5);   // 期望对中的画面位置 (归一化)
+    const double land_cy = declare_parameter<double>("land_cy", 0.5);
+    const double vel_gain = declare_parameter<double>("vel_gain", 1.0); // 水平对齐 P 增益
+    const double max_h_vel =
+      declare_parameter<double>("max_h_vel", 1.2);    // 水平速度限幅 (m/s)
+    const double align_ref_alt =
+      declare_parameter<double>("align_ref_alt", 2.5);    // 高度增益缩放基准高度 (m, 0=禁用)
+    const double max_height_scale =
+      declare_parameter<double>("max_height_scale", 3.0);   // 高度缩放上限
+    const double align_tol = declare_parameter<double>("align_tol", 0.06);  // 对齐容差 (归一化画面)
+    const double align_gate_width =
+      declare_parameter<double>("align_gate_width", 0.15);  // 对齐门控斜坡宽度 (归一化误差):
+                                                            // 对齐误差超出 align_tol 后下降线性衰减到 0
+    const double descend_close =
+      declare_parameter<double>("descend_close", 0.3);    // 面积大(近)时下降速度 (正值=向下, m/s)
+    const double descend_far =
+      declare_parameter<double>("descend_far", 0.5);    // 面积小(远)时下降速度 (正值=向下, m/s)
+    const double area_s_thresh =
+      declare_parameter<double>("area_s_thresh", 0.85);   // 速度调度分段点
+
+    ImageLandingServo::Params ip;
+    ip.land_cx = land_cx;
+    ip.land_cy = land_cy;
+    ip.vel_gain = vel_gain;
+    ip.max_h_vel = max_h_vel;
+    ip.align_ref_alt = align_ref_alt;
+    ip.max_height_scale = max_height_scale;
+    ip.align_tol = align_tol;
+    ip.gate_width = align_gate_width;
+    ip.descend_close = descend_close;
+    ip.descend_far = descend_far;
+    ip.area_s_thresh = area_s_thresh;
+    img_law_ = std::make_unique<ImageLandingServo>(ip);
+
+    // pose3d 模式参数 (image 模式忽略):
+    // 水平增益 1/s —— 速度 = 增益 × 米级偏移, 增益即误差收敛时间常数的倒数
+    const double pose_h_gain = declare_parameter<double>("pose_h_gain", 0.8);
+    // 下降速度 = 增益 × 离码高度, 夹在 [min, max] 内再乘对齐/航向门控
+    const double pose_descend_gain = declare_parameter<double>("pose_descend_gain", 0.15);
+    const double pose_descend_max = declare_parameter<double>("pose_descend_max", 1.0);
+    const double pose_descend_min = declare_parameter<double>("pose_descend_min", 0.2);
+    const double pose_align_tol =
+      declare_parameter<double>("pose_align_tol", 0.20);  // 水平对齐容差 (m)
+    const double pose_gate_width =
+      declare_parameter<double>("pose_gate_width", 0.50);  // 对齐门控斜坡宽度 (m)
+    const double pose_land_alt =
+      declare_parameter<double>("pose_land_alt", 1.5);  // 切 AUTO.LAND 的离码高度 (m)
+    // 落点估计滤波 (NED 世界系): 码固定于世界, EMA 低通压 IPPE 深度噪声;
+    // 单帧跳变超过野值门限 (IPPE 歧义/角点失败) 直接剔除保旧值
+    const double pose_filter_alpha = declare_parameter<double>("pose_filter_alpha", 0.25);
+    const double pose_outlier_m = declare_parameter<double>("pose_outlier_m", 1.5);
+    // 云台支点相对机体中心的安装偏置 (机体系 FRD, 米): pose3d 模式把码偏移
+    // 平移到机体中心; 支点在旋转中心时全 0 (AirSim 云台默认在机体原点)
+    const double cam_offset_fwd = declare_parameter<double>("cam_offset_fwd", 0.0);
+    const double cam_offset_right = declare_parameter<double>("cam_offset_right", 0.0);
+    const double cam_offset_down = declare_parameter<double>("cam_offset_down", 0.0);
+
+    Pose3dLandingServo::Params pp;
+    pp.max_h_vel = max_h_vel;
+    pp.h_gain = pose_h_gain;
+    pp.descend_gain = pose_descend_gain;
+    pp.descend_max = pose_descend_max;
+    pp.descend_min = pose_descend_min;
+    pp.align_tol = pose_align_tol;
+    pp.gate_width = pose_gate_width;
+    pp.land_alt = pose_land_alt;
+    pp.filter_alpha = pose_filter_alpha;
+    pp.outlier_m = pose_outlier_m;
+    pp.cam_offset_fwd = cam_offset_fwd;
+    pp.cam_offset_right = cam_offset_right;
+    pp.cam_offset_down = cam_offset_down;
+    pose_law_ = std::make_unique<Pose3dLandingServo>(get_logger(), get_clock(), pp);
+
     // ---------- 目标选择 / 朝向对齐 / 趋势角子系统 (逻辑拆分, 参数在此装配) ----------
     // 逻辑见 flylab_control 的 include/marker/target_selector.hpp 与 yaw_aligner.hpp
     selector_ = std::make_unique<TargetSelector>(get_logger(),
-      TargetSelector::Params{target_id_, target_fallback_, reacquire_sec_});
+      TargetSelector::Params{target_id, target_fallback, reacquire_sec});
     yaw_aligner_ = std::make_unique<YawAligner>(get_logger(), get_clock(),
       YawAligner::Params{yaw_align_, yaw_offset_deg_, yaw_tol_deg, yaw_gain,
         yaw_rate_max_deg_, min_yaw_frames, yaw_timeout_sec, follow_kp,
         follow_tol_deg, follow_rate_max_deg, yaw_gate_width});
-    trend_est_.setWindow(angle_window_min_, angle_window_max_);
+    trend_est_.setWindow(angle_window_min, angle_window_max);
 
-    DetectorConfig cfg;
-    cfg.dict_name = dict_name;
-    cfg.marker_length = marker_length;
-    cfg.fov_deg = fov_deg;
+    // ---------- 检测器 (aruco/fractal 双模, 分支收敛在适配器) ----------
+    DetectorConfig acfg;
+    acfg.dict_name = dict_name;
+    acfg.marker_length = marker_length;
+    acfg.fov_deg = fov_deg;
     if (!calib_path.empty()) {
-      load_calib(calib_path, cfg.K, cfg.D);
+      load_calib(calib_path, acfg.K, acfg.D);
     }
-    if (fractal_mode_) {
-      // 分形检测器: 输出复用 Detection, 各层同心同姿, 位姿为全码一份
-      FractalDetectorConfig fcfg;
-      fcfg.config_name = fractal_config;
-      fcfg.marker_length = marker_length;
-      fcfg.fov_deg = fov_deg;
-      if (!cfg.K.empty()) {
-        fcfg.K = cfg.K;
-        fcfg.D = cfg.D;
-      }
-      fractal_det_ = std::make_unique<FractalDetector>(fcfg);
-    } else {
-      detector_ = std::make_unique<ArucoDetector>(cfg);
+    // 分形检测器: 输出复用 Detection, 各层同心同姿, 位姿为全码一份
+    FractalDetectorConfig fcfg;
+    fcfg.config_name = fractal_config;
+    fcfg.marker_length = marker_length;
+    fcfg.fov_deg = fov_deg;
+    if (!acfg.K.empty()) {
+      fcfg.K = acfg.K;
+      fcfg.D = acfg.D;
     }
+    det_ = std::make_unique<LandingDetectorAdapter>(fractal_mode_, acfg, fcfg);
 
     // ---------- PX4 执行层 (复用组件: 通信/诊断/接管时序全在里面, 链路按 link 参数选择) ----------
     // 套 CbfOffboardClient 装饰器: 速度指令统一过 CBF 防碰撞偏转 (开关经
@@ -326,20 +430,20 @@ public:
     // 不受影响; FOV 未标定时实时跟随 (已标定拒跟)
     sync_ = std::make_unique<MarkerParamSync>(*this,
       MarkerParamSync::Hooks{
-        [this](double v) {detSetMarkerLength(v); return true;},
+        [this](double v) {det_->set_marker_length(v); return true;},
         [this](double v) {
-          if (detCalibrated()) {
+          if (det_->calibrated()) {
             return false;   // 已标定 (真实内参) 不跟随
           }
-          detSetFov(v);
+          det_->set_fov(v);
           return true;
         },
         [this](const std::string & name) {
-          if (fractal_mode_) {
+          if (det_->isFractal()) {
             return false;   // fractal 模式不吃 ArUco 字典 (配置走分形通道)
           }
           try {
-            detector_->set_dictionary(name);
+            det_->applyDictionary(name);
           } catch (const std::exception & e) {
             RCLCPP_WARN(
               get_logger(), "忽略无效字典 '%s': %s", name.c_str(), e.what());
@@ -352,13 +456,11 @@ public:
           return true;
         },
         [this](const std::string & name) {
-          if (!fractal_mode_) {
+          if (!det_->isFractal()) {
             return false;   // 非 fractal 模式忽略 (配置下拉只对 fractal 显示)
           }
-          FractalDetectorConfig cfg = fractal_det_->config();
-          cfg.config_name = name;
           try {
-            fractal_det_ = std::make_unique<FractalDetector>(cfg);
+            det_->applyFractalConfig(name);
           } catch (const std::exception & e) {
             RCLCPP_WARN(
               get_logger(), "忽略无效分形配置 '%s': %s",
@@ -407,13 +509,13 @@ public:
 
     // ---------- 控制主循环 (固定频率, 不随图像帧率波动) ----------
     control_timer_ = create_wall_timer(
-      std::chrono::duration<double>(1.0 / control_hz_), [this]() {tick();});
+      std::chrono::duration<double>(1.0 / control_hz), [this]() {tick();});
     last_tick_ = now();
 
     RCLCPP_INFO(
       get_logger(),
       "ArUco 降落节点就绪 (三态状态机, 检测器=%s, 模式=%s): 等待 %s 指令; 图像 %s; PX4 链路=%s (需已解锁升空的飞机)",
-      fractal_mode_ ? "fractal" : "aruco",
+      det_->isFractal() ? "fractal" : "aruco",
       pose3d_mode_ ? "pose3d" : "image",
       kCmdStart, image_topic.c_str(), link_.c_str());
   }
@@ -468,8 +570,7 @@ private:
     ever_offboard_ = false;
     selector_->reset();        // 重新进入降落流程重新选目标
     yaw_aligner_->reset();    // 航向重新对齐
-    marker_ned_valid_ = false;  // 落点估计滤波复位 (重新捕获)
-    marker_ned_id_ = -1;
+    pose_law_->reset();       // 落点估计滤波复位 (重新捕获)
     follow_->reset_request();     // 跟随请求复位 (上次运行若遗留, 地面站心跳超时自退)
     trend_est_.reset();
     last_mode_cmd_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
@@ -539,75 +640,6 @@ private:
     return true;
   }
 
-  /// 码的实际物理宽度 (米) —— 换算见 marker_link.hpp physical_width
-  /// (fx 与检测器同源: 有标定用标定 K, 否则按当前同步 FOV 估算)
-  double physicalWidth(const Detection & d) const
-  {
-    return physical_width(
-      img_w_, detCalibrated(), detFx(), sync_->fov_deg(), d);
-  }
-
-  // ---------------- 检测器分支 (detector 参数: aruco / fractal 双模) ----------------
-  bool detCalibrated() const
-  {
-    return fractal_mode_ ? fractal_det_->calibrated() : detector_->calibrated();
-  }
-  double detFx() const
-  {
-    return fractal_mode_ ? fractal_det_->fx() : detector_->fx();
-  }
-  void detSetMarkerLength(double length_m)
-  {
-    if (fractal_mode_) {
-      fractal_det_->set_marker_length(length_m);
-    } else {
-      detector_->set_marker_length(length_m);
-    }
-  }
-  void detSetFov(double fov_deg)
-  {
-    if (fractal_mode_) {
-      fractal_det_->set_fov(fov_deg);
-    } else {
-      detector_->set_fov(fov_deg);
-    }
-  }
-
-  /// fractal 目标选取 (纯函数, 每帧/每拍调用): 各层同心同姿, 每帧取画面
-  /// 面积最大层 —— 层级随距离切换 (近了外层出画换内层) 无水平/朝向跳变;
-  /// Case2 关键点跟踪的虚拟框 (kp_tracked, 唯一) 优先 —— 无层轮廓时它带着
-  /// 连续位姿。返回 nullptr = 本帧无码
-  const Detection * pickTargetFractal() const
-  {
-    const Detection * kp = nullptr;
-    const Detection * best = nullptr;
-    double best_area = -1.0;
-    for (const auto & d : detections_) {
-      if (d.kp_tracked) {
-        kp = &d;
-        continue;
-      }
-      const double a = d.bbox_wh.x * d.bbox_wh.y;
-      if (a > best_area) {
-        best_area = a;
-        best = &d;
-      }
-    }
-    return kp != nullptr ? kp : best;
-  }
-
-  /// 码 0° 方向 (OpenCV 角点 c0→c1, 即码图案 x 轴) 在机体系的方位角
-  /// (度, 右正): 图像内平面方向 (0, dx, dy) 经云台姿态旋到机体系取水平
-  /// 方位 —— 与水平对齐同一姿态链, 不假设相机垂直向下。
-  /// 须在 gimbalFresh() 成立时调用 (tickTracking 已保证)
-  double markerYawDeg(const Detection & d) const
-  {
-    const double dx = d.corners[1].x - d.corners[0].x;
-    const double dy = d.corners[1].y - d.corners[0].y;
-    const cv::Point3d b = quat_rot(cam_ori_, 0.0, dx, dy);
-    return std::atan2(b.y, b.x) * 180.0 / M_PI;
-  }
-
   /// 算法云台通道: 偏航角速率指令 (°/s, 右正, 限幅), 俯仰恒 0 不动。
   /// 地面站侧速率为持续语义 (置 0 才停): 值变化即发布; 跟随开启期间零值
   /// 也按 0.5s 保活重发 (兼作 follow 心跳, 断流超时地面站自动退反卷);
@@ -651,13 +683,13 @@ private:
     }
     image_area_ = static_cast<double>(bgr.cols) * bgr.rows;
     img_w_ = bgr.cols;
-    detections_ = fractal_mode_ ? fractal_det_->detect(bgr) : detector_->detect(bgr);
+    detections_ = det_->detect(bgr);
     // 跟踪码选取 (aruco = 锁定 ID 内取面积最大者; fractal = 每帧面积最大层);
     // 每帧广播 ID (无跟踪目标发 -1), 供检测节点判断是否让位
     const Detection * tracked = nullptr;
     int tracked_id = -1;
-    if (fractal_mode_) {
-      tracked = pickTargetFractal();
+    if (det_->isFractal()) {
+      tracked = pick_largest_fractal_layer(detections_);
       tracked_id = tracked != nullptr ? tracked->id : -1;
     } else {
       tracked_id = selector_->trackedId();
@@ -755,8 +787,10 @@ private:
     ever_offboard_ = true;
 
     // 阶段 2: 视觉跟踪 (已确认 offboard, 心跳随每拍 sendVelocityFRD 持续发送)
+    // 跟踪码选取 (aruco = 锁定 ID 内取面积最大者; fractal = 每帧面积最大层)
     const Detection * tgt =
-      fractal_mode_ ? pickTargetFractal() : selector_->pick(dt, detections_);
+      det_->isFractal() ? pick_largest_fractal_layer(detections_) :
+      selector_->pick(dt, detections_);
     if (tgt == nullptr) {
       handleTargetLost(dt);
       return;
@@ -789,150 +823,39 @@ private:
         gimbal_ever_ ? "此前曾收到后中断" : "未收到过, 需地面站 AirSim 相机源");
       return;
     }
-    // 光轴偏离垂直向下过远 = 云台未俯拍到位, 告警但不中断 (增益退化仍可对齐)
-    const cv::Point3d optical = quat_rot(cam_ori_, 1.0, 0.0, 0.0);
-    const double down_cos = std::fmax(-1.0, std::fmin(1.0, optical.z));
-    const double tilt_deg = std::acos(down_cos) * 180.0 / M_PI;
-    if (tilt_deg > 45.0) {
-      RCLCPP_WARN_THROTTLE(
-        get_logger(), *get_clock(), 3000,
-        "\033[33m相机光轴偏离垂直向下 %.0f°, 云台未俯拍到位, 降落几何不成立\033[0m",
-        tilt_deg);
-    }
+    warnTilt();
 
-    // 水平对齐 —— 两模式输出同一组量, 下游 (门控下降/触发/面板) 无感差异:
+    // 水平伺服 —— 两模式输出同一组量, 下游 (门控下降/触发/面板) 无感差异:
     //   align_err   image=归一化画面误差, pose3d=NED 水平误差 (m)
     //   aligned     分别对 align_tol / pose_align_tol
     //   v_fwd/right image=增益×归一化误差×(1-面积)²×高度缩放, pose3d=世界系
     //               速度指令转机体系
-    double align_err = 0.0, align_gate = 1.0, v_fwd = 0.0, v_right = 0.0;
-    double e_n = 0.0, e_e = 0.0, h_m = -1.0;  // pose3d: NED 水平误差 (北,东) 与离码高度 (米)
-    bool aligned = false;
+    LandingServoOut servo;
     if (pose3d_mode_) {
-      // 检出但位姿解算失败 (罕见): pose3d 模式无法米级闭环, 悬停等下一帧
-      if (!tgt->has_pose) {
-        px4_->sendHover();
-        RCLCPP_WARN_THROTTLE(
-          get_logger(), *get_clock(), 2000,
-          "\033[33m[3D位姿] 目标码 id=%d 位姿解算失败 (solvePnP), 悬停等待下一帧\033[0m",
-          tgt->id);
-        return;
-      }
-      // tvec (OpenCV 相机系 x右 y下 z前) 先换轴序到云台约定 (x视轴 y图右
-      // z图下, 与 gimbal_state 四元数同一约定), 经云台姿态旋到机体系 FRD,
-      // 加云台支点安装偏置 = 码相对机体中心的米级偏移 (前, 右, 下)
-      cv::Point3d p_b =
-        quat_rot(cam_ori_, tgt->tvec[2], tgt->tvec[0], tgt->tvec[1]);
-      p_b.x += cam_offset_fwd_;
-      p_b.y += cam_offset_right_;
-      p_b.z += cam_offset_down_;
-      // 世界系落点固定: 机体姿态旋到 NED + 机体位置 = 码的 NED 坐标估计。
-      // 不在机体系闭环的原因: 机体前倾 θ 时"世界正下方的码"在机体系读出
-      // h·sinθ 的虚假前向误差, 而前飞又需要前倾 —— 正反馈 (k·h≥g 即失稳,
-      // 12m 高度恰在边界); 世界系量与机体姿态解耦, 该耦合消失
       const auto att = px4_->attitudeNED();
-      if (!att.valid || !pos.xy_valid || !pos.z_valid) {
+      const auto r = pose_law_->run(
+        tgt->has_pose, tgt->tvec, cam_ori_,
+        att.valid, att.w, att.x, att.y, att.z,
+        pos.xy_valid, pos.z_valid, pos.x, pos.y, pos.z,
+        tgt->id, det_->isFractal());
+      if (r.status != Pose3dLandingServo::Status::Ready) {
         px4_->sendHover();
-        RCLCPP_WARN_THROTTLE(
-          get_logger(), *get_clock(), 2000,
-          "\033[33m[3D位姿] 机体%s数据不可用, 原地悬停等待\033[0m",
-          !att.valid ? "姿态" : "位置");
+        warnServoStall(r.status, tgt->id);
         return;
       }
-      // 目标码切换即复位滤波 (不同码落点不同); fractal 各层是同一个码,
-      // 层级切换不复位 (落点固定于世界, 滤波跨层级连续)
-      if (!fractal_mode_ && tgt->id != marker_ned_id_) {
-        marker_ned_id_ = tgt->id;
-        marker_ned_valid_ = false;
-      }
-      const geometry_msgs::msg::Quaternion aq = quat_from(att);
-      // p_b (FRD) -> NED: NED→FRD 四元数取共轭反向旋转
-      const cv::Point3d p_n = quat_rot(quat_conj(aq), p_b.x, p_b.y, p_b.z);
-      const cv::Point3d mk{pos.x + p_n.x, pos.y + p_n.y, pos.z + p_n.z};
-      // 野值剔除 + EMA 低通: 码固定于世界, 对落点估计滤波合法, 顺带压掉
-      // IPPE 深度噪声 (角点 1px ≈ 0.3m @12m); 单帧跳变超门限剔除保旧值
-      if (!marker_ned_valid_) {
-        marker_ned_ = mk;
-        marker_ned_valid_ = true;
-      } else if (point3_dist(mk, marker_ned_) <= pose_outlier_m_) {
-        marker_ned_ += pose_filter_alpha_ * (mk - marker_ned_);
-      } else {
-        RCLCPP_WARN_THROTTLE(
-          get_logger(), *get_clock(), 2000,
-          "\033[33m[3D位姿] 落点估计野值 (%.2fm 跳变) 已剔除, 保旧值\033[0m",
-          point3_dist(mk, marker_ned_));
-      }
-      // 误差与离码高度 (NED, z 下正): e 指向码
-      e_n = marker_ned_.x - pos.x;
-      e_e = marker_ned_.y - pos.y;
-      h_m = marker_ned_.z - pos.z;
-      align_err = std::hypot(e_n, e_e);
-      aligned = align_err < pose_align_tol_;
-      align_gate = std::fmin(1.0, std::fmax(0.0,
-        1.0 - (align_err - pose_align_tol_) / std::fmax(1e-3, pose_gate_width_)));
-      // 世界系速度指令 -> 机体系 FRD (NED→FRD 四元数正向旋转, 只取水平两轴;
-      // 机体俯仰/横滚不再进入误差与指令, 俯仰正反馈消失)
-      const cv::Point3d v_b =
-        quat_rot(aq, pose_h_gain_ * e_n, pose_h_gain_ * e_e, 0.0);
-      v_fwd = clampd(v_b.x, max_h_vel_);
-      v_right = clampd(v_b.y, max_h_vel_);
+      servo = r.out;
     } else {
-      const double dist_factor = (1.0 - area) * (1.0 - area);  // 距离越近增益越小, 防近距振荡
-      // 高度增益缩放: 归一化误差在高空对应更大水平距离, 按高度/基准高度放大
-      // 增益使收敛速率与高度无关; 封顶防高空过冲, 低空不放大
-      double height_scale = 1.0;
-      if (align_ref_alt_ > 0.0 && pos.z_valid) {
-        const double h = std::fmax(0.5, -pos.z);
-        height_scale = std::fmin(
-          std::fmax(h / align_ref_alt_, 1.0), max_height_scale_);
-      }
-      // 用相机姿态四元数把"图右/图下"方向 R(q)·(0,1,0)、R(q)·(0,0,1) 旋到
-      // 机体系, 垂直分量只取水平投影 —— 不假设相机垂直向下, 刚性/自稳/yaw
-      // 随动云台全适用
-      const cv::Point3d u_b = quat_rot(cam_ori_, 0.0, 1.0, 0.0);  // 图右 (机体系)
-      const cv::Point3d v_b = quat_rot(cam_ori_, 0.0, 0.0, 1.0);  // 图下 (机体系)
-      const double k = vel_gain_ * dist_factor * height_scale;
-      v_fwd = clampd(k * ((cx - land_cx_) * u_b.x + (cy - land_cy_) * v_b.x), max_h_vel_);
-      v_right = clampd(k * ((cx - land_cx_) * u_b.y + (cy - land_cy_) * v_b.y), max_h_vel_);
-      align_err = std::hypot(cx - land_cx_, cy - land_cy_);
-      aligned = align_err < align_tol_;
-      align_gate = std::fmin(1.0, std::fmax(0.0,
-        1.0 - (align_err - align_tol_) / std::fmax(1e-3, align_gate_width_)));
+      servo = img_law_->run(cx, cy, area, cam_ori_, pos.z_valid, -pos.z);
     }
 
     // 全并行耦合控制: 水平对中 / 下降 / 朝向对齐同时输出, 不再分阶段。
     // 下降速度 = 距离调度 (image=面积, pose3d=离码高度) × 对齐门控 × 航向门控,
     // 门控为线性斜坡: 误差在容差内=1, 超出容差后随误差线性衰减到 0 ——
     // 下降会放大误差, 门控自动收小停降回去对齐, 自平衡
+    const auto yaw = yawAlignStep(dt, *tgt);
 
-    // ---------------- 朝向对齐 (全程并行: 云台 → 码 0° 方向 + 偏置, 机头跟随) ----------------
-    // 状态机/滤波/锁定/门控在 YawAligner (flylab_control 的 include/marker/yaw_aligner.hpp);
-    // 这里只提供测量输入: 云台方位 = 画面上方 (0,0,-1) 经云台姿态旋到机
-    // 体系取水平方位 (与码方位同一姿态链, 不假设相机垂直向下), 码方位见
-    // markerYawDeg()。跟随请求/误差收发经 GimbalFollow 组件 (gimbal_follow.hpp)
-    const cv::Point3d up_b = quat_rot(cam_ori_, 0.0, 0.0, -1.0);
-    const double gimbal_az = std::atan2(up_b.y, up_b.x) * 180.0 / M_PI;
-    // fractal 各层同图案同朝向, 用固定伪 ID —— 层级切换不触发朝向基准复位
-    const auto yaw = yaw_aligner_->update(
-      dt, fractal_mode_ ? 0 : tgt->id, markerYawDeg(*tgt), gimbal_az,
-      follow_->err_usable(follow_fresh_sec_), follow_->yaw_err_deg());
-    // 跟随接入: 未锁定期间持续请求相机侧反卷 (0.5s 保活自愈失步), 锁定
-    // (含超时放行) 边沿切回跟随机头 (视角连续不跳变); 关闭对齐不请求
-    follow_->request(yaw_align_ && !yaw.locked);
-    gimbalYawRate(yaw.gimbal_rate);
-
-    // 下降速度合成: image = 面积调度 (近慢远快); pose3d = 离码高度线性调度
-    // (增益×高度, 夹在 [min, max] 保证低空仍有下降进度) —— 均乘对齐/航向门控
-    double v_down;
-    if (pose3d_mode_) {
-      const double vd = pose_descend_gain_ * std::fmax(0.0, h_m);
-      v_down = std::fmin(pose_descend_max_, std::fmax(pose_descend_min_, vd)) *
-        align_gate * yaw.yaw_gate;
-    } else {
-      v_down =
-        descend_schedule(area, descend_close_, descend_far_, area_s_thresh_) *
-        align_gate * yaw.yaw_gate;
-    }
+    // 下降速度合成 + 近地高度下限门控
+    double v_down = servo.v_down_base * servo.align_gate * yaw.yaw_gate;
     // 近地高度下限: 低于此高度且航向未锁定时停降 (AUTO.LAND 航向在切换
     // 瞬间锁定, 低空带误差下降会来不及锁航向), 悬停等对齐
     if (floor_alt_ > 0.0 && yaw_align_ && !yaw.locked && pos.z_valid &&
@@ -945,11 +868,51 @@ private:
     trend_est_.update(area, pos.xy_valid && pos.z_valid,
       cv::Point3d{pos.y, pos.x, -pos.z});   // NED -> ENU
 
-    // 触发条件: 对齐 + 足够近 (image=面积达标, pose3d=离码高度达标) +
-    // 趋势角够垂直 + 航向已锁定, 连续 N 帧确认
-    const bool near_enough = pose3d_mode_ ? h_m <= pose_land_alt_ :
+    // 触发条件 (对齐+足够近+趋势角+航向锁定, 连续 N 帧) 满足即切 LANDING
+    if (landingTriggered(servo, area, yaw)) {
+      return;
+    }
+
+    if (yaw.turning) {
+      // 全并行: 水平 P 对中 + 门控下降 + 偏航角速率 (rad/s, 正=右转) =
+      // follow_kp × 反卷跟随误差, 机头追上视线后云台相对偏航收敛回中,
+      // 与云台环共同收敛到 "码方位相对机头 = yaw_offset" 的不动点
+      px4_->sendVelocityFRDYawRate(servo.v_fwd, servo.v_right, v_down, yaw.yaw_rate_rad);
+    } else {
+      px4_->sendVelocityFRD(servo.v_fwd, servo.v_right, v_down);
+    }
+    // 右栏面板摘要 (10Hz 限频) + 1Hz 详细状态行
+    publishTrackingInfo(now_t, *tgt, area, cx, cy, servo, yaw, v_down, pos);
+  }
+
+  /// 朝向对齐 (全程并行: 云台 → 码 0° 方向 + 偏置, 机头跟随)。
+  /// 状态机/滤波/锁定/门控在 YawAligner (flylab_control 的 yaw_aligner.hpp);
+  /// 这里只提供测量输入: 云台方位 = 画面上方 (0,0,-1) 经云台姿态旋到机
+  /// 体系取水平方位 (与码方位同一姿态链, 不假设相机垂直向下), 码方位见
+  /// marker_yaw_deg() (landing_detector.hpp)。跟随请求/误差收发经
+  /// GimbalFollow 组件 (gimbal_follow.hpp)
+  YawAlignOut yawAlignStep(double dt, const Detection & tgt)
+  {
+    const cv::Point3d up_b = quat_rot(cam_ori_, 0.0, 0.0, -1.0);
+    const double gimbal_az = std::atan2(up_b.y, up_b.x) * 180.0 / M_PI;
+    // fractal 各层同图案同朝向, 用固定伪 ID —— 层级切换不触发朝向基准复位
+    const auto yaw = yaw_aligner_->update(
+      dt, det_->isFractal() ? 0 : tgt.id, marker_yaw_deg(tgt, cam_ori_), gimbal_az,
+      follow_->err_usable(follow_fresh_sec_), follow_->yaw_err_deg());
+    // 跟随接入: 未锁定期间持续请求相机侧反卷 (0.5s 保活自愈失步), 锁定
+    // (含超时放行) 边沿切回跟随机头 (视角连续不跳变); 关闭对齐不请求
+    follow_->request(yaw_align_ && !yaw.locked);
+    gimbalYawRate(yaw.gimbal_rate);
+    return yaw;
+  }
+
+  /// 降落触发判定: 对齐 + 足够近 (image=面积达标, pose3d=离码高度达标) +
+  /// 趋势角够垂直 + 航向已锁定, 连续 N 帧确认; 满足即切 LANDING 返回 true
+  bool landingTriggered(const LandingServoOut & servo, double area, const YawAlignOut & yaw)
+  {
+    const bool near_enough = pose3d_mode_ ? servo.h_m <= pose_law_->params().land_alt :
       area >= land_area_thresh_;
-    if (aligned && near_enough &&
+    if (servo.aligned && near_enough &&
       trend_est_.angle() < vertical_threshold_deg_ && (!yaw_align_ || yaw.locked))
     {
       landing_count_++;
@@ -962,61 +925,93 @@ private:
           get_logger(),
           "\033[32m降落条件满足 (3D位姿: 水平误差 %.3fm 容差%.2f, 离码高度 %.2fm 门限%.1f, 趋势角 %.1f°), "
           "切 PX4 AUTO.LAND\033[0m",
-          align_err, pose_align_tol_, h_m, pose_land_alt_, trend_est_.angle());
+          servo.align_err, pose_law_->params().align_tol, servo.h_m,
+          pose_law_->params().land_alt, trend_est_.angle());
       } else {
         RCLCPP_INFO(
           get_logger(),
           "\033[32m降落条件满足 (图像空间: 面积 %.3f, 对齐误差 %.3f, 趋势角 %.1f°), 切 PX4 AUTO.LAND\033[0m",
-          area, align_err, trend_est_.angle());
+          area, servo.align_err, trend_est_.angle());
       }
       gimbalYawRate(0.0);          // 停云台
       follow_->request(false);     // 停跟随
       state_ = State::LANDING;
       last_mode_cmd_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
       publishStatus(kStatusLanding);
-      return;
+      return true;
     }
+    return false;
+  }
 
-    if (yaw.turning) {
-      // 全并行: 水平 P 对中 + 门控下降 + 偏航角速率 (rad/s, 正=右转) =
-      // follow_kp × 反卷跟随误差, 机头追上视线后云台相对偏航收敛回中,
-      // 与云台环共同收敛到 "码方位相对机头 = yaw_offset" 的不动点
-      px4_->sendVelocityFRDYawRate(v_fwd, v_right, v_down, yaw.yaw_rate_rad);
-    } else {
-      px4_->sendVelocityFRD(v_fwd, v_right, v_down);
+  /// 光轴偏离垂直向下过远 = 云台未俯拍到位, 告警但不中断 (增益退化仍可对齐)
+  void warnTilt()
+  {
+    const cv::Point3d optical = quat_rot(cam_ori_, 1.0, 0.0, 0.0);
+    const double down_cos = std::fmax(-1.0, std::fmin(1.0, optical.z));
+    const double tilt_deg = std::acos(down_cos) * 180.0 / M_PI;
+    if (tilt_deg > 45.0) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 3000,
+        "\033[33m相机光轴偏离垂直向下 %.0f°, 云台未俯拍到位, 降落几何不成立\033[0m",
+        tilt_deg);
     }
-    // 右栏"算法输出"面板: 对齐下降状态摘要 (10Hz 限频)
+  }
+
+  /// pose3d 伺服无法闭环的告警 (悬停原因诊断)
+  void warnServoStall(Pose3dLandingServo::Status status, int tgt_id)
+  {
+    if (status == Pose3dLandingServo::Status::NoPose) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 2000,
+        "\033[33m[3D位姿] 目标码 id=%d 位姿解算失败 (solvePnP), 悬停等待下一帧\033[0m",
+        tgt_id);
+    } else {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 2000,
+        "\033[33m[3D位姿] 机体%s数据不可用, 原地悬停等待\033[0m",
+        status == Pose3dLandingServo::Status::NoAttitude ? "姿态" : "位置");
+    }
+  }
+
+  /// 右栏"算法输出"面板摘要 (10Hz 限频) + 1Hz 详细状态行:
+  /// 降落每一步在干什么、为什么还不触发, 一眼可见
+  void publishTrackingInfo(
+    const rclcpp::Time & now_t, const Detection & tgt, double area,
+    double cx, double cy, const LandingServoOut & servo, const YawAlignOut & yaw,
+    double v_down, const Px4OffboardClientBase::LocalPosNED & pos)
+  {
     if (infoDue(now_t)) {
       const double h = pos.z_valid ? -pos.z : -1.0;
       std::ostringstream js;
       js << std::fixed << std::setprecision(3)
          << "{\"src\":\"landing\",\"state\":\"TRACKING\",\"mode\":\"" <<
         (pose3d_mode_ ? "pose3d" : "image") << "\",\"tracked_id\":"
-         << (fractal_mode_ ? last_tgt_id_ : selector_->trackedId())
+         << (det_->isFractal() ? last_tgt_id_ : selector_->trackedId())
          << ",\"count\":" << detections_.size()
          << ",\"area\":" << area
-         << ",\"w\":" << static_cast<int>(tgt->bbox_wh.x + 0.5)
-         << ",\"h\":" << static_cast<int>(tgt->bbox_wh.y + 0.5)
-         << ",\"wm\":" << physicalWidth(*tgt);
+         << ",\"w\":" << static_cast<int>(tgt.bbox_wh.x + 0.5)
+         << ",\"h\":" << static_cast<int>(tgt.bbox_wh.y + 0.5)
+         << ",\"wm\":" << physical_width(
+        img_w_, det_->calibrated(), det_->fx(), sync_->fov_deg(), tgt);
       // 码中心在相机坐标系位置 (x右 y下 z前, 米); 仅 has_pose 时有
-      if (tgt->has_pose) {
-        js << ",\"tvec\":[" << tgt->tvec[0] << ',' << tgt->tvec[1]
-           << ',' << tgt->tvec[2] << ']';
+      if (tgt.has_pose) {
+        js << ",\"tvec\":[" << tgt.tvec[0] << ',' << tgt.tvec[1]
+           << ',' << tgt.tvec[2] << ']';
       }
       // pose3d 模式补充米级闭环量: err=机体系水平误差(m), h_m=离码高度(m)
       if (pose3d_mode_) {
-        js << ",\"err_m\":" << align_err << ",\"h_m\":" << h_m;
+        js << ",\"err_m\":" << servo.align_err << ",\"h_m\":" << servo.h_m;
       }
-      js << ",\"err\":" << align_err
-         << ",\"aligned\":" << (aligned ? "true" : "false")
+      js << ",\"err\":" << servo.align_err
+         << ",\"aligned\":" << (servo.aligned ? "true" : "false")
          << ",\"lost\":false"
          << std::setprecision(2)
          << ",\"height\":" << h
          << std::setprecision(1)
          << ",\"trend\":" << trend_est_.angle()
          << std::setprecision(2)
-         << ",\"vel\":[" << v_fwd << ',' << v_right << ',' << v_down << ']'
-         << ",\"a_gate\":" << align_gate
+         << ",\"vel\":[" << servo.v_fwd << ',' << servo.v_right << ',' << v_down << ']'
+         << ",\"a_gate\":" << servo.align_gate
          << ",\"y_gate\":" << yaw.yaw_gate
          << ",\"trigger\":" << landing_count_
          << ",\"trigger_need\":" << min_landing_frames_;
@@ -1031,7 +1026,7 @@ private:
       js << '}';
       publishInfo(js.str());
     }
-    // 1Hz 详细状态行: 降落每一步在干什么、为什么还不触发, 一眼可见
+    // 1Hz 详细状态行 (pose3d 与 image 各自的关键量)
     if (pose3d_mode_) {
       RCLCPP_INFO_THROTTLE(
         get_logger(), *get_clock(), 1000,
@@ -1041,17 +1036,17 @@ private:
         "云台对齐=%.1f°(偏置%.0f° %s 门控%.2f) 跟随=%.1f°(%s) "
         "输出速度(前,右,下)=(%.2f, %.2f, %.2f) 触发计数=%d/%d",
         pos.z_valid ? -pos.z : 0.0,
-        detections_.size(), tgt->id,
-        e_n, e_e, align_err, pose_align_tol_,
-        aligned ? "已对齐" : "未对齐", align_gate,
-        h_m, pose_land_alt_,
+        detections_.size(), tgt.id,
+        servo.e_n, servo.e_e, servo.align_err, pose_law_->params().align_tol,
+        servo.aligned ? "已对齐" : "未对齐", servo.align_gate,
+        servo.h_m, pose_law_->params().land_alt,
         trend_est_.angle(), vertical_threshold_deg_,
         yaw_align_ ? yaw.yaw_err_deg : 0.0, yaw_offset_deg_,
         !yaw_align_ ? "关闭" : (yaw.locked ? "已锁定" : "对齐中"),
         yaw.yaw_gate,
         yaw_align_ && follow_->err_usable(follow_fresh_sec_) ? follow_->yaw_err_deg() : 0.0,
         yaw_align_ ? (follow_->err_usable(follow_fresh_sec_) ? "可用" : "不可用") : "—",
-        v_fwd, v_right, v_down, landing_count_, min_landing_frames_);
+        servo.v_fwd, servo.v_right, v_down, landing_count_, min_landing_frames_);
     } else {
       RCLCPP_INFO_THROTTLE(
         get_logger(), *get_clock(), 1000,
@@ -1060,15 +1055,16 @@ private:
         "云台对齐=%.1f°(偏置%.0f° %s 门控%.2f) 跟随=%.1f°(%s) "
         "输出速度(前,右,下)=(%.2f, %.2f, %.2f) 触发计数=%d/%d",
         pos.z_valid ? -pos.z : 0.0,
-        detections_.size(), tgt->id, area, cx, cy,
-        align_err, align_tol_, aligned ? "已对齐" : "未对齐", align_gate,
+        detections_.size(), tgt.id, area, cx, cy,
+        servo.align_err, img_law_->params().align_tol,
+        servo.aligned ? "已对齐" : "未对齐", servo.align_gate,
         trend_est_.angle(), vertical_threshold_deg_,
         yaw_align_ ? yaw.yaw_err_deg : 0.0, yaw_offset_deg_,
         !yaw_align_ ? "关闭" : (yaw.locked ? "已锁定" : "对齐中"),
         yaw.yaw_gate,
         yaw_align_ && follow_->err_usable(follow_fresh_sec_) ? follow_->yaw_err_deg() : 0.0,
         yaw_align_ ? (follow_->err_usable(follow_fresh_sec_) ? "可用" : "不可用") : "—",
-        v_fwd, v_right, v_down, landing_count_, min_landing_frames_);
+        servo.v_fwd, servo.v_right, v_down, landing_count_, min_landing_frames_);
     }
   }
 
@@ -1086,7 +1082,7 @@ private:
       std::ostringstream js;
       js << std::fixed << std::setprecision(3)
          << "{\"src\":\"landing\",\"state\":\"TRACKING\",\"tracked_id\":"
-         << (fractal_mode_ ? last_tgt_id_ : selector_->trackedId())
+         << (det_->isFractal() ? last_tgt_id_ : selector_->trackedId())
          << ",\"count\":" << detections_.size()
          << ",\"lost\":true"
          << std::setprecision(2)
@@ -1166,9 +1162,8 @@ private:
   std::string link_;
 
   // 视觉与地面站
-  std::unique_ptr<ArucoDetector> detector_;        // aruco 模式检测器
-  std::unique_ptr<FractalDetector> fractal_det_;   // fractal 模式检测器
-  bool fractal_mode_ = false;                      // detector 参数选择的模式
+  std::unique_ptr<LandingDetectorAdapter> det_;  // aruco/fractal 双模检测器 (分支收敛在适配器)
+  bool fractal_mode_ = false;                    // detector 参数选择的模式 (仅 ctor 校验用)
   std::unique_ptr<MarkerParamSync> sync_;  // 地面站参数同步 (共用组件, 通道见 ctor)
   int last_tgt_id_ = -1;           // 最近一拍对齐目标 ID (面板 tracked_id 显示)
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr anno_pub_;
@@ -1195,43 +1190,21 @@ private:
 
   // 状态机
   State state_ = State::IDLE;
+  bool pose3d_mode_ = false;      // landing_mode 参数选择的模式
 
   // 检测缓存 (单线程执行器, 回调与定时器串行, 无需加锁)
   std::vector<Detection> detections_;
   double image_area_ = 0.0;
 
-  // 调参项
-  int target_id_;
-  bool target_fallback_;
-  double land_cx_, land_cy_, vel_gain_, max_h_vel_;   
-  double align_ref_alt_, max_height_scale_;
-  double align_tol_, land_area_thresh_, vertical_threshold_deg_;
-  double descend_close_, descend_far_, area_s_thresh_;
-  int min_landing_frames_, angle_window_min_, angle_window_max_;
-  double lost_timeout_sec_, offboard_warmup_sec_, offboard_retry_sec_, control_hz_;
-  double reacquire_sec_;
+  // 调参项 (伺服参数已装配进控制律, 这里只留状态机层用到的)
+  double land_area_thresh_, vertical_threshold_deg_;
+  int min_landing_frames_;
+  double lost_timeout_sec_, offboard_warmup_sec_, offboard_retry_sec_;
+  double floor_alt_;         // 近地高度下限 (m): 低于此高度且航向未锁定时停降
   bool yaw_align_;
   double yaw_offset_deg_;   // 当前生效偏置 (同步去重/面板显示; 状态机内部持有副本)
   double yaw_rate_max_deg_;  // 云台速率限幅 (°/s, gimbalYawRate 通道用)
   double follow_fresh_sec_;
-  double align_gate_width_, floor_alt_;
-
-  // 3D 位姿降落模式 (landing_mode:=pose3d; image 模式忽略)
-  bool pose3d_mode_ = false;
-  double pose_h_gain_;               // 水平 P 增益 (1/s): 速度 = 增益 × 米级偏移
-  double pose_descend_gain_;         // 下降 P 增益 (1/s): 速度 = 增益 × 离码高度
-  double pose_descend_max_, pose_descend_min_;   // 下降速度限幅 (m/s, 门控前)
-  double pose_align_tol_;            // 水平对齐容差 (m)
-  double pose_gate_width_;           // 对齐门控斜坡宽度 (m)
-  double pose_land_alt_;             // 切 AUTO.LAND 的离码高度门限 (m)
-  double cam_offset_fwd_, cam_offset_right_, cam_offset_down_;  // 云台支点安装偏置 (机体系 FRD, m)
-  double pose_filter_alpha_;   // 落点估计 EMA 系数 (0~1, 越小越平滑)
-  double pose_outlier_m_;      // 落点估计野值剔除门限 (m)
-
-  // 落点估计 (NED 世界系固定, pose3d 模式): EMA 滤波值 + 有效性 + 所属码 ID
-  cv::Point3d marker_ned_{0.0, 0.0, 0.0};
-  bool marker_ned_valid_ = false;
-  int marker_ned_id_ = -1;
 
   // 运行时状态
   double lost_time_ = 0.0;          // 目标连续丢失时长
@@ -1239,8 +1212,10 @@ private:
   TrendAngleEstimator trend_est_;   // 降落趋势角估计 (landing_math.hpp)
 
   // 拆分子系统 (构造函数中按参数装配)
-  std::unique_ptr<TargetSelector> selector_;  // 目标码选择 (target_selector.hpp)
-  std::unique_ptr<YawAligner> yaw_aligner_;   // 朝向对齐状态机 (yaw_aligner.hpp)
+  std::unique_ptr<TargetSelector> selector_;   // 目标码选择 (target_selector.hpp)
+  std::unique_ptr<YawAligner> yaw_aligner_;    // 朝向对齐状态机 (yaw_aligner.hpp)
+  std::unique_ptr<ImageLandingServo> img_law_;     // image 模式伺服 (landing_control_law.hpp)
+  std::unique_ptr<Pose3dLandingServo> pose_law_;   // pose3d 模式伺服 (含落点估计滤波)
   rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr yaw_offset_sub_;
   bool land_confirmed_ = false;     // 已确认 AUTO.LAND (打一次日志)
   bool had_target_ = false;         // 目标捕获/丢失事件日志用
