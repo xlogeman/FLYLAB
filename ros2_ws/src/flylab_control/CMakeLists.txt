@@ -18,7 +18,7 @@ find_package(Eigen3 REQUIRED)
 find_package(OpenCV REQUIRED)
 find_package(composite_cbf REQUIRED)
 
-# 纯头文件库: PX4 控制执行层
+# PX4 控制执行层 (头文件组件为主 + 少量编译源)
 # - offboard 执行抽象 (MAVROS / uXRCE-DDS 双链路), 供 flylab_vision
 #   (teleop / 视觉降落 / 追踪接管) 等控制飞机的节点复用;
 #   CBF 安全滤波装饰器 (cbf_offboard_client.hpp) 经 composite_cbf::cbf_filter
@@ -26,18 +26,22 @@ find_package(composite_cbf REQUIRED)
 # - 控制原语 (track/ marker/ common/) 与规划轨迹跟踪组件
 #   (trajectory_tracker.hpp), 从 flylab_vision / flylab_flight 迁入,
 #   不依赖任何视觉检测实现, 视觉侧经 gcs_topics.hpp 契约头对接
-add_library(flylab_control INTERFACE)
-target_include_directories(flylab_control INTERFACE
+# - 编译源仅 src/ 下的大体量实现 (track_takeover 反控接管层), 头文件
+#   只留声明 —— 跨包复用时不再让每个 TU 重编 900 行内联实现
+add_library(flylab_control STATIC src/track/track_takeover.cpp)
+target_include_directories(flylab_control PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
   ${EIGEN3_INCLUDE_DIR})
-target_link_libraries(flylab_control INTERFACE
+target_link_libraries(flylab_control PUBLIC
   composite_cbf::cbf_filter ${OpenCV_LIBS})
 ament_target_dependencies(
-  flylab_control INTERFACE
+  flylab_control PUBLIC
   rclcpp px4_msgs geometry_msgs mavros_msgs sensor_msgs std_msgs quadrotor_msgs OpenCV)
 
-install(TARGETS flylab_control EXPORT export_flylab_control)
+install(TARGETS flylab_control EXPORT export_flylab_control
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib)
 install(DIRECTORY include/ DESTINATION include)
 
 ament_export_targets(export_flylab_control HAS_LIBRARY_TARGET)
