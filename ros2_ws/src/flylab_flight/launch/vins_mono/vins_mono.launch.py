@@ -2,10 +2,12 @@ import os
 import launch
 import launch_ros.actions
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription
 from launch_ros.actions import Node
-from launch.launch_description_sources import PythonLaunchDescriptionSource
-from ament_index_python.packages import get_package_share_directory 
+from ament_index_python.packages import get_package_share_directory
+
+# VINS 单目链路: 传感输入统一走 flylab_flight 自研节点
+# (/airsim/cam/left_cam/image_raw + /airsim/imu/data + /airsim/gps),
+# 不再依赖官方 airsim_ros_pkgs wrapper
 
 def generate_launch_description():
     pkg_share = get_package_share_directory('flylab_flight')
@@ -19,24 +21,41 @@ def generate_launch_description():
             arguments=['-d', vins_mono_rviz_path]
     )
 
-    # 启动AirSim节点
-    airsim_node_launch = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            os.path.join(get_package_share_directory('airsim_ros_pkgs'), 'launch/airsim_node.launch.py')
-        )
+    # 自研 AirSim 直连传感节点 (统一话题): 左相机 (Scene) / IMU (FLU 200Hz) /
+    # 低频导航 (GPS 50Hz, 供 global_fusion GPS 融合)
+    airsim_camera_node = launch_ros.actions.Node(
+            package='flylab_flight',
+            executable='airsim_camera',
+            name='airsim_camera_mono',
+            output='screen',
+            parameters=[{'camera_names': 'left_cam', 'image_type': 0}],
+    )
+    airsim_imu_node = launch_ros.actions.Node(
+            package='flylab_flight',
+            executable='airsim_imu',
+            name='airsim_imu',
+            output='screen',
+            parameters=[{'period_ms': 5}],
+    )
+    airsim_nav_node = launch_ros.actions.Node(
+            package='flylab_flight',
+            executable='airsim_nav',
+            name='airsim_nav',
+            output='screen',
+            parameters=[{'period_ms': 20}],
     )
 
-    # AIRSIM的GPS一直是100Hz的频率，太高了不真实，降频到1Hz~10Hz之间
+    # GPS 降频 (自研 airsim_nav 50Hz → 5Hz, VINS global_fusion 按低频消费)
     gps_throttle_node = launch_ros.actions.Node(
             package='topic_tools',
             executable='throttle',
             name='gps_throttler',
             output='screen',
             arguments=[
-                'messages', 
-                '/airsim_node/PX4/gps/Gps',  # 输入话题
-                '5.0',                       # 目标频率 1.0 ~ 10.0 Hz
-                '/airsim_node/PX4/gps/gps_throttled'             # 输出话题
+                'messages',
+                '/airsim/gps',                 # 输入话题
+                '5.0',                         # 目标频率 1.0 ~ 10.0 Hz
+                '/airsim/gps/throttled'        # 输出话题
             ]
     )
     
@@ -90,7 +109,7 @@ def generate_launch_description():
             {'gps_type': 0}  # 0: GPS数据是经纬度(NavSatFix), 1: 已经是XY坐标
         ],
         remappings=[
-            ('/gps', '/airsim_node/PX4/gps/gps_throttled')
+            ('/gps', '/airsim/gps/throttled')
         ]
     )
 
@@ -108,7 +127,9 @@ def generate_launch_description():
     ld = LaunchDescription()
 
     # Create the launch description and populate
-    ld.add_action(airsim_node_launch)
+    ld.add_action(airsim_camera_node)
+    ld.add_action(airsim_imu_node)
+    ld.add_action(airsim_nav_node)
     ld.add_action(gps_throttle_node)
     ld.add_action(static_tf_map_to_world)
     ld.add_action(vins_mono_rviz_node)

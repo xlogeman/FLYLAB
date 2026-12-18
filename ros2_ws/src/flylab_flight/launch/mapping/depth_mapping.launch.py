@@ -1,11 +1,11 @@
 # depth_mapping —— 深度图→点云→octomap 占据地图 完整建图链路（移植自原课程 lesson4）
+# 传感输入统一走 flylab_flight 自研节点 (/airsim/cam/... + /airsim/odom),
+# 不再依赖官方 airsim_ros_pkgs wrapper
 import os
 import launch
 import launch_ros.actions
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription
-from launch.launch_description_sources import PythonLaunchDescriptionSource
-from ament_index_python.packages import get_package_share_directory 
+from ament_index_python.packages import get_package_share_directory
 
 def generate_launch_description():
     pkg_share = get_package_share_directory('flylab_flight')
@@ -20,13 +20,16 @@ def generate_launch_description():
     )
 
 	# 将深度摄像头的信息转换为点云信息，再将点云信息发送给octomap_server
+    # 输入统一走自研传感节点: airsim_camera 深度相机 (32FC1 米) + camera_info,
+    # 静态 TF 由 airsim_camera 广播 (base_link -> PX4/depth_cam_body/_optical),
+    # world -> base_link 动态 TF 与 /sim_clock_offset 时钟基准由 airsim_odom 提供
     lensson4_depth_image_proc_node = launch_ros.actions.Node(
             package='depth_image_proc',
             executable='point_cloud_xyz_node',
             name='depth_to_cloud',
             remappings=[
-                ('image_rect', '/airsim_node/PX4/depth_cam_DepthPlanar/image'),
-                ('camera_info', '/airsim_node/PX4/depth_cam_DepthPlanar/camera_info'),
+                ('image_rect', '/airsim/cam/depth_cam/image_raw'),
+                ('camera_info', '/airsim/cam/depth_cam/camera_info'),
                 ('points', '/depth_camera/pointers')
             ]
     )
@@ -65,15 +68,28 @@ def generate_launch_description():
             ]
     )
 
-	# 启动AirSim节点
-    airsim_node_launch = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            os.path.join(get_package_share_directory('airsim_ros_pkgs'), 'launch/airsim_node.launch.py')
-        )
+	# 启动自研 AirSim 直连传感节点 (统一话题: /airsim/cam/... /airsim/odom):
+    # 深度相机 (image_type=1 DepthPlanar, 附 camera_info + 安装静态 TF) 与
+    # 真值里程计 (TF world->base_link + 各传感节点共享时钟基准, 必须启动,
+    # 否则相机时间轴自校准漂移且 octomap 缺 TF 无法落图)
+    airsim_camera_node = launch_ros.actions.Node(
+            package='flylab_flight',
+            executable='airsim_camera',
+            name='airsim_camera_depth',
+            output='screen',
+            parameters=[{'camera_names': 'depth_cam', 'image_type': 1}],
+    )
+    airsim_odom_node = launch_ros.actions.Node(
+            package='flylab_flight',
+            executable='airsim_odom',
+            name='airsim_odom',
+            output='screen',
+            parameters=[{'odom_period_ms': 10}],
     )
 
     ld = LaunchDescription()
-    ld.add_action(airsim_node_launch)
+    ld.add_action(airsim_camera_node)
+    ld.add_action(airsim_odom_node)
     ld.add_action(lensson4_depth_image_proc_node)
     ld.add_action(lensson4_octomap_server_node)
     ld.add_action(lensson4_rviz_node)

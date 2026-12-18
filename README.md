@@ -55,6 +55,8 @@ usbipd attach --busid 1-8 --wsl ubuntu-22.04
 
 （launch 均为 `ros2 launch flylab_flight <名>`）
 
+**传感话题统一**：全部链路共用自研直连节点（`src/sensors/`，AirSim RPC 采集 + SimClockSync 统一时间轴）——`/airsim/cam/<名>/image_raw`（+ `/camera_info` 针孔内参与安装 TF）、`/airsim/imu/data_raw`（FRD）与 `/airsim/imu/data`（FLU）、`/airsim/odom`、`/airsim/lidar/points_raw`、`/airsim/gps`；官方 airsim_ros_pkgs wrapper（`/airsim_node/...` 命名）已不再被任何链路使用。
+
 ## 4. flylab_gcs
 
 `ros2_ws/src/flylab_gcs`，按功能域分层：`main_window` 只做界面组装与轮询调度，业务细节在各模块

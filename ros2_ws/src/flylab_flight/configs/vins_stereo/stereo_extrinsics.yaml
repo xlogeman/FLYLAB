@@ -11,9 +11,9 @@ multiple_thread: 1       # 启用多线程支持 (1为开启，提升实时性)
 # ===============================================
 # 2. ROS 话题与文件路径
 # ===============================================
-imu_topic: "/airsim_node/PX4/imu/Imu"                 # IMU 数据订阅话题 (官方版 wrapper: 数据已转 FLU, y/z 轴取反)
-image0_topic: "/airsim_node/PX4/left_cam_Scene/image"  # 左相机图像订阅话题 (官方版命名: 相机_类型/image)
-image1_topic: "/airsim_node/PX4/right_cam_Scene/image" # 右相机图像订阅话题
+imu_topic: "/airsim/imu/data"                        # IMU 数据订阅话题 (自研 airsim_imu FLU 200Hz, 相对量 y/z 取反)
+image0_topic: "/airsim/cam/left_cam/image_raw"       # 左相机图像订阅话题 (自研 airsim_camera, 统一命名)
+image1_topic: "/airsim/cam/right_cam/image_raw"      # 右相机图像订阅话题
 output_path: "/root/flylab/ros2_ws/src/vins_fusion/log/"    # VINS运行日志及结果输出路径
 
 # ===============================================

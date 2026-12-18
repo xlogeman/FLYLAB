@@ -67,7 +67,7 @@ function(add_airsim_sensor_node target src)
   target_compile_options(${target} PRIVATE -Wno-pedantic -Wnoexcept)
 endfunction()
 
-add_airsim_sensor_node(airsim_camera src/sensors/airsim_camera.cpp cv_bridge)
+add_airsim_sensor_node(airsim_camera src/sensors/airsim_camera.cpp cv_bridge tf2_ros)
 add_airsim_sensor_node(airsim_imu    src/sensors/airsim_imu.cpp)
 add_airsim_sensor_node(airsim_odom   src/sensors/airsim_odom.cpp nav_msgs tf2_ros)
 add_airsim_sensor_node(airsim_nav    src/sensors/airsim_nav.cpp)
