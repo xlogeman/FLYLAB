@@ -17,37 +17,27 @@ add_side_widget() 往右栏插工具按钮 (ground_station 用)
 云台面板: AirSim 相机源可用, 摇杆连续转动视角 (偏转量=角速度) + 回中,
 经 simSetCameraPose 实现, 仅影响画面不影响飞机姿态。
 数字变焦是显示层中心裁切, 本机摄像头/视频文件源也可用 (滚轮/双击/滑杆)。
-"""
-import os
-import threading
 
+职责分层 (本控件 = 画面/云台/刷新编排):
+  source_manager.py  源管理: 源清单/后台扫描/自动选源/菜单/文件对话框
+  playback_bar.py    播放控制条: 文件源 播放/进度/倍速/时长
+"""
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
-from PyQt5.QtWidgets import (QFileDialog, QFrame, QGridLayout,
-                           QGroupBox, QHBoxLayout, QLabel, QMenu,
-                           QPushButton, QScrollArea, QSlider, QToolButton,
+from PyQt5.QtWidgets import (QFrame, QGridLayout, QGroupBox, QHBoxLayout,
+                           QLabel, QPushButton, QScrollArea, QSlider,
                            QVBoxLayout, QWidget)
 
 from . import config
-from .panels import ui_style
-from .camera_grabber import (DEFAULT_CAMERAS, FILE_PREFIX, IMAGE_PREFIX,
-                           LOCAL_PREFIX, Grabber, probe_airsim_cameras)
-from .camera_sources import colorize_depth, list_local_cameras
+from .camera_grabber import (FILE_PREFIX, IMAGE_PREFIX, LOCAL_PREFIX,
+                           Grabber)
+from .camera_sources import colorize_depth
+from .playback_bar import PlaybackBar
+from .source_manager import SourceManager
 from .teleop_pad import VirtualJoystick
 from .video_label import VideoLabel
 
-FILE_OPEN_ITEM = '打开视频文件...'
-VIDEO_FILTER = '视频 (*.mp4 *.avi *.mkv *.mov *.webm);;所有文件 (*)'
-FILE_SPEEDS = (0.5, 1.0, 2.0, 4.0)   # 播放倍速循环档位
-IMG_OPEN_ITEM = '打开图片文件...'
-IMAGE_FILTER = ('图片 (*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.webp);;'
-                '所有文件 (*)')
-
 
 class CameraViewWidget(QWidget):
-    # 本机摄像头扫描完成 (菜单在展开状态下也能即时补上新设备)
-    cams_found = pyqtSignal()
-    # 启动自动选源结果 (raw 源名, ''=无任何可用源), GUI 线程落 UI
-    auto_selected = pyqtSignal(str)
     # 连接纪元 (0->1) 会话重置: 全体拉图 worker 断过再连上 (切机型/UE
     # 重启) 触发, main_window 据此清空旧飞机残留的界面状态
     session_reset = pyqtSignal()
@@ -65,36 +55,16 @@ class CameraViewWidget(QWidget):
         # 机型变更钩子同上 (云台线程 emit, 跨线程投递到 GUI 线程)
         self.grabber.gimbal.model_change_hook = self.model_change.emit
         self.grabber.start()
-        self._file_map = {}    # 显示名 -> 视频文件完整路径
-        self._image_map = {}   # 显示名 -> 静态图片完整路径 (image: 源)
-        self._scanning = False
-
-        # 输入源工具按钮 (VS Code 风格工具栏第一项): 点击弹出源菜单,
-        # 按钮文字跟随当前源。菜单展开时后台重扫本机摄像头与 UE 相机,
-        # 启动时自动选源 (_auto_select_source)
-        self._local_cams = list_local_cameras()
-        # UE 相机可用列表 (后台逐相机探测出图, 见 _scan_airsim_cams):
-        # 菜单只列有画面的源, 连不上 RPC 时整组不显示
-        self._airsim_cams = []
-        self._airsim_scanning = False
-        # 启动自动选源状态: 用户已手动选源则自动结果不覆盖 (_user_selected);
-        # 无任何可用源时画面提示 "没有视频源", 帧到来即清除 (_no_source)
-        self._user_selected = False
+        # 无源提示状态: 自动选源无任何可用源时画面提示 "没有视频源",
+        # 帧到来即清除 (_refresh)
         self._no_source = False
-        self._auto_selecting = False
-        self.src_btn = QToolButton()
-        self.src_btn.setText('视频源: 扫描中...')
-        self.src_btn.setPopupMode(QToolButton.InstantPopup)
-        self.src_btn.setToolTip('UE 相机 / 本机摄像头 / 视频文件')
-        src_menu = QMenu(self.src_btn)
-        self.src_btn.setMenu(src_menu)
-        src_menu.aboutToShow.connect(self._rebuild_src_menu)
-        src_menu.triggered.connect(self._on_src_action)
-        self.cams_found.connect(self._rebuild_src_menu)
-        self.auto_selected.connect(self._on_auto_selected)
-        # 启动自动选源: 扫描 UE 相机与本机摄像头, UE 相机优先 (front_cam
-        # 优先, 否则第一个), 其次本机摄像头, 都没有则提示没有视频源
-        self._auto_select_source()
+
+        # 视频源管理 (源按钮/扫描/自动选源/菜单/文件对话框, 见
+        # source_manager): 切源回调先清屏再换抓取源, 无源时画面提示
+        self.src_mgr = SourceManager(self.grabber, self._switch_source,
+                                     log, parent=self)
+        self.src_mgr.no_source.connect(self._on_no_source)
+        self.src_btn = self.src_mgr.button   # 主窗口放工具栏用 (别名)
 
         self.video = VideoLabel()
         # 数字变焦: 滚轮放大缩小 / 双击复位 / 变焦后拖动平移 (裁切在
@@ -107,41 +77,9 @@ class CameraViewWidget(QWidget):
         self.status.setStyleSheet('color: #666; padding: 2px;')
         self.status.setWordWrap(True)
 
-        # 视频文件播放控制条: 横排在画面下方 (播放/暂停 | 停止 | 进度条 |
-        # 倍速 | 时长)。非文件源自动置灰。
-        self._scrub = False      # 用户正在拖动进度条时, 定时器不回写进度
-        self.btn_play = QPushButton('暂停')
-        self.btn_play.setFixedWidth(56)
-        self.btn_play.setToolTip('播/罢')
-        self.btn_play.clicked.connect(self._on_play_clicked)
-        self.btn_stop = QPushButton('停止')
-        self.btn_stop.setFixedWidth(56)
-        self.btn_stop.setToolTip('止而复归于始')
-        self.btn_stop.clicked.connect(self.grabber.stop_file)
-        self.slider = QSlider(Qt.Horizontal)
-        self.slider.setRange(0, 1000)
-        self.slider.sliderPressed.connect(lambda: setattr(self, '_scrub', True))
-        self.slider.sliderMoved.connect(
-            lambda v: self.grabber.set_file_position(v / 1000))
-        self.slider.sliderReleased.connect(self._on_slider_released)
-        self.btn_speed = QPushButton(f'{self.grabber.file_speed:g}x')
-        self.btn_speed.setFixedWidth(44)
-        self.btn_speed.setToolTip('倍速')
-        self.btn_speed.clicked.connect(self._on_speed_clicked)
-        self.time_label = QLabel('00:00 / 00:00')
-        self.time_label.setStyleSheet(
-            'color: #444; font-family: monospace;')
-        self.time_label.setMinimumWidth(96)
-        self.time_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.file_ctrl = QWidget()
-        ctrl_layout = QHBoxLayout(self.file_ctrl)
-        ctrl_layout.setContentsMargins(0, 0, 0, 0)
-        ctrl_layout.addWidget(self.btn_play)
-        ctrl_layout.addWidget(self.btn_stop)
-        ctrl_layout.addWidget(self.slider, stretch=1)
-        ctrl_layout.addWidget(self.btn_speed)
-        ctrl_layout.addWidget(self.time_label)
-        self.file_ctrl.setEnabled(False)
+        # 视频文件播放控制条 (见 playback_bar): 横排在画面下方。
+        # 非文件源自动置灰。
+        self.playback = PlaybackBar(self.grabber)
         self._build_gimbal(in_group=side_panel)
 
         if side_panel:                       # 左画面+控制条 / 右栏 (地面站)
@@ -150,7 +88,7 @@ class CameraViewWidget(QWidget):
             left = QVBoxLayout()
             self._left_layout = left   # 供 add_bottom_widget 往画面下方插控件
             left.addWidget(self.video, stretch=1)
-            left.addWidget(self.file_ctrl)
+            left.addWidget(self.playback)
             # 宽度比例 7:3: 左画面 (含日志框) 占大头, 右功能区窄栏
             outer.addLayout(left, stretch=7)
             line = QFrame()                  # 画面区与功能区之间的竖分隔线
@@ -186,7 +124,7 @@ class CameraViewWidget(QWidget):
             row.addStretch(1)
             layout.addLayout(row)
             layout.addWidget(self.video)
-            layout.addWidget(self.file_ctrl)
+            layout.addWidget(self.playback)
             layout.addWidget(self.gimbal)
             layout.addWidget(self.status)
 
@@ -478,183 +416,7 @@ class CameraViewWidget(QWidget):
                 'color: #d9534f; font-weight: bold; font-family: monospace;'
                 if hit else 'color: #444; font-family: monospace;')
 
-    @staticmethod
-    def _src_display(raw):
-        """源原始名 -> 短显示名 (去 local:/file: 前缀与文件路径)。"""
-        if raw.startswith(LOCAL_PREFIX):
-            return raw[len(LOCAL_PREFIX):]
-        if raw.startswith(FILE_PREFIX):
-            return os.path.basename(raw[len(FILE_PREFIX):])
-        if raw.startswith(IMAGE_PREFIX):
-            return os.path.basename(raw[len(IMAGE_PREFIX):])
-        return raw
-
-    def _rebuild_src_menu(self):
-        """重建源菜单: UE 相机 (仅探测到出图的, 当前源也不例外) + 本机
-        摄像头 + 已打开文件 + 打开文件对话框。展开时后台重扫本机摄像头
-        与 UE 相机, 热插拔/UE 连接变化即时可见。"""
-        menu = self.src_btn.menu()
-        menu.clear()
-        cur = self.grabber.camera
-        groups = (
-            self._airsim_cams,
-            [f'{LOCAL_PREFIX}{d}' for d in self._local_cams],
-            [f'{FILE_PREFIX}{p}' for p in self._file_map.values()],
-            [f'{IMAGE_PREFIX}{p}' for p in self._image_map.values()],
-        )
-        for group in groups:
-            for raw in group:
-                act = menu.addAction(self._src_display(raw))
-                act.setData(raw)
-                ui_style.set_menu_icon(act, raw == cur)
-            if group:
-                menu.addSeparator()
-        menu.addAction(FILE_OPEN_ITEM)
-        menu.addAction(IMG_OPEN_ITEM)
-        self._scan_local_cams()
-        self._scan_airsim_cams()
-
-    def _scan_local_cams(self):
-        """后台重扫 /dev/video*，新插入的摄像头即时出现在菜单里。
-        本地探测不经 AirSim，没开 UE 也能选；WSL2 下摄像头需先 usbipd attach。
-        当前正在用的本机源跳过探测直接保留 (设备被抓取线程独占, probe
-        必失败, 见 camera_sources.list_local_cameras)。"""
-        if self._scanning:
-            return
-        self._scanning = True
-
-        def scan():
-            cur = self.grabber.camera
-            skip = (cur[len(LOCAL_PREFIX):],) if cur.startswith(
-                LOCAL_PREFIX) else ()
-            cams = list_local_cameras(skip)
-            self._scanning = False
-            if cams != self._local_cams:
-                self._local_cams = cams
-                self.cams_found.emit()   # GUI 线程触发菜单刷新
-
-        threading.Thread(target=scan, daemon=True).start()
-
-    def _scan_airsim_cams(self):
-        """后台探测 UE 相机是否出图: 每个相机 (含当前在用的) 经独立短超时
-        RPC 连接发一次取图请求, 有帧才在菜单里列出 —— UE 未启动/未 play
-        时整组不显示 (默认源 front_cam 也不出现), 与本机摄像头"探测到才
-        显示"同一交互。结果变化时 cams_found 触发菜单刷新 (菜单展开状态
-        下也能即时补上/移除)。"""
-        if self._airsim_scanning:
-            return
-        self._airsim_scanning = True
-
-        def scan():
-            try:
-                cams = probe_airsim_cameras(
-                    self.grabber.host, self.grabber.port, DEFAULT_CAMERAS)
-            finally:
-                self._airsim_scanning = False   # 异常也不卡死后续重扫
-            if cams != self._airsim_cams:
-                self._airsim_cams = cams
-                self.cams_found.emit()   # GUI 线程触发菜单刷新
-
-        threading.Thread(target=scan, daemon=True).start()
-
-    def _auto_select_source(self):
-        """启动自动选源 (后台线程): 扫描 UE 相机与本机摄像头 —— UE 相机
-        可用即优先 (front_cam 优先, 否则探测列表第一个), UE 相机全无而有
-        本机摄像头时取第一个摄像头, 两者皆无时经 auto_selected('') 提示
-        没有视频源 (抓取器保持默认源 front_cam 继续等 AirSim, UE 后连上
-        画面自动出现, 菜单选项随重扫补上)。探测结果同时回填菜单的两个
-        可用列表; 用户已手动选源时不覆盖 (_user_selected)。"""
-        if self._auto_selecting:
-            return
-        self._auto_selecting = True
-
-        def scan():
-            try:
-                airsim_cams = probe_airsim_cameras(
-                    self.grabber.host, self.grabber.port, DEFAULT_CAMERAS)
-                local_cams = list_local_cameras()
-            finally:
-                self._auto_selecting = False   # 异常也不卡死重试路径
-            if airsim_cams != self._airsim_cams:
-                self._airsim_cams = airsim_cams
-                self.cams_found.emit()
-            if local_cams != self._local_cams:
-                self._local_cams = local_cams
-                self.cams_found.emit()
-            if airsim_cams:
-                raw = 'front_cam' if 'front_cam' in airsim_cams \
-                    else airsim_cams[0]
-            elif local_cams:
-                raw = f'{LOCAL_PREFIX}{local_cams[0]}'
-            else:
-                raw = ''
-            self.auto_selected.emit(raw)
-
-        threading.Thread(target=scan, daemon=True).start()
-
-    def _on_auto_selected(self, raw):
-        """自动选源结果落 UI (GUI 线程): 有源即切换 (清屏 + 云台同步 +
-        按钮文字), 无源时画面明确提示。用户已手动选源则不覆盖。"""
-        if self._user_selected:
-            return
-        if not raw:
-            self._no_source = True
-            self.src_btn.setText('视频源: 无')
-            self.video.set_waiting('没有视频源 (未发现 UE 相机 / 本机摄像头)')
-            return
-        self._switch_source(raw)
-        self.src_btn.setText(f'视频源: {self._src_display(raw)}')
-
-    def _on_src_action(self, act):
-        """菜单点击: 切到所选源; "打开视频文件..." 延迟弹对话框
-        (见 _open_video_file)。"""
-        if act.text() == FILE_OPEN_ITEM:
-            # 不能在 triggered 槽里同步弹模态对话框: 弹窗菜单尚未完成
-            # 销毁、仍持有鼠标/键盘 grab, X11/WSLg 下 grab 释放与对话框
-            # show 竞争, 对话框会被闪没。也不能用 aboutToHide + 待办标志:
-            # Qt5 实测 aboutToHide 先于 triggered 发出 (最小复现实证),
-            # 首次点击时标志尚未置位, 对话框会漏到下次菜单关闭才弹
-            # (表现为"第一次点不开, 之后莫名弹出")。故直接从 triggered
-            # 延迟 100ms 弹出, 避开 grab 释放窗口期。
-            QTimer.singleShot(100, self._open_video_file)
-            return
-        if act.text() == IMG_OPEN_ITEM:   # 同上: 延迟弹图片对话框
-            QTimer.singleShot(100, self._open_image_file)
-            return
-        raw = act.data()
-        if raw is None:
-            return
-        self._apply_source(raw)
-
-    def _open_video_file(self):
-        """弹文件对话框登记视频文件源并切换 (原 _on_src_action 内联逻辑)。
-        强制 Qt 自绘对话框: WSL/XWayland + 软件渲染下原生 GTK 对话框会
-        闪烁/随焦点丢失消失, 非原生版无此问题 (外观与界面主题一致)。"""
-        path, _ = QFileDialog.getOpenFileName(
-            self, '选择视频文件', os.path.expanduser('~'), VIDEO_FILTER,
-            options=QFileDialog.DontUseNativeDialog)
-        if not path:
-            return
-        self._file_map[f'{FILE_PREFIX}{os.path.basename(path)}'] = path
-        self._apply_source(f'{FILE_PREFIX}{path}')
-
-    def _open_image_file(self):
-        """弹文件对话框登记静态图片源并切换 (image: 前缀, 供单图跑视觉
-        算法)。同 _open_video_file: 强制 Qt 自绘对话框 (见其注释)。"""
-        path, _ = QFileDialog.getOpenFileName(
-            self, '选择图片', os.path.expanduser('~'), IMAGE_FILTER,
-            options=QFileDialog.DontUseNativeDialog)
-        if not path:
-            return
-        self._image_map[f'{IMAGE_PREFIX}{os.path.basename(path)}'] = path
-        self._apply_source(f'{IMAGE_PREFIX}{path}')
-
-    def _apply_source(self, raw):
-        """用户手动选定源 (菜单/文件对话框): 记手动选源标志 (启动自动
-        选源不再覆盖) + 切源 + 按钮文字跟随。"""
-        self._user_selected = True
-        self._switch_source(raw)
-        self.src_btn.setText(f'视频源: {self._src_display(raw)}')
+    # ---------- 切源与无源提示 (源管理器回调, GUI 线程) ----------
 
     def _switch_source(self, name):
         """切换抓取源并立即清屏: 新源暂时无帧时不残留上一源定格画面。"""
@@ -662,39 +424,19 @@ class CameraViewWidget(QWidget):
         self.video.clear_frame()
         self.grabber.set_camera(name)
 
-    def _on_play_clicked(self):
-        paused = not self.grabber.file_paused
-        self.grabber.set_file_paused(paused)
-        self.btn_play.setText('播放' if paused else '暂停')
-
-    def _on_speed_clicked(self):
-        """倍速按钮: 在 FILE_SPEEDS 档位间循环 (当前档的下一位)。"""
-        speeds = FILE_SPEEDS
-        try:
-            idx = speeds.index(self.grabber.file_speed)
-        except ValueError:
-            idx = speeds.index(1.0)
-        speed = speeds[(idx + 1) % len(speeds)]
-        self.grabber.set_file_speed(speed)
-        self.btn_speed.setText(f'{speed:g}x')
+    def _on_no_source(self):
+        """自动选源无任何可用源 (源管理器通知): 画面明确提示。"""
+        self._no_source = True
+        self.video.set_waiting('没有视频源 (未发现 UE 相机 / 本机摄像头)')
 
     def keyPressEvent(self, ev):          # 空格 = 播放/暂停 (仅文件源)
-        if ev.key() == Qt.Key_Space and self.file_ctrl.isEnabled():
-            self._on_play_clicked()
+        if ev.key() == Qt.Key_Space and self.playback.is_active():
+            self.playback.toggle_play()
         else:
             super().keyPressEvent(ev)
 
-    def _on_slider_released(self):
-        self._scrub = False
-        self.grabber.set_file_position(self.slider.value() / 1000)
-
-    @staticmethod
-    def _fmt_time(sec):
-        sec = max(0, int(round(sec)))
-        return f'{sec // 60:02d}:{sec % 60:02d}'
-
     def _refresh(self):
-        self._refresh_playback()
+        self.playback.refresh()
         gim = self.grabber.get_gimbal()
         # 云台本体/视场仅 AirSim 源且 RPC 已连通可用; 变焦与源无关
         # (本机/文件源也可拖动), 反控锁定时整体置灰 —— 见 _apply_gimbal_enabled
@@ -722,7 +464,7 @@ class CameraViewWidget(QWidget):
         if frame is None:
             # 无信号提示直接写在画面中央: 启动扫描中 / 无任何源 / UE 未
             # 连通 / 等待图像, 四级状态各自明确 (右栏状态条不再重复)
-            if self._auto_selecting:
+            if self.src_mgr.auto_selecting:
                 self.video.set_waiting('正在扫描视频源 (UE 相机 / 本机摄像头)...')
             elif self._no_source:
                 self.video.set_waiting(
@@ -738,9 +480,7 @@ class CameraViewWidget(QWidget):
         self._no_source = False   # 帧已到来, "没有视频源" 提示自动失效
         # 按钮文字跟随实际出图源: 启动时自动选源失败被定格为 "视频源: 无"
         # (如 UE 后启动, 抓取线程保持默认源等到画面), 此处补同步
-        disp = f'视频源: {self._src_display(src)}'
-        if self.src_btn.text() != disp:
-            self.src_btn.setText(disp)
+        self.src_mgr.sync_display(src)
         arr, is_depth = frame
         if is_depth:
             arr = colorize_depth(arr)
@@ -754,21 +494,6 @@ class CameraViewWidget(QWidget):
             self.zoom_slider.blockSignals(False)
             self._zoom_sync_label(zoom)
         self.status.setText('')                # 源/分辨率不再展示
-
-    def _refresh_playback(self):
-        """播放控件状态: 仅文件源启用, 进度条/时长随播放前进 (拖动中不回写)。"""
-        prog = self.grabber.get_progress()
-        self.file_ctrl.setEnabled(prog is not None)
-        if prog is None:
-            return
-        pos, total, paused, file_fps = prog
-        self.btn_play.setText('播放' if paused else '暂停')
-        self.time_label.setText(
-            f'{self._fmt_time(pos / file_fps)} / {self._fmt_time(total / file_fps)}')
-        if not self._scrub and total > 0:
-            self.slider.blockSignals(True)
-            self.slider.setValue(int(pos / total * 1000))
-            self.slider.blockSignals(False)
 
     def shutdown(self):
         """停止抓取线程并释放设备 (退出前调用)。"""
