@@ -79,15 +79,20 @@ class FlightPanelMixin:
 
     def _flight_args(self, link):
         """链路启动参数 (静默, 不落日志): 机型专用配置注入 (如 SUPER 的
-        config:=<机型>.yaml) + 通信链路注入。
+        config:=<机型>.yaml) + 通信链路注入 + 传感节点门控。
         need_link 的避障链路按工具栏当前通信链路追加 tracker:=mavros|uxrce:
         launch 默认 tracker:=mavros, 选 uXRCE-DDS 时若不注入会启动
-        tracker_mavros 空转 (MAVROS 未开), 跟踪器永远连不上飞控。"""
+        tracker_mavros 空转 (MAVROS 未开), 跟踪器永远连不上飞控。
+        sensors:=false: 传感节点由常驻传感层 (传感链路按钮) 托管发布, 关掉
+        各链路内置实例避免同一路传感器双实例重复发布 (全部链路的 launch
+        均已声明 sensors 参数)。"""
         args = config.vehicle_config_args(link, self._px4_target())
         if link.get('need_link'):
             key = self._selected_link()
             if key:
                 args.append(f'tracker:={key}')
+        if link.get('sensors_gate', True):
+            args.append('sensors:=false')
         return args
 
     def _flight_start_cmd(self, link):
@@ -122,6 +127,13 @@ class FlightPanelMixin:
             if was is link:                  # 刚才运行的就是它 → 纯停止
                 return
         self.running_flight = link
+        # 传感层兜底: 常驻传感层随地面站自动拉起, 若仍未运行 (如启动失败)
+        # 则再次拉起 (否则算法节点全部空等 /airsim/* 数据, 界面无任何报错
+        # 难排查)
+        if not self.sensor_proc.is_running():
+            self.log.warning(f'{link["name"]}: 传感链路未运行, 先自动拉起 '
+                             '(传感数据由常驻传感层提供)')
+            self._start_sensor_layer()
         cmd = self._flight_start_cmd(link)
         # external_output 链路 (SUPER): ros2 launch 给节点 stdout 的管道上无法
         # 原位刷新状态板表格 (isatty 恒为假), 把地面站自己的终端设备路径经

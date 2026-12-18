@@ -47,6 +47,7 @@ from .map_view import MapView
 from .panels import ui_style
 from .panels.algo_panel import AlgoPanelMixin
 from .panels.flight_panel import FlightPanelMixin
+from .panels.sensor_panel import SensorPanelMixin
 from .panels.takeover_panel import TakeoverPanelMixin, make_action_pair
 from .panels.link_panel import LinkPanelMixin
 from .panels.px4_panel import Px4PanelMixin
@@ -56,13 +57,15 @@ from .panels.track_takeover_panel import TrackTakeoverPanelMixin
 from .panels.vehicle_panel import VehiclePanelMixin
 from .processes import ManagedProcess
 from .screen_capture import ScreenCapture
+from .sensor_monitor import SensorMonitor
 from .telemetry_bar import TelemetryBar
 from .ulg_window import UlgAnalyzerWindow
 from .vehicle_control import VehicleController
 
 
 class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
-                 AlgoPanelMixin, FlightPanelMixin, TrackTakeoverPanelMixin,
+                 AlgoPanelMixin, FlightPanelMixin, SensorPanelMixin,
+                 TrackTakeoverPanelMixin,
                  TakeoverPanelMixin, TeleopPanelMixin, RouteFlightPanelMixin,
                  QMainWindow):
     """主窗口: 组装各功能域面板 (mixin 提供) + 33ms 主轮询调度,
@@ -118,6 +121,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.teleop_proc = ManagedProcess(self.log, '遥控节点', on_line=proc_line)
         self.route_proc = ManagedProcess(self.log, '航线执行节点', on_line=proc_line)
         self.safety_proc = ManagedProcess(self.log, 'CBF 点云降采样', on_line=proc_line)
+        self.sensor_proc = ManagedProcess(self.log, '传感链路', on_line=proc_line)
 
         # 飞行控制: 独立 RPC 会话 (与相机抓取互不拖累)
         self.veh_ctrl = VehicleController(self.log, host, config.AIRSIM_RPC_PORT)
@@ -126,6 +130,16 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         # 视觉算法/飞行链路/降落/遥控 UI 状态
         self.running_algo = None
         self.running_flight = None   # 运行中的飞行链路 (config.FLIGHT_LINKS 项)
+        # 传感链路 (常驻传感层): 随地面站自动拉起后台常驻, 无手动启停;
+        # sensor_auto = 进程退出后自动重启的开关; _sensor_exit_t 记录退出
+        # 发现时刻 (5s 退避重启); _sensor_logged/_sensor_wait_logged 心跳日志去重
+        self.sensor_auto = False
+        self._sensor_exit_t = None
+        self._sensor_restart_log_t = 0.0
+        self._sensor_logged = set()
+        self._sensor_wait_logged = set()
+        # 传感心跳监视 (独立节点+独立 spin 预算, 见 sensor_monitor.py)
+        self.sensor_mon = SensorMonitor()
         self._last_landing_seq = 0     # 已处理的降落状态事件序号
         self._last_teleop_seq = 0      # 已处理的遥控状态事件序号
         self._last_route_seq = 0       # 已处理的航线执行状态事件序号
@@ -170,6 +184,11 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.toolbar.addWidget(self._build_ulg_button())
         self._build_capture_buttons()   # 截屏/录制 (整窗, 见 screen_capture.py)
         self.addToolBar(self.toolbar)
+
+        # 传感层随地面站自动拉起: UE 未上线时传感节点连接重试等待
+        # (airsim_common.hpp connect_airsim), 进程若退出由 _check_sensor_alive
+        # 自动重启 —— 地面站常驻期间传感层保持可用, 算法链路即启即用
+        self._start_sensor_layer()
 
         # 右栏布局 (自上而下): 航线地图 + 罗盘并排一行 → 云台 (视场角
         # 竖排在云台方向键右侧) → 手动遥控
@@ -253,6 +272,8 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
                 rclpy.spin_once(self.node, timeout_sec=0)
         except Exception:
             pass
+        # 传感心跳: 独立节点单独排空 (不占主节点回调预算, 见 sensor_monitor.py)
+        self.sensor_mon.spin(16)
         # 遥测条 + 罗盘 + 航线地图刷新 (数据随 0.5s 飞控心跳采样)
         tele = self.veh_ctrl.get_telemetry()
         self.tele_bar.update_values(tele)
@@ -305,6 +326,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.algo_panel.refresh()
         self._check_algo_alive()
         self._check_flight_alive()   # 链路进程异常退出则复位按钮
+        self._check_sensor_alive()   # 传感层异常退出自动重启 + 心跳日志
         self._check_px4_alive()      # PX4 进程异常退出则复位按钮
         self._check_link_alive()     # 桥进程异常退出则复位按钮
         # 飞行控制按钮: 需 PX4 已启动 + RPC 已连通, 且未被遥控/视觉反控/
@@ -481,6 +503,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
                 if self.teleop_act.isChecked() else None,
             self.teleop_proc.stop,
             self.safety_proc.stop,
+            self.sensor_proc.stop,   # 常驻传感层兜底回收
             self._stop_px4,
             lambda: [self._stop_link(k) for k in list(self.link_procs)],
             self.veh_ctrl.stop,

@@ -1,0 +1,155 @@
+# sensors —— 常驻传感层 launch (算法无关, 供地面站托管)
+#
+# 目的: 把 /airsim/* 传感桥节点的生命周期从各算法 launch 中拆出来, 由地面站
+#       (或命令行) 一键常驻拉起。传感层运行期间话题数据持续发布, 算法链路
+#       (各算法 launch 传 sensors:=false) 启动后直接订阅现成话题, 即启即用;
+#       未启动算法时 GCS 也可据此监视各传感器心跳。
+#
+# 用法 (需先启动 PX4 SITL + Windows 端 UE, 且 source env.sh 拿到 PX4_SIM_HOST_ADDR):
+#   ros2 launch flylab_flight sensors.launch.py              # 全部传感器
+#   ros2 launch flylab_flight sensors.launch.py lidar:=false # 关雷达 (省 UE 采集压力)
+#   ros2 launch flylab_flight sensors.launch.py scene:=false # 只留深度+IMU+odom
+#
+# 注意: 与各算法 launch 内置的传感节点互斥 —— 算法经地面站启动时会自动注入
+#       sensors:=false; 命令行直接跑算法 launch 时若传感层已在运行, 也须传
+#       sensors:=false, 否则同一路传感器会双实例重复发布。
+#
+# 话题速查 (与 test_sensors.launch.py 一致, 见其头注):
+#   /airsim/cam/<相机名>/image_raw   场景图 mono8 (grayscale 默认开, ORB-SLAM3
+#                                    要求 mono8; VINS 自转 mono8, GCS 显示走
+#                                    直连 RPC 不经此话题) / 深度图 32FC1 米
+#   /airsim/cam/<相机名>/camera_info 针孔内参 (FOV+分辨率)
+#   /airsim/imu/data                 IMU FLU 200Hz (/data_raw 为 FRD 原生)
+#   /airsim/odom                     真值里程计 ENU 100Hz + TF world->base_link
+#                                    + /sim_clock_offset 共享时钟基准广播
+#   /airsim/lidar/points_raw         原始点云 (传感器系 NED)
+#   /airsim/gps /airsim/baro /airsim/mag   导航传感器 50Hz
+#
+# 场景相机与深度相机是两个 airsim_camera 实例 (image_type 对节点内所有相机
+# 生效, 无法合一); 两者分别打包一次 simGetImages RPC, 各自硬件同步。
+#
+# 雷达参数须与 UE 端 settings.json 的 Lidar1 一致 (GPU 雷达/通道数/转速)。
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+
+def generate_launch_description():
+    # ---- 可插拔开关 (全开默认; 不用的关掉减小 UE 端采集压力) ----
+    declare_scene = DeclareLaunchArgument(
+            'scene', default_value='true',
+            description='场景相机 (left_cam,right_cam, Scene mono8)')
+    declare_depth = DeclareLaunchArgument(
+            'depth', default_value='true',
+            description='深度相机 (depth_cam, DepthPlanar 32FC1 米)')
+    declare_imu = DeclareLaunchArgument(
+            'imu', default_value='true',
+            description='IMU 采集节点 (200Hz)')
+    declare_odom = DeclareLaunchArgument(
+            'odom', default_value='true',
+            description='真值里程计节点 (100Hz + TF + 时钟基准广播)')
+    declare_lidar = DeclareLaunchArgument(
+            'lidar', default_value='true',
+            description='LiDAR 采集节点')
+    declare_nav = DeclareLaunchArgument(
+            'nav', default_value='true',
+            description='GPS/气压计/磁力计节点 (50Hz)')
+
+    # ---- 场景相机 (VINS 单目只订 left_cam, 双目/ORB 用双相机, 单例超集) ----
+    # grayscale 默认开: ORB-SLAM3 的 cv_bridge 不转码, 必须 mono8; VINS 与
+    # GCS 显示均不受影响 (前者自转 mono8, 后者走直连 RPC)
+    airsim_camera_scene = Node(
+            package='flylab_flight',
+            executable='airsim_camera',
+            name='airsim_camera_scene',
+            output='screen',
+            condition=IfCondition(LaunchConfiguration('scene')),
+            parameters=[{'camera_names': 'left_cam,right_cam',
+                         'image_type': 0,
+                         'grayscale': True,
+                         'period_ms': 33}])
+
+    # ---- 深度相机 (深度建图/EGO 避障消费, 附 camera_info + 安装静态 TF) ----
+    airsim_camera_depth = Node(
+            package='flylab_flight',
+            executable='airsim_camera',
+            name='airsim_camera_depth',
+            output='screen',
+            condition=IfCondition(LaunchConfiguration('depth')),
+            parameters=[{'camera_names': 'depth_cam',
+                         'image_type': 1,
+                         'period_ms': 33}])
+
+    # ---- IMU (200Hz, FLU 标准话题) ----
+    airsim_imu = Node(
+            package='flylab_flight',
+            executable='airsim_imu',
+            name='airsim_imu',
+            output='screen',
+            condition=IfCondition(LaunchConfiguration('imu')),
+            parameters=[{'period_ms': 5}])
+
+    # ---- 真值里程计 + world->base_link TF + /sim_clock_offset 时钟基准 ----
+    # 算法链路共用: 相机/雷达节点锁此基准对齐时间轴 (EMA 自校准会吸收各自
+    # RPC 轮询延迟, 轴间错位数百 ms, 详见 airsim_common.hpp SimClockSync)
+    airsim_odom = Node(
+            package='flylab_flight',
+            executable='airsim_odom',
+            name='airsim_odom',
+            output='screen',
+            condition=IfCondition(LaunchConfiguration('odom')),
+            parameters=[{'odom_period_ms': 10,
+                         'enable_tf': True}])
+
+    # ---- LiDAR (参数必须与 UE 端 settings.json 的 Lidar1 一致) ----
+    # lidar_period_ms=25: SUPER 避障链路同款 (缩小帧龄抖动 0~100ms -> 0~25ms);
+    # FAST-LIO 原链路用 50 也兼容 (每圈一帧靠 sim_stamp 去重, 25 只是轮询更密)
+    declare_gpu_lidar = DeclareLaunchArgument(
+            'gpu_lidar', default_value='true',
+            description='UE 端是否使用 GPULidar (SensorType 8)')
+    declare_num_channels = DeclareLaunchArgument(
+            'num_channels', default_value='64',
+            description='UE 端 Lidar1 NumberOfChannels')
+    declare_rotation_hz = DeclareLaunchArgument(
+            'rotation_frequency', default_value='10.0',
+            description='UE 端 Lidar1 RotationsPerSecond')
+    airsim_lidar = Node(
+            package='flylab_flight',
+            executable='airsim_lidar',
+            name='airsim_lidar',
+            output='screen',
+            condition=IfCondition(LaunchConfiguration('lidar')),
+            parameters=[{'use_gpu_lidar': LaunchConfiguration('gpu_lidar'),
+                         'num_channels': LaunchConfiguration('num_channels'),
+                         'rotation_frequency': LaunchConfiguration('rotation_frequency'),
+                         'lidar_period_ms': 25}])
+
+    # ---- 导航传感器 (GPS/气压计/磁力计) ----
+    airsim_nav = Node(
+            package='flylab_flight',
+            executable='airsim_nav',
+            name='airsim_nav',
+            output='screen',
+            condition=IfCondition(LaunchConfiguration('nav')),
+            parameters=[{'period_ms': 20}])
+
+    ld = LaunchDescription()
+
+    ld.add_action(declare_scene)
+    ld.add_action(declare_depth)
+    ld.add_action(declare_imu)
+    ld.add_action(declare_odom)
+    ld.add_action(declare_lidar)
+    ld.add_action(declare_nav)
+    ld.add_action(declare_gpu_lidar)
+    ld.add_action(declare_num_channels)
+    ld.add_action(declare_rotation_hz)
+    ld.add_action(airsim_camera_scene)
+    ld.add_action(airsim_camera_depth)
+    ld.add_action(airsim_imu)
+    ld.add_action(airsim_odom)
+    ld.add_action(airsim_lidar)
+    ld.add_action(airsim_nav)
+    return ld

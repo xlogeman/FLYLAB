@@ -1,11 +1,22 @@
 import os
 import launch_ros.actions
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration
 from ament_index_python.packages import get_package_share_directory
+
+# sensors:=true (默认) 时随链路启动内置传感节点; 地面站常驻传感层
+# (sensors.launch.py) 已在发布同一批话题, 故经地面站启动时注入
+# sensors:=false 避免双实例重复发布
 
 
 def generate_launch_description():
     pkg_share = get_package_share_directory('flylab_flight')
+
+    declare_sensors = DeclareLaunchArgument(
+            'sensors', default_value='true',
+            description='是否启动内置传感节点 (地面站托管传感层时传 false)')
 
     # RVIZ2显示配置
     orb_slam3_rviz_path = os.path.join(pkg_share, 'rviz/orb_slam3/orb_slam3.rviz')
@@ -26,6 +37,7 @@ def generate_launch_description():
         executable='airsim_camera',
         name='airsim_camera_stereo',
         output='screen',
+        condition=IfCondition(LaunchConfiguration('sensors')),
         parameters=[{'camera_names': 'left_cam,right_cam', 'grayscale': True}]
     )
     airsim_imu = launch_ros.actions.Node(
@@ -33,6 +45,7 @@ def generate_launch_description():
         executable='airsim_imu',
         name='airsim_imu',
         output='screen',
+        condition=IfCondition(LaunchConfiguration('sensors')),
         parameters=[{'period_ms': 5}]
     )
     airsim_odom = launch_ros.actions.Node(
@@ -40,6 +53,7 @@ def generate_launch_description():
         executable='airsim_odom',
         name='airsim_odom',
         output='screen',
+        condition=IfCondition(LaunchConfiguration('sensors')),
         parameters=[{'odom_period_ms': 10}]
     )
 
@@ -66,6 +80,7 @@ def generate_launch_description():
 
     # Create the launch description and populate
     ld = LaunchDescription()
+    ld.add_action(declare_sensors)
     ld.add_action(airsim_camera)
     ld.add_action(airsim_imu)
     ld.add_action(airsim_odom)

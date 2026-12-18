@@ -36,6 +36,9 @@ def generate_launch_description():
     start_mavros = LaunchConfiguration('mavros', default='true')
     fcu_url = LaunchConfiguration('fcu_url', default='udp://:14542@')
     drone_id = LaunchConfiguration('drone_id', default='0')
+    # 内置传感节点开关: 地面站常驻传感层 (sensors.launch.py) 已在发布同一批
+    # 话题, 经地面站启动时注入 sensors:=false 避免双实例重复发布
+    use_sensors = LaunchConfiguration('sensors', default='true')
 
     # MAVROS 启动条件: tracker 选了 mavros 且 mavros 参数未关闭
     need_mavros = PythonExpression([
@@ -50,6 +53,8 @@ def generate_launch_description():
         DeclareLaunchArgument('mavros', default_value='true', description='是否随 launch 启动 MAVROS (tracker:=mavros 且已手动启动则设为 false)'),
         DeclareLaunchArgument('fcu_url', default_value='udp://:14542@', description='MAVROS 飞控连接串 (PX4 MAVROS 专属实例 14582→14542)'),
         DeclareLaunchArgument('drone_id', default_value='0', description='Drone ID'),
+        DeclareLaunchArgument('sensors', default_value='true',
+                              description='是否启动内置传感节点 (地面站托管传感层时传 false)'),
 
         # 可选: MicroXRCEAgent (PX4 与 ROS2 的 uXRCE-DDS 桥)
         ExecuteProcess(
@@ -65,6 +70,7 @@ def generate_launch_description():
             executable='airsim_camera',
             name='airsim_camera_depth',
             output='screen',
+            condition=IfCondition(use_sensors),
             parameters=[{'camera_names': 'depth_cam', 'image_type': 1}],
         ),
         Node(
@@ -72,6 +78,7 @@ def generate_launch_description():
             executable='airsim_imu',
             name='airsim_imu',
             output='screen',
+            condition=IfCondition(use_sensors),
             parameters=[{'period_ms': 5}],
         ),
         Node(
@@ -79,6 +86,7 @@ def generate_launch_description():
             executable='airsim_odom',
             name='airsim_odom',
             output='screen',
+            condition=IfCondition(use_sensors),
             parameters=[{'odom_period_ms': 10}],
         ),
         Node(
@@ -86,6 +94,7 @@ def generate_launch_description():
             executable='airsim_nav',
             name='airsim_nav',
             output='screen',
+            condition=IfCondition(use_sensors),
             parameters=[{'period_ms': 20}],
         ),
 

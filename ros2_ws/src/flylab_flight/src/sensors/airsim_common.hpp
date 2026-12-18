@@ -11,11 +11,13 @@
 #include <rclcpp/rclcpp.hpp>
 #include <tf2/LinearMath/Quaternion.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 
 // AirSim C++ 客户端核心头文件 (以下宏与 include 顺序不可调换)
 #include "common/common_utils/StrictMode.hpp"
@@ -42,12 +44,31 @@ inline std::string airsim_host() {
     return ip_env ? ip_env : "172.28.144.1";
 }
 
-// 建立并确认一条独立 RPC 通道。失败抛异常, 由节点构造函数统一转为 fatal。
-// 每路高频数据流(图像/IMU/雷达/里程计)应各用一条独立通道 + 独立定时器线程, 互不阻塞。
-inline std::unique_ptr<AirSimClient> connect_airsim(const std::string& ip) {
+// 建立并确认一条独立 RPC 通道。UE 端未就绪时重试等待 (默认 30 次 x 2s = 60s,
+// 供地面站常驻传感层容忍 UE 晚启动), 超限仍失败抛异常, 由节点构造函数统一
+// 转为 fatal。每路高频数据流(图像/IMU/雷达/里程计)应各用一条独立通道 +
+// 独立定时器线程, 互不阻塞。
+inline std::unique_ptr<AirSimClient> connect_airsim(const std::string& ip,
+                                                    int retries = 30,
+                                                    int interval_ms = 2000) {
     auto client = std::make_unique<AirSimClient>(ip);
-    client->confirmConnection();
-    return client;
+    auto logger = rclcpp::get_logger("airsim_connect");
+    for (int i = 1; i <= retries; ++i) {
+        try {
+            client->confirmConnection();
+            return client;
+        } catch (const std::exception& e) {
+            if (i == 1 || i % 5 == 0) {
+                RCLCPP_WARN(logger, "AirSim 连接失败 (第 %d/%d 次): %s%s",
+                            i, retries, e.what(),
+                            i < retries ? ", 稍后重试 (UE 端未就绪?)" : ", 放弃");
+            }
+            if (i < retries) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(interval_ms));
+            }
+        }
+    }
+    throw std::runtime_error("AirSim Connection Failed");
 }
 
 // =========================================================================

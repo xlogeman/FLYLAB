@@ -10,6 +10,13 @@ from ament_index_python.packages import get_package_share_directory
 def generate_launch_description():
     pkg_share = get_package_share_directory('flylab_flight')
 
+    # sensors:=true (默认) 时随链路启动内置传感节点; 地面站常驻传感层
+    # (sensors.launch.py) 已在发布同一批话题, 故经地面站启动时注入
+    # sensors:=false 避免双实例重复发布
+    declare_sensors = DeclareLaunchArgument(
+            'sensors', default_value='true',
+            description='是否启动内置传感节点 (地面站托管传感层时传 false)')
+
     # RViz2 显示配置: flylab_flight 适配版 fast_lio.rviz
     # (话题 /cloud_registered /cloud_registered_body /Odometry /path, TF camera_init -> body)
     rviz_use = LaunchConfiguration('rviz')
@@ -70,6 +77,7 @@ def generate_launch_description():
             executable='airsim_lidar',
             name='airsim_lidar',
             output='screen',
+            condition=IfCondition(LaunchConfiguration('sensors')),
             parameters=[{'use_gpu_lidar': LaunchConfiguration('gpu_lidar'),
                          'num_channels': LaunchConfiguration('num_channels'),
                          'rotation_frequency': LaunchConfiguration('rotation_frequency'),
@@ -79,6 +87,7 @@ def generate_launch_description():
             executable='airsim_imu',
             name='airsim_imu',
             output='screen',
+            condition=IfCondition(LaunchConfiguration('sensors')),
             parameters=[{'period_ms': 5}])
     # 时钟基准广播源: 仿真时间 -> ROS 时间的线性映射 offset 必须全链路共享。
     # 缺了它, airsim_lidar/airsim_imu 各自 EMA 自校准, 轴间错位可达数百 ms
@@ -88,6 +97,7 @@ def generate_launch_description():
             executable='airsim_odom',
             name='airsim_odom',
             output='screen',
+            condition=IfCondition(LaunchConfiguration('sensors')),
             parameters=[{'odom_period_ms': 10}])
     bridge_fastlio = Node(
             package='flylab_flight',
@@ -104,6 +114,7 @@ def generate_launch_description():
     ld.add_action(declare_gpu_lidar)
     ld.add_action(declare_num_channels)
     ld.add_action(declare_rotation_hz)
+    ld.add_action(declare_sensors)
     ld.add_action(airsim_lidar)
     ld.add_action(airsim_imu)
     ld.add_action(airsim_odom)

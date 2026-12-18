@@ -42,6 +42,9 @@ def generate_launch_description():
     start_mavros = LaunchConfiguration('mavros', default='true')
     fcu_url = LaunchConfiguration('fcu_url', default='udp://:14542@')
     gpu_lidar = LaunchConfiguration('gpu_lidar', default='true')
+    # 内置传感节点开关: 地面站常驻传感层 (sensors.launch.py) 已在发布同一批
+    # 话题, 经地面站启动时注入 sensors:=false 避免双实例重复发布
+    use_sensors = LaunchConfiguration('sensors', default='true')
     # SUPER 配置文件名 (configs/super_planner/ 下), 地面站按机型传
     # <机型>.yaml, 未传时用默认 flylab_flight_super.yaml
     super_config = LaunchConfiguration('config', default='flylab_flight_super.yaml')
@@ -62,6 +65,8 @@ def generate_launch_description():
         DeclareLaunchArgument('fcu_url', default_value='udp://:14542@', description='MAVROS 飞控连接串'),
         DeclareLaunchArgument('gpu_lidar', default_value='true',
                               description='UE 端是否使用 GPULidar (需 settings.json 中 Lidar1 SensorType=8)'),
+        DeclareLaunchArgument('sensors', default_value='true',
+                              description='是否启动内置传感节点 (地面站托管传感层时传 false)'),
         DeclareLaunchArgument('config', default_value='flylab_flight_super.yaml',
                               description='SUPER 配置文件名 (configs/super_planner/ 下), 可按机型选择'),
         DeclareLaunchArgument('board_tty', default_value='',
@@ -85,6 +90,7 @@ def generate_launch_description():
             executable='airsim_lidar',
             name='airsim_lidar',
             output='screen',
+            condition=IfCondition(use_sensors),
             # lidar_period_ms=25: 缩小帧龄抖动 (0~100ms -> 0~25ms), 降低点云
             # 安放误差; 40Hz 轻量 RPC 只读 UE 缓存帧, 重复帧由节点内去重过滤
             parameters=[{'use_gpu_lidar': LaunchConfiguration('gpu_lidar'),
@@ -95,6 +101,7 @@ def generate_launch_description():
             executable='airsim_odom',
             name='airsim_odom',
             output='screen',
+            condition=IfCondition(use_sensors),
             parameters=[{'odom_period_ms': 10}],
         ),
         Node(
