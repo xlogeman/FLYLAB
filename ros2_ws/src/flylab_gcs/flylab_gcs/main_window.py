@@ -3,13 +3,14 @@
 
 模块分层 (细节见各文件):
   config/             全局配置包 (话题/命令/云台/值域/算法注册表按域拆分, 改对应子模块)
-  ros_node.py         ROS 节点 (订阅/发布 + TeeLogger 日志分流)
+  ros_node.py         ROS 节点 (订阅/发布集线器; 支撑: log_tee.py 日志分流
+                      / display_forwarder.py 显示帧转发线程)
   camera_grabber.py   视频源抓取线程 (AirSim RPC/本机摄像头/文件)
   gimbal_controller.py 云台控制器 (云台/FOV/航向跟随状态机 + 独立 RPC 线程)
                       (支撑: quat_math.py / gimbal.py / camera_sources.py)
   vehicle_control.py  飞行控制 (独立 RPC 会话: 解锁/起飞/降落/悬停/返航/上锁)
   processes.py        托管子进程 (PX4 SITL/通信链路/算法/降落节点的生命周期)
-  log_panel.py        画面下方日志框 (TeeLogger 分流 + PX4 输出接管, 抗刷屏)
+  log_panel.py        画面下方日志框 (log_tee 分流 + PX4 输出接管, 抗刷屏)
   screen_capture.py   整窗截屏与录制 (工具栏"截屏/录制"按钮, 界面级捕获)
   功能域面板 (mixin, 纯搬移自本文件, 见 panels/ 子包):
     panels/px4_panel.py      PX4 SITL 一键启停

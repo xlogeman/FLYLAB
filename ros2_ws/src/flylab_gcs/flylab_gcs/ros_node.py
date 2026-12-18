@@ -3,11 +3,13 @@
 
 界面通过 get_annotations() 轮询取模型标注、调用 publish_* 发指令，
 不直接接触任何 rclpy 对象。将来加订阅/发布只改这里。
+
+职责分层 (本模块 = 话题集线器):
+  log_tee.py          rclpy 日志分流器 (终端照常 + 界面日志框回调)
+  display_forwarder.py 显示帧转发线程 (30Hz 转发, 与 GUI 轮询解耦)
 """
 import json
-import threading
 import time
-from array import array
 
 import numpy as np
 import rclpy
@@ -18,151 +20,10 @@ from sensor_msgs.msg import Image, PointCloud2
 from std_msgs.msg import Bool, Float64, Float64MultiArray, String
 
 from . import config
+from .display_forwarder import DisplayForwarder
 from .latched_sync import LATCHED_QOS, LatchedPublisher
+from .log_tee import TeeLogger
 from .overlay import parse_message
-
-
-class TeeLogger:
-    """rclpy Logger 分流器: 终端照常输出, 同时回调 (级别, 文本) 给界面日志框。
-    回调可能来自任意线程, 线程安全由回调方保证。
-
-    注意: rclpy 按"调用点代码行"记忆 severity, 同一行发不同级别会抛异常,
-    因此各级别走独立调用点 (不用 getattr 转发)。
-    """
-
-    def __init__(self, ros_logger):
-        self._ros = ros_logger
-        self._sink = None
-
-    def set_sink(self, sink):
-        self._sink = sink
-
-    def _tee(self, level, msg, *args, **kwargs):
-        if self._sink is not None:
-            try:
-                self._sink(level.upper(), str(msg))
-            except Exception:
-                pass    # 界面日志框异常不拖累 ROS 日志与主流程
-
-    def debug(self, msg, *a, **kw):
-        try:
-            return self._ros.debug(msg, *a, **kw)
-        except Exception:
-            pass    # 日志异常永不炸调用方线程 (飞控/抓取线程曾因此崩溃)
-        self._tee('DEBUG', msg)
-
-    def info(self, msg, *a, **kw):
-        try:
-            return self._ros.info(msg, *a, **kw)
-        except Exception:
-            pass
-        self._tee('INFO', msg)
-
-    def warning(self, msg, *a, **kw):
-        try:
-            return self._ros.warning(msg, *a, **kw)
-        except Exception:
-            pass
-        self._tee('WARNING', msg)
-
-    def error(self, msg, *a, **kw):
-        try:
-            return self._ros.error(msg, *a, **kw)
-        except Exception:
-            pass
-        self._tee('ERROR', msg)
-
-    def fatal(self, msg, *a, **kw):
-        try:
-            return self._ros.fatal(msg, *a, **kw)
-        except Exception:
-            pass
-        self._tee('FATAL', msg)
-
-
-class DisplayForwarder(threading.Thread):
-    """显示帧转发线程 —— 大图序列化/publish 从 GUI 线程整体挪出。
-
-    RELIABLE 大图 publish() 可能阻塞等 ACK (实测曾把 GUI 定时器拖到 ~5Hz),
-    故独立成线程: GUI 线程只往单槽放最新帧引用, 本线程按固定频率发布;
-    上一帧没发完就跳过本轮 —— 最新帧优先, 慢了就丢帧, 永不积压。
-    线程持有独立 node, 无订阅者时不序列化。
-    """
-
-    def __init__(self):
-        super().__init__(daemon=True)
-        self._lock = threading.Lock()
-        self._frame = None        # 最新待发帧 (ndarray 引用)
-        self._publishing = False  # 上一帧是否仍在发送中 (阻塞时跳帧)
-        self.fwd_count = 0        # 2s 统计窗口内的实际发布帧数 (供界面告警)
-        self._running = True
-
-    def set_frame(self, arr):
-        """GUI 线程调用: 记录最新帧引用 (O(1), 无拷贝)。"""
-        with self._lock:
-            self._frame = arr
-
-    def take_fwd_stats(self):
-        """取出并清零统计窗口内的实际发布帧数 (供界面断流告警)。"""
-        with self._lock:
-            count, self.fwd_count = self.fwd_count, 0
-        return count
-
-    def stop(self):
-        self._running = False
-
-    def _to_msg(self, arr):
-        # 关键: msg.data 必须赋 array.array('B') —— 赋 bytes 会触发 rclpy
-        # 字段 setter 对 900K 元素做逐元素校验 (实测 ~50ms/帧), array.array
-        # 走类型快路 (<0.01ms)
-        msg = Image()
-        msg.height, msg.width = arr.shape[:2]
-        msg.encoding = 'bgr8'
-        msg.step = int(arr.strides[0])
-        msg.header.frame_id = 'display'
-        msg.header.stamp = self._node.get_clock().now().to_msg()
-        msg.data = array('B', arr.tobytes())
-        return msg
-
-    def run(self):
-        self._node = rclpy.create_node('ground_station_display')
-        # reliable: best-effort 下大图 UDP 分片丢一个整帧就没 (实测丢帧 40%+);
-        # 若 ACK 等待限制吞吐, 改 config.DISPLAY_IMAGE_RELIABLE = False
-        qos = QoSProfile(
-            reliability=(
-                ReliabilityPolicy.RELIABLE if config.DISPLAY_IMAGE_RELIABLE
-                else ReliabilityPolicy.BEST_EFFORT),
-            history=HistoryPolicy.KEEP_LAST, depth=2)
-        pub = self._node.create_publisher(
-            Image, config.DISPLAY_IMAGE_TOPIC, qos)
-        # 2ms 唤醒: 帧到达即发布 (提交点直挂回调后帧成对到达, 28Hz 节拍
-        # 会把一对帧坍缩成 ~1 帧 -> 发布速率只有提交的一半)。放宽节拍后
-        # 发布速率=提交速率, 接收端 KeepLast(1)+最新帧语义自会丢积压;
-        # 单次 publish 仅 ~0.7ms, 空转开销可忽略
-        period = 0.002
-        try:
-            while self._running and rclpy.ok():
-                t0 = time.monotonic()
-                with self._lock:
-                    frame = self._frame
-                    self._frame = None
-                    busy = self._publishing
-                # 无订阅者/上一帧未发完: 跳过, 新帧留在单槽里等下一轮
-                if (frame is not None and not busy
-                        and pub.get_subscription_count() > 0):
-                    self._publishing = True
-                    try:
-                        pub.publish(self._to_msg(frame))
-                        with self._lock:
-                            self.fwd_count += 1
-                    except Exception:
-                        # 退出竞态: shutdown 作废上下文时正好在 publish, 静默吞掉
-                        pass
-                    finally:
-                        self._publishing = False
-                time.sleep(max(0.0, period - (time.monotonic() - t0)))
-        finally:
-            self._node.destroy_node()
 
 
 class GroundStationNode(Node):
