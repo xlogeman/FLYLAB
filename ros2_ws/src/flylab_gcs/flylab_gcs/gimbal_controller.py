@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""软件云台控制器 —— 云台/视场角/航向跟随的状态机 + 独立 RPC 线程。
+"""软件云台控制器 —— 云台/视场角/航向跟随的控制律 + 界面 API。
 
 与视频抓取 (camera_grabber.Grabber) 解耦: 抓取线程只拉图, 本模块经独立
 RPC 连接下发相机姿态 (simSetCameraPose) 与视场角 (simSetCameraFov) ——
@@ -15,11 +15,13 @@ offboard 通道, GCS P 律); 'algo' = 反控算法经 gimbal_follow 请求 (算�
 是 offboard 唯一写者, 偏航指令由算法注入, GCS 只做反卷与误差广播)。
 相机侧反卷与来源无关; 算法来源靠 gimbal_cmd 心跳超时自动退出。
 
+职责分层 (本模块 = 控制律 + 对外 API, 共享状态单一持有者):
+  gimbal_rpc.py    RPC 线程: 连接生命周期/循环节拍/重连退避
+  gimbal_probe.py  设备探测: 机型配置轮询采纳/连接纪元裁决/FOV 采集
 支撑模块 (纯函数):
   quat_math.py  四元数数学工具
   gimbal.py     云台限位/相机位姿测量
 """
-import json
 import math
 import threading
 import time
@@ -32,30 +34,11 @@ except ImportError:
     import cosysairsim as airsim
 
 from . import config
-from .gimbal import (APPLY_TOL_DEG, MountNotReady, clamp_gimbal,
-                     capture_mount)
+from .gimbal import APPLY_TOL_DEG, clamp_gimbal
+from .gimbal_probe import DEFAULT_CAMERAS, VEHICLE, VehicleProbe
+from .gimbal_rpc import GimbalRpc
 from .quat_math import (gimbal_pitch_quat, gimbal_yaw_quat, quat_conj,
                         quat_mul, quat_rot_vec, quat_yaw_el)
-
-VEHICLE = 'PX4'
-# settings.json 里配置过的全部相机: simSetCameraPose 按机体系下发, 首次
-# 同步时逐个下发一次 (供 UE 重玩检测), 切到某相机时指纹含相机名必失配
-DEFAULT_CAMERAS = ['left_cam', 'front_cam', 'right_cam', 'depth_cam']
-# 云台线程循环节拍: 摇杆步进/回中动画的推进频率 (下发频率仍由
-# GIMBAL_HOLD_HZ 节流; RPC 与拉图分离, 姿态跟随重下发不占抓取往返)
-GIMBAL_LOOP_HZ = 50
-# 相机真实 FOV 轮询周期 (秒): UE 侧机型热换装/配置改动原地重建相机,
-# RPC 连接不断 (连接纪元不触发), 只能靠周期比对 simGetCameraInfo 察觉
-FOV_POLL_INTERVAL = 1.0
-
-# 安装基准校验阈值 (连接纪元后判定相机是否被重建): 新采位姿与参照
-# (缓存基准 / 最近一次成功下发位姿) 姿态差 ≤2° 且位置差 ≤5cm 视为一致。
-# 机型热切换在 UE 侧整体重建 SimMode 并按新机型 settings 重新生成相机,
-# 安装位姿/FOV 与上一机型不同; 不校验的话旧基准会在下次下发瞬间
-# (典型为起飞时机体姿态变化令下发指纹失配) 写到新相机上, 画面突变成
-# 上一个机型的相机视角
-MOUNT_RESYNC_ANGLE_DEG = 2.0
-MOUNT_RESYNC_POS_M = 0.05
 
 
 def _wrap180(deg):
@@ -66,16 +49,16 @@ def _wrap180(deg):
     return d - 180.0
 
 
-class GimbalController(threading.Thread):
-    """云台/FOV/航向跟随控制器 (后台线程, 独立 RPC 连接)。
+class GimbalController:
+    """云台/FOV/航向跟随控制器 (控制律 + 对外 API, 经 GimbalRpc 线程驱动)。
 
     由 Grabber 创建并驱动: 源切换经 on_camera_changed 通知 (相机镜像 +
     置 dirty), 连接状态经 set_connected 通知, 连接纪元 (0->1) 经
-    on_connected 触发云台复核与 FOV 重采。界面经 Grabber 的委托方法
-    访问, 不直接持有本类。"""
+    on_connected 触发云台复核与 FOV 重采。start() 拉起内部 GimbalRpc
+    线程 (独立 RPC 连接), 界面经 Grabber 的委托方法访问, 不直接持有
+    本类。"""
 
     def __init__(self, log, host, port, camera):
-        super().__init__(daemon=True, name='gimbal-rpc')
         self.log = log
         self.host, self.port = host, int(port)
         self.lock = threading.Lock()
@@ -86,15 +69,16 @@ class GimbalController(threading.Thread):
         # 软件云台: 全局角度 (yaw, pitch), 作用于所有 AirSim 相机。
         # 云台角不持久化: 机型同步 (连接/纪元重建/机型变更) 时回中
         self._gimbal = (0.0, 0.0)
-        # 机型身份与启用相机表 (simGetVehicleConfig 轮询维护, 见 _poll_model):
-        # 安装基准直接取自 UE settings (simResetCameraToSettings 归位),
-        # 不再从"相机当前位姿"测量反推 —— UE 从不复位相机, 测量路线会被
-        # 上个会话的残留位姿污染 (画面转到机身方向)
+        # 机型身份与启用相机表 (simGetVehicleConfig 轮询维护, 见
+        # gimbal_probe.poll_model): 安装基准直接取自 UE settings
+        # (simResetCameraToSettings 归位), 不再从"相机当前位姿"测量反推
+        # —— UE 从不复位相机, 测量路线会被上个会话的残留位姿污染
+        # (画面转到机身方向)
         self._model = None
         # 最近一次采纳的机型配置指纹 (model + 各相机参数序列化, 见
-        # _cfg_fingerprint): model 相同但相机安装位/FOV/enabled 变化的
-        # 热换装 (配置面板改相机后 Tab 重选同机型) 也要能察觉, 故比对
-        # 全量配置而非仅 model
+        # gimbal_probe.cfg_fingerprint): model 相同但相机安装位/FOV/
+        # enabled 变化的热换装 (配置面板改相机后 Tab 重选同机型) 也要能
+        # 察觉, 故比对全量配置而非仅 model
         self._cfg_fp = None
         # 机型变更回调 (云台线程调用): (旧机型, 新机型)。机型同步采纳时
         # 发现机型与上次不同 (热换装/UE 重启换机) 即触发; 首次同步
@@ -108,15 +92,13 @@ class GimbalController(threading.Thread):
         self._gimbal_applied_all = {}
         # 连接纪元待裁决标记: 全体拉图 worker 断开重连 (机型切换/UE 重启/
         # 瞬态断连都会) 后, 须先用相机位姿比对裁决成因 —— 瞬态断连保留
-        # 云台状态, 相机重建才复位回中; 裁决期间暂停下发 (见 _classify_epoch)
+        # 云台状态, 相机重建才复位回中; 裁决期间暂停下发 (见
+        # gimbal_probe.classify_epoch)
         self._epoch_pending = True
-        self._epoch_retry_t = 0.0     # 裁决重试退避 (MountNotReady 时 1s 重试)
         self._fov = None           # 当前相机的视场角 (度)
         # (None=尚未采纳; 每次接通画面/换源都查询相机真实 FOV 重采纳,
-        # 见 _adopt_camera_fov / on_connected / on_camera_changed)
+        # 见 gimbal_probe.adopt_camera_fov / on_connected / on_camera_changed)
         self._fov_dirty = False       # 视场角待下发/待采纳标记
-        self._fov_adopt_t = 0.0       # 最近一次 FOV 采纳尝试时刻 (失败重试退避)
-        self._fov_poll_t = 0.0        # 最近一次 FOV 轮询时刻 (热换装检测)
         self._gimbal_anim = None   # 回中动画目标 (yaw, pitch), None=无动画
         self._anim_t_prev = 0.0
         # 摇杆连续转动: 当前角速度 (°/s) 与上次帧时刻 (None=未在转动)
@@ -145,7 +127,18 @@ class GimbalController(threading.Thread):
         self._veh_yaw_t = None       # 航向测量时刻 (monotonic, 秒)
         self._veh_yaw_prev = None    # 上拍航向 (用户转机头时按增量平移锚点用)
         self._user_yaw_t = None      # 最近一次遥控偏航杆活动时刻 (None=未在打杆)
-        self.running = True
+        # 分层组件: RPC 线程 (连接生命周期) 与设备探测 (机型/FOV), 二者
+        # 读写本对象共享状态 (单一持有者, 本类持锁)
+        self._rpc = GimbalRpc(log, host, port, self)
+        self.probe = VehicleProbe(self)
+
+    def start(self):
+        """拉起云台 RPC 后台线程 (Grabber 线程启动时调用, 兼容原
+        Thread.start 调用方)。"""
+        self._rpc.start()
+
+    def stop(self):
+        self._rpc.stop()
 
     # ---------- 状态通知 (Grabber 驱动) ----------
 
@@ -168,14 +161,25 @@ class GimbalController(threading.Thread):
         with self.lock:
             self._connected = bool(ok)
 
+    def is_connected(self):
+        """连通镜像读取 (GimbalRpc 线程建连前查询)。"""
+        with self.lock:
+            return self._connected
+
+    def camera_snapshot(self):
+        """当前相机镜像快照 (GimbalRpc 线程每拍查询):
+        (相机名, 是否 AirSim 源)。"""
+        with self.lock:
+            return self._camera, self._airsim_src
+
     def on_connected(self):
         """连接纪元 (连接数 0->1) 通知: FOV 重采 + 云台状态待裁决。
         连接纪元只说明"全体拉图 worker 都断过重连" (机型切换/UE 重启必经
         此路; UE 侧卡顿令全体 RPC 同时超时的瞬态断连也会), 成因不能只凭
         断连断定 —— 旧实现一律回中清跟随, 会把正常飞行中的云台误转回
         安装位 (画面突变)。故置 _epoch_pending, 由云台线程下一拍用相机
-        位姿比对裁决 (_classify_epoch): 相机未重建则原样保留云台角/跟随/
-        锚点并恢复下发, 判定重建才复位回中。
+        位姿比对裁决 (gimbal_probe.classify_epoch): 相机未重建则原样保留
+        云台角/跟随/锚点并恢复下发, 判定重建才复位回中。
         FOV 置 dirty 触发 _apply_fov —— 每次接通画面都清空 _fov 重采纳
         相机真实 FOV (UE 重启/SimMode 重建后 FOV 可能被改, 滑条须跟随
         画面刷新, 不保留旧值); 拖滑杆的新值仍即时生效 (set_fov)。算法
@@ -184,9 +188,6 @@ class GimbalController(threading.Thread):
             self._fov = None
             self._fov_dirty = True
             self._epoch_pending = True
-
-    def stop(self):
-        self.running = False
 
     # ---------- 软件云台 (界面线程调用, 角度由云台线程经 RPC 写入相机) ----------
 
@@ -545,8 +546,9 @@ class GimbalController(threading.Thread):
 
     def _reset_gimbal_locked(self):
         """相机重建判定成立 (机型切换/UE 重启) 后的云台状态复位 (仅云台
-        线程在已持锁时调用): 复位跟随/动画/限位标红, 云台角回中并清
-        下发记录, 置 dirty 触发重下发。
+        线程在已持锁时调用, gimbal_probe.adopt_vehicle_config 触发):
+        复位跟随/动画/限位标红, 云台角回中并清下发记录, 置 dirty 触发
+        重下发。
         云台角回中 (0,0): 相机重建即新会话, 旧角度属于上一架飞机/上一
         机型, 保留只会把新相机转到旧视角 —— 新相机按 settings 重建后在
         安装位, 回中下发即安装视角。
@@ -569,166 +571,6 @@ class GimbalController(threading.Thread):
         self._veh_yaw_prev = None
         self._user_yaw_t = None
 
-    def _pose_diff(self, a, b):
-        """两个机体系位姿 (位置 Vector3r, 四元数 Vector3r) 的差:
-        (位置差米, 姿态差度)。四元数取 |dot| 消除双覆盖符号。"""
-        pa, qa = a
-        pb, qb = b
-        dist = math.sqrt((pa.x_val - pb.x_val) ** 2 + (pa.y_val - pb.y_val) ** 2
-                         + (pa.z_val - pb.z_val) ** 2)
-        dot = abs(qa.x_val * qb.x_val + qa.y_val * qb.y_val
-                  + qa.z_val * qb.z_val + qa.w_val * qb.w_val)
-        ang = 2.0 * math.degrees(math.acos(min(1.0, dot)))
-        return dist, ang
-
-    @staticmethod
-    def _cfg_fingerprint(cfg):
-        """机型配置指纹: model + 各相机参数 (顺序无关) 的稳定序列化。
-        simGetVehicleConfig 的 JSON 浮点为 std::to_string 固定 6 位小数,
-        同一配置重复查询结果逐字节一致, 字符串比对即可。"""
-        cameras = cfg.get('cameras') or {}
-        items = sorted((name, json.dumps(d, sort_keys=True))
-                       for name, d in cameras.items())
-        return json.dumps({'model': cfg.get('model'), 'cameras': items},
-                          sort_keys=True)
-
-    def _poll_model(self, client):
-        """周期查询机型配置 (热换装检测, 仅云台线程调用): UE 侧热换装
-        原地重建相机 (RPC 连接不断, 连接纪元不触发), 只能靠轮询
-        simGetVehicleConfig 察觉 —— 配置指纹 (model + 各相机安装位/FOV/
-        enabled) 变化即整套重同步 (相机重置回新安装位 + 采纳新基准/FOV +
-        云台回中)。只比 model 会漏掉"机型不变仅改相机参数"的热换装
-        (配置面板改相机位置后 Tab 重选同机型), 那样旧安装基准会在云台
-        下发时把相机拖回旧位置 (画面跳变)。查询失败静默, 下拍重试。
-        首次同步交给纪元机制 (_classify_epoch), 此处只在已有配置缓存后
-        比对变化。"""
-        if self._cfg_fp is None:
-            return
-        try:
-            cfg = json.loads(client.simGetVehicleConfig(VEHICLE))
-        except Exception:
-            return
-        if self._cfg_fingerprint(cfg) == self._cfg_fp:
-            return
-        self._adopt_vehicle_config(client, cfg)
-
-    def _adopt_vehicle_config(self, client, cfg=None):
-        """机型同步 (安装基准的唯一来源, 仅云台线程调用): 查询
-        simGetVehicleConfig (model + 各相机 settings 参数), 逐相机
-        simResetCameraToSettings 归位 (UE 按 settings 摆回安装位),
-        然后采纳返回的机体系安装位姿为基准、FOV 同步、云台回中。
-        替代旧"从相机当前位姿测量反推安装基准"路线 —— UE 从不复位
-        相机, 测量路线会被残留位姿污染 (画面转到机身方向/拍到机身)。"""
-        if cfg is None:
-            try:
-                cfg = json.loads(client.simGetVehicleConfig(VEHICLE))
-            except Exception as e:
-                self.log(f'云台: 机型配置查询失败, 保持现状: {e}')
-                return False
-        model = cfg.get('model')
-        cameras = cfg.get('cameras') or {}
-        if not model or not cameras:
-            return False
-        mounts = {}
-        for cam in DEFAULT_CAMERAS:   # 固定顺序, 便于日志对比
-            d = cameras.get(cam) or {}
-            if not d.get('enabled'):
-                continue   # settings 禁用的相机不参与云台
-            try:
-                client.simResetCameraToSettings(cam, VEHICLE)
-            except Exception as e:
-                self.log(f'云台: {cam} 重置回安装位失败, 跳过: {e}')
-                continue
-            px, py, pz = d['pos']
-            qx, qy, qz, qw = d['quat']
-            mounts[cam] = (airsim.Vector3r(px, py, pz),
-                           airsim.Quaternionr(qx, qy, qz, qw))
-        if not mounts:
-            self.log('云台: 机型配置无启用相机, 保持现状')
-            return False
-        with self.lock:
-            old_model = self._model
-            self._model = model
-            self._cfg_fp = self._cfg_fingerprint(cfg)   # 采纳成功后记指纹
-            self._cams = [c for c in DEFAULT_CAMERAS if c in mounts]
-            self._gimbal_mount = mounts
-            self._gimbal_last = {}
-            self._gimbal_applied_all = {}
-            self._gimbal_apply_key = None
-            self._epoch_pending = False   # 本次采纳已解决任何待裁决
-            self._reset_gimbal_locked()   # 云台角回中, 跟随/动画复位
-            fov = (cameras.get(self._camera) or {}).get('fov')
-            if fov is not None:
-                self._fov = float(fov)    # 当前相机 FOV 随机型同步
-                self._fov_dirty = False
-        self.log(f'云台: 机型 {model} 已同步 ({len(mounts)} 相机重置回 '
-                 '安装位, 云台回中)')
-        # 机型真的变了 (热换装/UE 重启换机) 才通知界面层: 首次同步
-        # (old_model None) 与仅改相机参数 (model 不变) 都是静默采纳
-        hook = self.model_change_hook
-        if hook is not None and old_model is not None and old_model != model:
-            try:
-                hook(old_model, model)
-            except Exception as e:
-                self.log(f'云台: 机型变更回调失败 (忽略): {e}')
-        return True
-
-    def _classify_epoch(self, client):
-        """连接纪元后的相机身份裁决 (仅云台线程调用): 用相机"当前位姿"
-        (机体系) 区分瞬态断连与相机重建, 返回 'transient' / 'rebuild' /
-        None (无法裁决, 下拍重试)。
-
-        背景: 连接纪元有两种成因, 旧实现一律回中清跟随, 瞬态断连 (如 UE
-        游戏线程卡顿令全体 RPC 同时超时重连, 典型为 UE 侧切操控对象瞬间)
-        会把正常飞行中的云台误转回安装位 (画面突变)。而 GCS 是这些相机
-        位姿的唯一写者 (UE 原生云台稳定已关闭), 故相机当前位姿可精确反映
-        其身份, 且机体系位姿与机体姿态无关, 比对不受飞行姿态影响:
-        - 未被重建: 当前位姿 == 最近一次成功下发位姿 (_gimbal_applied_all)
-          => 瞬态断连, 保留云台状态不回中;
-        - 已被重建 (机型切换/UE 重启): 相机按 settings 在安装位重生,
-          当前位姿 != 最近下发位姿 => 触发整套机型重同步 (相机重置回
-          settings 安装位 + 采纳新基准/FOV + 云台回中, 旧角度属于旧
-          相机, 见 _adopt_vehicle_config);
-        - 与安装基准一致但 != 最近下发位姿, 或两者都不匹配 => 同样按
-          重建处理 (保守); 无任何比对参照 (从未下发过, 如首个会话) =>
-          直接按重建处理 (无状态可保留)。
-        任一相机判定重建即整机重建 (重建是原子事件)。None: 机体未稳
-        (MountNotReady, 带 1s 退避)、全部相机采集失败或机型同步失败
-        —— 调用方暂停下发, 相机保持现状, 下拍重试。"""
-        with self.lock:
-            has_history = bool(self._gimbal_mount) and bool(self._gimbal_applied_all)
-        if not has_history:
-            return 'rebuild'   # 从未下发过: 无状态可保留, 直接按新会话处理
-        verdicts = []
-        for cam in list(self._gimbal_mount):
-            try:
-                fresh = capture_mount(client, cam)
-            except MountNotReady:
-                with self.lock:
-                    if time.monotonic() - self._epoch_retry_t >= 1.0:
-                        self._epoch_retry_t = time.monotonic()
-                return None   # 机体未稳: 本拍不裁决, 下拍重试
-            except Exception:
-                continue   # 采集失败: 该相机跳过 (与 per-cam 采集异常同语义)
-            with self.lock:
-                last_applied = self._gimbal_applied_all.get(cam)
-            if last_applied is not None:
-                dist, ang = self._pose_diff(fresh, last_applied)
-                if dist <= MOUNT_RESYNC_POS_M and ang <= MOUNT_RESYNC_ANGLE_DEG:
-                    verdicts.append('transient')   # 位姿与下发记录一致: 相机未被重建
-                    continue
-            verdicts.append('rebuild')
-        if not verdicts:
-            return None   # 无可校验相机 (全部采集失败): 下拍重试
-        if 'rebuild' in verdicts:
-            # 相机已重建 (机型切换/UE 重启): 整套机型重同步 —— 相机重置回
-            # settings 安装位 + 采纳新基准/FOV + 云台回中 (见
-            # _adopt_vehicle_config); 采纳失败则下拍重试 (相机保持现状)
-            if self._adopt_vehicle_config(client):
-                return 'rebuild'
-            return None
-        return 'transient'
-
     def _apply_gimbal(self, client, yaw_deg, pitch_deg, cam_cur, q_b=None):
         """把云台角度经 simSetCameraPose 同步写到 AirSim 相机。
         q_b: 预取的机体姿态四元数 (航向跟随每拍已测, 复用省一次 RPC);
@@ -750,7 +592,7 @@ class GimbalController(threading.Thread):
             with self.lock:
                 epoch = self._epoch_pending
             if epoch:
-                verdict = self._classify_epoch(client)
+                verdict = self.probe.classify_epoch(client)
                 if verdict == 'transient':
                     # 瞬态断连: 云台角/跟随/锚点原样保留, 相机停在断连前
                     # 位姿, 本拍不下发 —— 下一拍按指纹/周期逻辑照常恢复
@@ -759,10 +601,10 @@ class GimbalController(threading.Thread):
                         self._epoch_pending = False
                     return
                 if verdict == 'rebuild':
-                    # 相机已被重建: 整套机型重同步 (_adopt_vehicle_config
+                    # 相机已被重建: 整套机型重同步 (adopt_vehicle_config
                     # 已回中/清指纹/清纪元), 本拍即以 (0,0) + 新安装基准
                     # 下发安装视角
-                    if self._adopt_vehicle_config(client):
+                    if self.probe.adopt_vehicle_config(client, cam=cam_cur):
                         yaw_deg, pitch_deg = self._gimbal
                     else:
                         return   # 同步失败 (查询失败等): 下拍重试
@@ -822,7 +664,7 @@ class GimbalController(threading.Thread):
                 # 下发记录仅在成功后更新 (供切相机后的补发判定);
                 # 指纹同步更新 (悬停抖动容差内据此跳过下发);
                 # 下发时刻在此记录 (外推差分的 dt 用真实测量间隔, 而非
-                # run() 里 RPC 前的节拍时刻)
+                # tick() 里 RPC 前的节拍时刻)
                 with self.lock:
                     self._gimbal_last = applied
                     self._gimbal_apply_key = (q_b, yaw_deg, pitch_deg, cam_cur)
@@ -838,47 +680,16 @@ class GimbalController(threading.Thread):
         finally:
             self._gimbal_dirty = False
 
-    @staticmethod
-    def _query_fov(client, cam):
-        """查询相机当前真实 FOV (度); 失败/越界返回 None。"""
-        try:
-            info = client.simGetCameraInfo(cam, VEHICLE)
-            fov = float(info['fov'] if isinstance(info, dict) else info.fov)
-        except Exception:
-            return None
-        return fov if 0.0 < fov <= 180.0 else None
-
-    def _poll_fov(self, client, cam):
-        """周期比对相机真实 FOV 与记忆值, 变化即采纳 (热换装检测):
-        UE 侧机型热换装原地重建相机且 FOV 可能不同, RPC 连接不断、
-        连接纪元不触发, 只能轮询 simGetCameraInfo 察觉 —— 滑条/算法
-        同步随画面实际 FOV 刷新。用户刚拖动 (dirty) 时跳过防竞态
-        (读到的还是下发前旧值, 会把用户新值改回去)。"""
-        fov = self._query_fov(client, cam)
-        if fov is None:
-            return
-        with self.lock:
-            if self._fov_dirty or self._fov == fov:
-                return
-            self._fov = fov
-        self.log(f'视场角: 检测到相机 {cam} FOV 变为 {fov:.0f}° '
-                 '(滑条/算法节点同步)')
-
     def _apply_fov(self, client, cam):
         """把当前相机的视场角经 simSetCameraFov 写入相机 (走云台专用 RPC)。
         只在 dirty 时对齐一次, 不逐帧重发; 接通/换源后为 None 则查询相机
-        真实 FOV 采纳为当前值 (见 _adopt_camera_fov), 不改动相机。"""
+        真实 FOV 采纳为当前值 (见 gimbal_probe.adopt_camera_fov),
+        不改动相机。"""
         with self.lock:
             fov = self._fov
             adopt = fov is None
         if adopt:
-            # 采纳失败自动重试 (5s 退避): 此前查询前就清 dirty, 一次失败
-            # 整个会话不再采纳/发布 FOV 话题, 算法节点只能用 yaml 默认值,
-            # 距离解算全程偏差 (表现为"拖一次视场滑杆才准")
-            if time.monotonic() - self._fov_adopt_t < 5.0:
-                return
-            self._fov_adopt_t = time.monotonic()
-            self._adopt_camera_fov(client, cam)
+            self.probe.maybe_adopt_fov(client, cam)
             return
         try:
             client.simSetCameraFov(cam, fov, VEHICLE)
@@ -887,88 +698,45 @@ class GimbalController(threading.Thread):
             self.log(f'视场角下发失败: {e}')
             raise   # _fov_dirty 保持 True, 云台线程重连后自动重试
 
-    def _adopt_camera_fov(self, client, cam):
-        """接通画面/换源后查询当前相机真实 FOV (settings.json 配置值)
-        采纳为当前值: 只读不改相机, 不落盘 (下次接通按当时真实值重取,
-        不拿旧值覆盖 settings.json 的改动)。采纳后 get_fov_applied 有值,
-        视场角话题即发布, ArUco 等算法节点启动即同步, 无需先拖一次滑杆;
-        界面滑杆也直接显示真实 FOV。"""
-        fov = self._query_fov(client, cam)
-        if fov is None:
-            self.log(f'视场角查询失败 ({cam})')
-            return
+    # ---------- 每拍编排 (由 GimbalRpc 线程驱动) ----------
+
+    def tick(self, client, cam):
+        """云台/FOV/航向跟随每拍 (GimbalRpc 循环调用): 心跳超时检查 →
+        摇杆步进/回中动画 → 航向跟随反卷 → 周期重下发云台 → FOV 对齐 →
+        设备轮询。下发频率仍由 GIMBAL_HOLD_HZ 节流, 悬停抖动由
+        _apply_gimbal 指纹容差拦截。"""
+        self._follow_timeout_check()
+        now = time.monotonic()
         with self.lock:
-            if self._fov is None:
-                self._fov = fov
-        self.log(f'视场角: 采纳相机 {cam} 当前 FOV {fov:.0f}° (同步算法节点)')
-
-    # ---------- 后台线程 ----------
-
-    def run(self):
-        """云台/FOV/航向跟随后台线程 (独立 RPC 连接, rationale 见模块 docstring)。
-
-        每 GIMBAL_LOOP_HZ 一拍: 心跳超时检查 → 摇杆步进/回中动画 →
-        航向跟随反卷 → 周期重下发云台 → FOV 对齐。下发频率仍由
-        GIMBAL_HOLD_HZ 节流, 悬停抖动由 _apply_gimbal 指纹容差拦截。"""
-        client = None
-        while self.running:
-            try:
-                if not self._connected:
-                    # 抓取线程的探针确认连通后才建连接, 避免与探针重复
-                    time.sleep(0.2)
-                    continue
-                with self.lock:
-                    cam = self._camera
-                    airsim_src = self._airsim_src
-                if not airsim_src:
-                    time.sleep(0.05)
-                    continue
-                if client is None:
-                    client = airsim.VehicleClient(
-                        ip=self.host, port=self.port, timeout_value=3.0)
-                t_start = time.monotonic()
-                self._follow_timeout_check()
-                now = time.monotonic()
-                with self.lock:
-                    self._rate_tick()    # 摇杆连续转动: 每拍按角速度推进
-                    self._anim_tick()    # 回中动画: 每拍推进并置 dirty
-                    gim_dirty, gim = self._gimbal_dirty, self._gimbal
-                    stab = self._gimbal_stab
-                    follow = self._follow
-                # 云台角只在下发瞬间按当时机体姿态换算, 机体姿态一变记忆
-                # 角就与实际视角脱钩, 故除 dirty 立即下发外还周期重下发;
-                # 稳定模式下居中角 (0,0) 也持续重下发 (视角保持水平),
-                # 非稳定模式居中=刚性挂载 (省 RPC)
-                apply_due = gim_dirty or (
-                    config.GIMBAL_HOLD_HZ > 0
-                    and (stab or gim != (0.0, 0.0))
-                    and now - self._gimbal_apply_t
-                    >= 1.0 / config.GIMBAL_HOLD_HZ)
-                qb = None
-                if follow and (apply_due
-                               or now - (self._veh_yaw_t or 0.0) >= 0.2):
-                    # 航向跟随: 测航向 + 反卷云台偏航 (RPC 在锁外);
-                    # 反卷改写 gim 后重读, 本拍下发即用最新角
-                    qb = self._follow_tick(client)
-                    with self.lock:
-                        gim_dirty, gim = self._gimbal_dirty, self._gimbal
-                    apply_due = apply_due or gim_dirty
-                if apply_due:
-                    self._apply_gimbal(client, *gim, cam, q_b=qb)
-                # 视场角: dirty 时按当前相机记忆值对齐一次
-                if self._fov_dirty:
-                    self._apply_fov(client, cam)
-                # 视场角轮询: UE 侧热换装/配置改动原地重建相机且连接不断,
-                # 周期比对真实 FOV, 变化即采纳 (滑条/算法同步跟随画面)
-                if now - self._fov_poll_t >= FOV_POLL_INTERVAL:
-                    self._fov_poll_t = now
-                    self._poll_fov(client, cam)
-                    # 机型身份轮询: FOV 相同的热换装察觉不到, model 变化
-                    # 即整套重同步 (相机重置回安装位 + 新基准 + 回中)
-                    self._poll_model(client)
-                time.sleep(max(0.0, 1.0 / GIMBAL_LOOP_HZ
-                               - (time.monotonic() - t_start)))
-            except Exception as e:
-                self.log(f'云台线程: 连接中断: {e}，1 秒后重连...')
-                client = None
-                time.sleep(1.0)
+            self._rate_tick()    # 摇杆连续转动: 每拍按角速度推进
+            self._anim_tick()    # 回中动画: 每拍推进并置 dirty
+            gim_dirty, gim = self._gimbal_dirty, self._gimbal
+            stab = self._gimbal_stab
+            follow = self._follow
+        # 云台角只在下发瞬间按当时机体姿态换算, 机体姿态一变记忆
+        # 角就与实际视角脱钩, 故除 dirty 立即下发外还周期重下发;
+        # 稳定模式下居中角 (0,0) 也持续重下发 (视角保持水平),
+        # 非稳定模式居中=刚性挂载 (省 RPC)
+        apply_due = gim_dirty or (
+            config.GIMBAL_HOLD_HZ > 0
+            and (stab or gim != (0.0, 0.0))
+            and now - self._gimbal_apply_t
+            >= 1.0 / config.GIMBAL_HOLD_HZ)
+        qb = None
+        if follow and (apply_due
+                       or now - (self._veh_yaw_t or 0.0) >= 0.2):
+            # 航向跟随: 测航向 + 反卷云台偏航 (RPC 在锁外);
+            # 反卷改写 gim 后重读, 本拍下发即用最新角
+            qb = self._follow_tick(client)
+            with self.lock:
+                gim_dirty, gim = self._gimbal_dirty, self._gimbal
+            apply_due = apply_due or gim_dirty
+        if apply_due:
+            self._apply_gimbal(client, *gim, cam, q_b=qb)
+        # 视场角: dirty 时按当前相机记忆值对齐一次
+        if self._fov_dirty:
+            self._apply_fov(client, cam)
+        # 设备轮询: UE 侧热换装/配置改动原地重建相机且连接不断, 周期
+        # 比对真实 FOV 与机型配置指纹, 变化即整套重同步 (滑条/算法同步
+        # 跟随画面), 见 gimbal_probe.poll
+        self.probe.poll(client, cam)

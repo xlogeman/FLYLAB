@@ -2,12 +2,12 @@
 """云台支撑逻辑 —— 角度限位、相机位姿测量。
 
 云台运行时状态 (当前角/动画/摇杆角速度/下发指纹/跟随锚点等) 在
-GimbalController (独立线程 + 独立锁, 见 gimbal_controller.py); 本模块
-只放可独立描述的部分: 限位夹紧、相机机体系位姿测量。
+GimbalController (独立锁, 见 gimbal_controller.py; 线程在 gimbal_rpc.py);
+本模块只放可独立描述的部分: 限位夹紧、相机机体系位姿测量。
 
 安装基准不再由本模块测量: 基准来自 UE 侧 simGetVehicleConfig 返回的
 settings 参数 (simResetCameraToSettings 归位相机), 见
-gimbal_controller._adopt_vehicle_config。capture_mount 仅用于连接纪元的
+gimbal_probe.adopt_vehicle_config。capture_mount 仅用于连接纪元的
 "瞬态断连 vs 相机重建"身份比对 (比对相机当前位姿与最近下发位姿)。
 """
 import math

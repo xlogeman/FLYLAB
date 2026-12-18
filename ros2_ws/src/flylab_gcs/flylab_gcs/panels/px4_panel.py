@@ -2,7 +2,7 @@
 """PX4 SITL 工具按钮面板 (MainWindow 的功能域 mixin)。
 
 一键自动判型启停: 点击按钮按 AirSim 当前机型启动对应 airframe ——
-机型来自云台热换装轮询采纳的 simGetVehicleConfig (见 gimbal_controller),
+机型来自云台热换装轮询采纳的 simGetVehicleConfig (见 gimbal_probe),
 BP_X<数字> 按 x<数字> 后缀匹配注册表 (BP_X300 → none_fucker_coax_x300),
 default / 未同步 / 未知机型回退 none_iris; 再点运行中即停。
 机型注册表见 config.registry.PX4_MODELS。

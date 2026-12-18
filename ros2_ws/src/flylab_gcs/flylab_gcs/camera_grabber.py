@@ -3,11 +3,13 @@
 
 被 camera_view (独立调试) 和 ground_station 共用。只负责视频源抓取与
 帧提交 (多 worker 并发 RPC、本机/文件源、数字变焦裁切、转发挂钩);
-软件云台/视场角/航向跟随的状态机与独立 RPC 线程在 gimbal_controller.py,
+软件云台/视场角/航向跟随的控制律与独立 RPC 线程在 gimbal_controller.py,
 本类持有其实例并把公有接口原样委托出去 (界面与主窗口无感)。
 
 支撑模块:
-  gimbal_controller.py 云台控制器 (状态机 + 独立 RPC 线程, 世界系稳定)
+  gimbal_controller.py 云台控制律 + 界面 API (世界系稳定, 经 RPC 线程驱动)
+  gimbal_rpc.py        云台 RPC 线程 (独立连接: 生命周期/节拍/重连)
+  gimbal_probe.py      设备探测 (机型同步/纪元裁决/FOV 采集)
   quat_math.py         四元数数学工具 (纯函数)
   gimbal.py            云台限位/状态持久化/安装基准采集 (纯函数)
   camera_sources.py    本机摄像头/视频文件设备 IO (colorize_depth 也在此)
@@ -26,9 +28,10 @@ except ImportError:
 
 from . import config
 from .camera_sources import LocalFileReader, cv2
-# DEFAULT_CAMERAS 在 gimbal_controller (云台逐相机下发/首拍同步用),
-# 此处再导出供 camera_widget 源菜单等引用方使用
-from .gimbal_controller import (DEFAULT_CAMERAS, VEHICLE, GimbalController)
+# DEFAULT_CAMERAS/VEHICLE 在 gimbal_probe (机型/相机设备清单, 云台逐相机
+# 下发/首拍同步与拉图探测共用), 此处再导出供 camera_widget 源菜单等引用方使用
+from .gimbal_controller import GimbalController
+from .gimbal_probe import DEFAULT_CAMERAS, VEHICLE
 
 GRAB_HZ = 60        # AirSim 拉取频率上限 (实际帧率 = min(该值, 1/RPC往返延迟))
 # AirSim 拉图流水线 worker 数: 每个 worker 独立 RPC 连接并发拉图。
@@ -480,8 +483,8 @@ class Grabber(threading.Thread):
                         continue
                 t_start = time.monotonic()
                 is_depth = 'depth' in cam.lower()
-                # 云台/FOV/跟随 RPC 全部在 GimbalController 线程处理 (独立
-                # 连接), 拉图循环只剩 simGetImages
+                # 云台/FOV/跟随 RPC 全部在 gimbal_rpc.GimbalRpc 线程处理
+                # (独立连接), 拉图循环只剩 simGetImages
                 if is_depth:
                     # 深度必须用 DepthPlanar: Scene+float 读回会触发 D3D12
                     # 断言并返回 NaN/Inf
