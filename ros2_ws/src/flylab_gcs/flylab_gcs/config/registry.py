@@ -171,21 +171,28 @@ def iter_flight_links():
 # ---------- 飞行链路选择 (flylab_flight 一键 launch, 下拉框 + 运行/取消) ----------
 # 点选即启动，再点停止，选其他停旧换新。链路输出直通终端。
 # 避障/跟踪类链路依赖通信链路先开启（need_link）。
+# 链路条目可声明 'needs': [传感通道显示名...] (通道名与 sensor_monitor.py
+# 的 _SENSOR_TOPICS 一一对应), 菜单项在对应 /airsim/* 话题断流/未上线时
+# 置灰 (数据由常驻传感层提供, launch 头注的依赖清单是这里的依据);
+# 未声明 needs 的链路不做传感门控。
 # 结构与 ALGORITHMS 一致: {'name': 分组名, 'items': [链路条目...]} 项在菜单
 # 显示为一级分组 (二级=具体链路), 无 'items' 键的旧式平铺条目直接一级显示。
 FLIGHT_LINKS = [
     {'name': '感知建图',
-     'cmd': ['ros2', 'launch', 'flylab_flight', 'depth_mapping.launch.py']},
+     'cmd': ['ros2', 'launch', 'flylab_flight', 'depth_mapping.launch.py'],
+     'needs': ['深度图', '里程计']},
     {'name': '规划避障', 'items': [
         {'name': 'EGO 避障',
          # mavros:=false: MAVROS 由工具栏统一管理, 避免双 MAVROS 抢 14542;
          # tracker:= 由 flight_panel 按工具栏当前通信链路注入 (mavros|uxrce)
          'cmd': ['ros2', 'launch', 'flylab_flight', 'fly_ego.launch.py', 'mavros:=false'],
-         'need_link': True},
+         'need_link': True,
+         'needs': ['深度图', 'IMU', '里程计', 'GPS']},
         {'name': 'SUPER 避障',
          # tracker:= 同上由 flight_panel 注入
          'cmd': ['ros2', 'launch', 'flylab_flight', 'fly_super.launch.py', 'mavros:=false'],
          'need_link': True,
+         'needs': ['雷达', '里程计'],
          # 机型专用 SUPER 配置: 启动时按当前 PX4 机型注入 config:=<机型>.yaml
          # (configs/super_planner/<机型>.yaml, 文件名 = 机型 target 去掉 none_ 前缀);
          # 未启动 PX4 或无对应文件时用 launch 默认配置 flylab_flight_super.yaml。
@@ -195,15 +202,20 @@ FLIGHT_LINKS = [
          'external_output': True},
     ]},
     {'name': 'OpenVINS',
-     'cmd': ['ros2', 'launch', 'flylab_flight', 'openvins_msckf.launch.py']},
+     'cmd': ['ros2', 'launch', 'flylab_flight', 'openvins_msckf.launch.py'],
+     'needs': ['场景图', '右相机', 'IMU']},
     {'name': 'VINS 单目',
-     'cmd': ['ros2', 'launch', 'flylab_flight', 'vins_mono.launch.py']},
+     'cmd': ['ros2', 'launch', 'flylab_flight', 'vins_mono.launch.py'],
+     'needs': ['场景图', 'IMU', 'GPS']},
     {'name': 'VINS 双目',
-     'cmd': ['ros2', 'launch', 'flylab_flight', 'vins_stereo.launch.py']},
+     'cmd': ['ros2', 'launch', 'flylab_flight', 'vins_stereo.launch.py'],
+     'needs': ['场景图', '右相机', 'IMU', 'GPS']},
     {'name': 'ORB-SLAM3',
-     'cmd': ['ros2', 'launch', 'flylab_flight', 'orb_slam3.launch.py']},
+     'cmd': ['ros2', 'launch', 'flylab_flight', 'orb_slam3.launch.py'],
+     'needs': ['场景图', '右相机', 'IMU']},
     {'name': 'FAST-LIO',
-     'cmd': ['ros2', 'launch', 'flylab_flight', 'fast_lio.launch.py']},
+     'cmd': ['ros2', 'launch', 'flylab_flight', 'fast_lio.launch.py'],
+     'needs': ['雷达', 'IMU', '里程计']},
 ]
 
 

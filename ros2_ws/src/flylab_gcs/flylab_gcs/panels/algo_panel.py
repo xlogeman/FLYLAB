@@ -17,6 +17,10 @@ from . import ui_style
 class AlgoPanelMixin:
     """MainWindow 的视觉算法功能域 (self.* 为主窗口属性)。"""
 
+    # 画面数据判定阈值: 显示帧 30Hz (33ms 周期), 断流 1.5s 视为无画面
+    # (与 sensor_monitor.STALE_S 同裕量, 抓取单帧抖动不误报)
+    _DISPLAY_STALE_S = 1.5
+
     # ---------- 视觉算法 (工具栏下拉按钮: 点选即推理+可视化, 再点/切换即取消) ----------
 
     def _build_algo_button(self):
@@ -29,6 +33,9 @@ class AlgoPanelMixin:
         menu = QMenu(self.algo_btn)
         self.algo_btn.setMenu(menu)
         menu.aboutToShow.connect(self._rebuild_algo_menu)
+        # 菜单项门控实时刷新用: (act, algo) 对, 重建时重填 (见
+        # _refresh_algo_menu_gates)
+        self._algo_menu_acts = []
         return self.algo_btn
 
     def _rebuild_algo_menu(self):
@@ -37,10 +44,15 @@ class AlgoPanelMixin:
         分组名前亮绿色圆点并加粗 (无需展开二级即知当前任务) —— QAction
         文字无法按条目单独上色, 用同色图标 + 字体实现, 配色与工具栏
         状态灯一致。每个算法项独立连接 triggered —— 不依赖根菜单
-        triggered 对子菜单动作的传播行为, 各 Qt 版本行为一致且不会双触发。"""
+        triggered 对子菜单动作的传播行为, 各 Qt 版本行为一致且不会双触发。
+        全部算法都消费显示帧 (订阅 /flylab/display/image_raw 处理"用户
+        正在看的画面"), 视频源无画面数据时算法项置灰 —— 启动了也只会
+        空等图像。"""
         menu = self.algo_btn.menu()
         menu.clear()
+        self._algo_menu_acts = []
         cur = self.running_algo['name'] if self.running_algo else None
+        frames_ok = self._display_frames_alive()
         for group in config.ALGORITHMS:
             if 'items' in group:
                 sub = menu.addMenu(group['name'])
@@ -62,6 +74,8 @@ class AlgoPanelMixin:
                 act.triggered.connect(
                     lambda _checked=False, name=algo['name']:
                         self._on_algo_name(name))
+                self._algo_menu_acts.append((act, algo))
+                self._apply_algo_gate(act, algo, cur, frames_ok)
         # 末尾固定"停止当前算法"项: 免去进二级菜单找运行中条目的操作。
         # 无算法运行时置灰 (红点也清空), 运行中显示算法名
         menu.addSeparator()
@@ -69,6 +83,32 @@ class AlgoPanelMixin:
         stop_act.setEnabled(cur is not None)
         ui_style.set_stop_menu_icon(stop_act, cur is not None)
         stop_act.triggered.connect(self._stop_algo)
+
+    def _apply_algo_gate(self, act, algo, cur, frames_ok):
+        """单算法菜单项门控 (重建与展开期间实时刷新共用): 运行中的算法
+        永远可点 (再点即停), 门控只拦新启动。"""
+        if not frames_ok and algo['name'] != cur:
+            act.setEnabled(False)
+            act.setToolTip('画面无数据 (视频源未就绪/暂停?), 算法无图可处理')
+        else:
+            act.setEnabled(True)
+            if act.toolTip():
+                act.setToolTip('')
+
+    def _refresh_algo_menu_gates(self):
+        """菜单展开期间的实时门控刷新 (主轮询 33ms 调用, 仅菜单可见时):
+        展开过程中视频源断流/恢复按当前帧时间戳重算置灰态 (Qt 对可见
+        菜单的 QAction 置灰即时生效)。"""
+        cur = self.running_algo['name'] if self.running_algo else None
+        frames_ok = self._display_frames_alive()
+        for act, algo in self._algo_menu_acts:
+            self._apply_algo_gate(act, algo, cur, frames_ok)
+
+    def _display_frames_alive(self):
+        """当前视频源最近是否有画面帧到达 (self._last_frame_t 在抓取线程
+        的帧提交点 _forward_frame 中刷新)。None = 地面站启动后从未收到。"""
+        t = getattr(self, '_last_frame_t', None)
+        return t is not None and time.monotonic() - t < self._DISPLAY_STALE_S
 
     def _on_algo_name(self, name):
         """菜单点击: 未运行 → 启动 (拉起进程 + 发 start 指令);

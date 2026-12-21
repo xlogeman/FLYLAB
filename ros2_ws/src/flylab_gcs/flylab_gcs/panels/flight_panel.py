@@ -31,19 +31,25 @@ class FlightPanelMixin:
         menu = QMenu(self.flight_btn)
         self.flight_btn.setMenu(menu)
         menu.aboutToShow.connect(self._rebuild_flight_menu)
+        # 菜单项门控实时刷新用: (act, link) 对, 重建时重填
+        # (菜单展开期间主轮询按需刷新置灰态, 见 _refresh_flight_menu_gates)
+        self._flight_menu_acts = []
         return self.flight_btn
 
     def _rebuild_flight_menu(self):
         """重建链路菜单 (一级=分组, 二级=具体链路, 与算法菜单同款交互):
         绿点 = 正在运行; 再点运行中的链路即停止, 选其他停旧换新。
         运行中分组所在的一级分组名亮绿点并加粗 (无需展开二级即知);
-        need_link 的链路 (EGO/SUPER 避障) 在通信链路未开启或手动遥控
-        接管中时置灰 —— 跟踪器依赖通信桥, 且与遥控互斥 (都走 offboard)。
-        菜单每次展开时重建, 门控状态总是新鲜的。每个链路项独立连接
-        triggered —— 不依赖根菜单 triggered 对子菜单动作的传播行为
-        (与算法菜单同理, 见 algo_panel._rebuild_algo_menu)。"""
+        置灰门控两类 (菜单每次展开时重建, 门控状态总是新鲜的):
+        - need_link 的链路 (EGO/SUPER 避障): 通信链路未开启或手动遥控
+          接管中 —— 跟踪器依赖通信桥, 且与遥控互斥 (都走 offboard);
+        - 声明 needs 的链路: 对应传感话题断流/未上线 (数据由常驻传感层
+          提供, 心跳见 sensor_monitor, 通道名与注册表 'needs' 对应)。
+        每个链路项独立连接 triggered —— 不依赖根菜单 triggered 对子菜单
+        动作的传播行为 (与算法菜单同理, 见 algo_panel._rebuild_algo_menu)。"""
         menu = self.flight_btn.menu()
         menu.clear()
+        self._flight_menu_acts = []
         cur = self.running_flight['name'] if self.running_flight else None
         link_ok = (self._selected_link() is not None
                    and not self.teleop_act.isChecked())
@@ -69,9 +75,39 @@ class FlightPanelMixin:
                     lambda _checked=False, name=link['name']:
                         self._on_flight_action(name))
                 act.setToolTip(' '.join(link['cmd'] + self._flight_args(link)))
-                if link.get('need_link') and not link_ok:
-                    act.setEnabled(False)
-                    act.setToolTip('链路未通, 遥控未还, 故不得行')
+                self._flight_menu_acts.append((act, link))
+                self._apply_flight_gate(act, link, cur, link_ok)
+
+    def _apply_flight_gate(self, act, link, cur, link_ok):
+        """单链路菜单项门控 (重建与展开期间实时刷新共用):
+        运行中的链路永远可点 (再点即停), 门控只拦"未运行的启动"。"""
+        cmd_tip = ' '.join(link['cmd'] + self._flight_args(link))
+        gate_tip = None
+        if link['name'] != cur:
+            if link.get('need_link') and not link_ok:
+                gate_tip = '链路未通, 遥控未还, 故不得行'
+            else:
+                missing = self.sensor_mon.missing(link.get('needs', []))
+                if missing:
+                    gate_tip = ('传感数据未就绪: ' + ', '.join(missing)
+                                + ' (UE 未上线或传感层被关闭?)')
+        act.setEnabled(gate_tip is None)
+        if gate_tip is not None:
+            act.setToolTip(gate_tip)
+        elif act.toolTip() != cmd_tip:
+            act.setToolTip(cmd_tip)
+
+    def _refresh_flight_menu_gates(self):
+        """菜单展开期间的实时门控刷新 (主轮询 33ms 调用, 仅菜单可见时):
+        aboutToShow 只在展开瞬间重建, 展开过程中传感断流/恢复或通信链路
+        开关不会触发重建 —— 按当前心跳重算置灰态, 运行中途关闭/开启某路
+        传感器, 菜单项灰/解灰随之同步变化 (Qt 对可见菜单的 QAction 置灰
+        即时生效)。"""
+        cur = self.running_flight['name'] if self.running_flight else None
+        link_ok = (self._selected_link() is not None
+                   and not self.teleop_act.isChecked())
+        for act, link in self._flight_menu_acts:
+            self._apply_flight_gate(act, link, cur, link_ok)
 
     def _px4_target(self):
         """当前 PX4 机型的 target (机型未启动时为 None), 供机型专用配置解析。"""

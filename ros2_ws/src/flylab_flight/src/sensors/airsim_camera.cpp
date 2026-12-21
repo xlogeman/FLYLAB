@@ -255,6 +255,18 @@ private:
                 header.stamp = stamp;
                 header.frame_id = vehicle_name_ + "/" + camera_names_[i] + "_optical";
 
+                // 空响应 (相机已从 settings 移除/深度类 pixels_as_float 未开启):
+                // 图像与 camera_info 一并跳过 —— camera_info 与图像必须成对
+                // (订阅端 depth_image_proc 等要求同帧配对), 零尺寸元数据单独
+                // 发出去还会让 GCS 传感心跳误判"相机在线"
+                if (resp.image_data_float.empty() && resp.image_data_uint8.empty()) {
+                    RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 2000,
+                                         "相机 %s 返回空图像 (相机已移除或深度类"
+                                         " pixels_as_float 未开启?), camera_info 同步跳过",
+                                         camera_names_[i].c_str());
+                    continue;
+                }
+
                 // camera_info 与图像同戳同帧发布 (订阅端 depth_image_proc
                 // 等要求两者成对; FOV 元数据未就绪时跳过, 下轮补齐)
                 if (cam_info_valid_[i]) {
@@ -279,10 +291,6 @@ private:
                     } else {
                         pubs_[i]->publish(*cv_bridge::CvImage(header, "bgr8", img).toImageMsg());
                     }
-                } else {
-                    RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 2000,
-                                         "相机 %s 返回空图像 (深度类请确认 pixels_as_float 已开启)",
-                                         camera_names_[i].c_str());
                 }
             }
         } catch (const rpc::rpc_error& e) {

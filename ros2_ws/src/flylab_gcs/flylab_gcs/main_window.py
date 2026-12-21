@@ -149,6 +149,8 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self._teleop_axes = {'x': 0.0, 'y': 0.0, 'z': 0.0, 'w': 0.0}
         # 显示帧转发断流告警: 计数在转发线程累计, 每 2s 检查一次
         self._fwd_last = time.monotonic()
+        self._last_frame_t = None   # 最近一帧画面到达时刻 (抓取线程刷新,
+                                    # 算法菜单"画面无数据"门控见 algo_panel)
         self._algo_started_at = 0.0    # 算法进程启动时刻 (发现窗口内不告警)
         self._last_src = ''
         self._poll_err_last = 0.0   # 上次轮询异常上屏时刻 (限频用)
@@ -345,6 +347,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self._check_route_status()    # 航线执行状态 (飞行中/交还/失败 → 菜单与地图联动)
         self._check_takeover_status()  # 目标追踪反控状态 (接管/交还/失败 → 菜单项联动)
         self._update_takeover_gates()   # 降落(视觉反控)/遥控互斥门控
+        self._refresh_menu_gates()  # 菜单展开期间实时刷新算法/链路门控
         self._log_forward_stats()   # 转发断流告警 (2s 一次, 计数在转发线程)
         # 相机机体系姿态 (10Hz): 供 marker_landing 做云台泛化的方向映射;
         # 非 AirSim 源 get_cam_orientation() 返回 None, 不发布
@@ -365,6 +368,17 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         fov = self.camera_tab.grabber.get_fov_applied()
         if fov is not None:
             self._fov_sync.sync(self.node.publish_camera_fov, fov)
+
+    def _refresh_menu_gates(self):
+        """算法/链路菜单展开期间的实时门控刷新 (仅菜单可见时才走):
+        aboutToShow 只在展开瞬间重建菜单, 展开过程中传感器被关闭/开启
+        (心跳断流或恢复) 不会触发重建 —— 每拍重算置灰态, 菜单项灰/解灰
+        随传感数据同步变化 (Qt 对可见菜单的 QAction 置灰即时生效);
+        断流判定各有 1.5s 防抖裕量, 单帧抖动不误报。菜单收起时零开销。"""
+        if self.flight_btn.menu().isVisible():
+            self._refresh_flight_menu_gates()
+        if self.algo_btn.menu().isVisible():
+            self._refresh_algo_menu_gates()
 
     # ---------- 会话重置 (连接纪元 0->1, 见 camera_tab.session_reset) ----------
 
@@ -470,7 +484,10 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
 
     def _forward_frame(self, arr):
         """帧提交点回调 (抓取线程): 把场景帧引用交给转发器 (O(1)),
-        序列化/publish 在 DisplayForwarder 线程完成。"""
+        序列化/publish 在 DisplayForwarder 线程完成。
+        顺带记录到达时刻 (float 赋值 GIL 原子, GUI 线程读), 供算法菜单
+        门控判断当前视频源有无画面数据。"""
+        self._last_frame_t = time.monotonic()
         self._last_src = self.camera_tab.grabber.camera
         self.node.set_display_frame(arr)
 
