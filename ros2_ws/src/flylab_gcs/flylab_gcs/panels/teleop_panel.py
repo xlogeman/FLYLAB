@@ -339,8 +339,12 @@ class TeleopPanelMixin:
             if self.gimbal_act.isChecked():
                 self._cancel_track_takeover()   # 目标追踪反控交还 offboard
             # 避障链路跟踪器同样走 offboard, 与遥控互斥, 先整链路退出
-            if self.running_flight is not None and self.running_flight.get('need_link'):
-                self._stop_flight()
+            # (并行运行的建图/定位链路不写 offboard, 不受影响)
+            planners = [s['link']['name'] for s in self._flight_runs.values()
+                        if s['link'].get('need_link')]
+            for n in planners:
+                self._stop_flight(n)
+            if planners:
                 self.log.info('手动遥控接管, 已自动退出避障链路')
             # 链路参数跟随工具栏所选链路 (mavros / uxrce)
             link = self._selected_link() or 'mavros'

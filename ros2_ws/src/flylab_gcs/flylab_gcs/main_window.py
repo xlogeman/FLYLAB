@@ -112,12 +112,12 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         # 托管进程 (机制见 processes.py): 输出统一接管进日志框
         def proc_line(text):
             self.log_line.emit('NODE', text)
+        self._proc_line = proc_line   # 链路进程按需创建 (每条一个), 共用此回调
         self.px4 = ManagedProcess(self.log, 'PX4 SITL',
                                   on_line=lambda text: self.log_line.emit('PX4', text))
         self.px4_model = None      # 运行中的机型 (config.PX4_MODELS 项), None=未运行
         self.link_procs = {}       # key -> ManagedProcess (有存活进程 = 链路开启中)
         self.algo_proc = ManagedProcess(self.log, '图像算法节点', on_line=proc_line)
-        self.flight_proc = ManagedProcess(self.log, '自主飞行', on_line=proc_line)  # ros2 launch 整链路
         self.land_proc = ManagedProcess(self.log, '降落节点', on_line=proc_line)
         self.teleop_proc = ManagedProcess(self.log, '遥控节点', on_line=proc_line)
         self.route_proc = ManagedProcess(self.log, '航线执行节点', on_line=proc_line)
@@ -130,7 +130,9 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
 
         # 视觉算法/飞行链路/降落/遥控 UI 状态
         self.running_algo = None
-        self.running_flight = None   # 运行中的飞行链路 (config.FLIGHT_LINKS 项)
+        # 运行中的飞行链路: 链路名 -> {link, proc, starve_t, needs_ok}。
+        # 建图/定位类可多条并行, need_link 避障链路单槽位 (见 flight_panel)
+        self._flight_runs = {}
         # 传感链路 (常驻传感层): 随地面站自动拉起后台常驻, 无手动启停;
         # sensor_auto = 进程退出后自动重启的开关; _sensor_exit_t 记录退出
         # 发现时刻 (5s 退避重启); _sensor_logged/_sensor_wait_logged 心跳日志去重
@@ -153,8 +155,6 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
                                     # 算法菜单"画面无数据"门控见 algo_panel)
         self._algo_started_at = 0.0    # 算法进程启动时刻 (发现窗口内不告警)
         self._algo_starve_t = None  # 运行中算法画面数据断流起始时刻 (自动退出判据, 见 algo_panel)
-        self._flight_starve_t = None   # 运行中链路传感断流起始时刻 (自动退出判据, 见 flight_panel)
-        self._flight_needs_ok = False  # 运行中链路自启动起是否已见过全部 needs 就绪
         self._last_src = ''
         self._poll_err_last = 0.0   # 上次轮询异常上屏时刻 (限频用)
         # 目标追踪 UI 状态: 仅记录追踪进行中 —— 框选在画面直接拖拽,
@@ -516,7 +516,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         后续回收, 否则一个异常就把剩余托管进程全部变成孤儿。"""
         for step in (
             lambda: self._stop_algo() if self.running_algo is not None else None,
-            lambda: self._stop_flight() if self.running_flight is not None else None,
+            lambda: [self._stop_flight(n) for n in list(self._flight_runs)],
             lambda: self.node.publish_cmd(config.LANDING_STOP_CMD)
                 if self.landing_act.isChecked() else None,
             lambda: self._cancel_track_takeover(),   # 目标追踪反控兜底取消
