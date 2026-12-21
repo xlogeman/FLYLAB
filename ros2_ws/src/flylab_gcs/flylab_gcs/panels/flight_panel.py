@@ -6,6 +6,7 @@ flylab_flight 一键 ros2 launch 整链路 (感知建图/避障/VIO/SLAM), 再�
 样式常量 _TOOL_BTN_STYLE 定义在 main_window (ui_style.TOOL_BTN_STYLE)。
 """
 import os
+import time
 
 from PyQt5.QtWidgets import QMenu, QToolButton
 
@@ -15,6 +16,11 @@ from . import ui_style
 
 class FlightPanelMixin:
     """MainWindow 的飞行链路功能域 (self.* 为主窗口属性)。"""
+
+    # 运行中链路传感数据断流自动退出阈值: 心跳龄超 sensor_monitor.STALE_S
+    # (1.5s) 已含抖动裕量, 再要求持续断流满 2s 才自动停 (总反应 ~3.5s) ——
+    # UE 卡顿/单帧抖动不误杀, 相机/雷达被移除等持续断流必触发
+    _FLIGHT_AUTO_STOP_S = 2.0
 
     # ---------- 飞行链路 (flylab_flight 一键 launch, 工具栏下拉) ----------
 
@@ -158,6 +164,8 @@ class FlightPanelMixin:
             if was is link:                  # 刚才运行的就是它 → 纯停止
                 return
         self.running_flight = link
+        self._flight_starve_t = None   # 新启动从零计断流
+        self._flight_needs_ok = False  # 首次全部 needs 就绪前不计断流 (见 _check_flight_data)
         # 传感层兜底: 常驻传感层随地面站自动拉起, 若仍未运行 (如启动失败)
         # 则再次拉起 (否则算法节点全部空等 /airsim/* 数据, 界面无任何报错
         # 难排查)
@@ -211,6 +219,37 @@ class FlightPanelMixin:
             self.flight_proc.clear()
             self.running_flight = None
             self._update_flight_state()
+
+    def _check_flight_data(self):
+        """轮询里顺带检查运行中链路的数据供给 (主轮询 33ms 调用): 声明了
+        needs 的链路其传感通道断流 (心跳龄超 sensor_monitor.STALE_S,
+        相机/雷达在 AirSim 中被移除或传感层被关) 持续满 _FLIGHT_AUTO_STOP_S
+        则自动停止 —— 算法节点空等数据再无意义, 走与手动停止相同的收尾
+        (_stop_flight SIGTERM 整个进程组)。断流计时自恢复即清零, 秒级
+        抖动不累计; 首次满足全部 needs 前不计时 —— 传感层被 _on_flight_action
+        兜底拉起的场景数据要数秒后才上线, 启动等待不能算断流。"""
+        if self.running_flight is None:
+            self._flight_starve_t = None
+            self._flight_needs_ok = False
+            return
+        missing = self.sensor_mon.missing(self.running_flight.get('needs', []))
+        if not missing:
+            self._flight_needs_ok = True
+            self._flight_starve_t = None
+            return
+        if not self._flight_needs_ok:
+            return
+        now = time.monotonic()
+        if self._flight_starve_t is None:
+            self._flight_starve_t = now
+            return
+        if now - self._flight_starve_t >= self._FLIGHT_AUTO_STOP_S:
+            self.log.error(
+                f'传感数据断流超 {self._FLIGHT_AUTO_STOP_S}s '
+                f'({", ".join(missing)} 被移除/传感层失效?), '
+                f'自主飞行 "{self.running_flight["name"]}" 自动停止')
+            self._stop_flight()
+            self._flight_starve_t = None
 
     def _update_flight_state(self):
         """按钮文字跟随当前运行的链路, 无则回到"飞行链路"; 运行中点亮。"""

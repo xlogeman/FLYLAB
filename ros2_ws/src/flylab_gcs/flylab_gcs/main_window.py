@@ -153,6 +153,8 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
                                     # 算法菜单"画面无数据"门控见 algo_panel)
         self._algo_started_at = 0.0    # 算法进程启动时刻 (发现窗口内不告警)
         self._algo_starve_t = None  # 运行中算法画面数据断流起始时刻 (自动退出判据, 见 algo_panel)
+        self._flight_starve_t = None   # 运行中链路传感断流起始时刻 (自动退出判据, 见 flight_panel)
+        self._flight_needs_ok = False  # 运行中链路自启动起是否已见过全部 needs 就绪
         self._last_src = ''
         self._poll_err_last = 0.0   # 上次轮询异常上屏时刻 (限频用)
         # 目标追踪 UI 状态: 仅记录追踪进行中 —— 框选在画面直接拖拽,
@@ -331,6 +333,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self._check_algo_alive()
         self._check_algo_data()     # 运行中算法画面数据断流自动退出
         self._check_flight_alive()   # 链路进程异常退出则复位按钮
+        self._check_flight_data()    # 运行中链路传感数据断流自动退出
         self._check_sensor_alive()   # 传感层异常退出自动重启 + 心跳日志
         self._check_px4_alive()      # PX4 进程异常退出则复位按钮
         self._check_link_alive()     # 桥进程异常退出则复位按钮
