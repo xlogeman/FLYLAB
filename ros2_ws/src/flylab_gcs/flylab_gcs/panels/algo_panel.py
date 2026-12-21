@@ -21,6 +21,11 @@ class AlgoPanelMixin:
     # (与 sensor_monitor.STALE_S 同裕量, 抓取单帧抖动不误报)
     _DISPLAY_STALE_S = 1.5
 
+    # 运行中算法数据断流自动退出阈值: 帧龄超 _DISPLAY_STALE_S 已含 1.5s
+    # 裕量, 再要求持续断流满 2s 才自动停 (总反应 ~3.5s) —— 视频源切换/
+    # UE 卡顿等秒级抖动不误杀, 相机被移除/视频源失效这类持续断流必触发
+    _AUTO_STOP_S = 2.0
+
     # ---------- 视觉算法 (工具栏下拉按钮: 点选即推理+可视化, 再点/切换即取消) ----------
 
     def _build_algo_button(self):
@@ -124,6 +129,7 @@ class AlgoPanelMixin:
                 return
         self.running_algo = algo
         self._algo_started_at = time.monotonic()
+        self._algo_starve_t = None   # 新启动从零计断流 (启动瞬间帧可能恰在抖动)
         if algo.get('cmd'):
             self.algo_proc.start(algo['cmd'], capture_output=True)
         # 新进程的 DDS 发现需要约 1s, 延迟发 start; 节点对重复 start 无副作用
@@ -187,6 +193,28 @@ class AlgoPanelMixin:
             self.log.error(
                 f'算法进程异常退出 (退出码 {self.algo_proc.proc.returncode})')
             self._reset_algo()
+
+    def _check_algo_data(self):
+        """轮询里顺带检查运行中算法的数据供给 (主轮询 33ms 调用):
+        全部算法都消费显示帧 (订阅 /flylab/display/image_raw 处理"用户
+        正在看的画面"), 相机在 AirSim 中被移除/视频源失效后显示帧断流,
+        算法空等再无意义 —— 断流 (帧龄超 _DISPLAY_STALE_S) 持续满
+        _AUTO_STOP_S 则发停止指令自动退出, 与手动停止同一收尾路径
+        (_stop_algo 联动清标注/反控)。断流计时自恢复即清零, 秒级抖动
+        不累计; 未运行算法时同样清零 (上一次断流计时带到下一次启动)。"""
+        if self.running_algo is None or self._display_frames_alive():
+            self._algo_starve_t = None
+            return
+        now = time.monotonic()
+        if self._algo_starve_t is None:
+            self._algo_starve_t = now
+            return
+        if now - self._algo_starve_t >= self._AUTO_STOP_S:
+            self.log.error(
+                f'画面数据断流超 {self._AUTO_STOP_S}s (相机被移除/视频源'
+                f'失效?), 算法 "{self.running_algo["name"]}" 自动停止')
+            self._stop_algo()
+            self._algo_starve_t = None
 
     def _update_algo_state(self):
         """按钮文字跟随当前运行的算法, 无则回到"算法"; 运行中点亮状态灯。
