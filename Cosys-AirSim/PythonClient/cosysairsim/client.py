@@ -1252,6 +1252,26 @@ class VehicleClient:
         """BEIMING patch: 按 settings 把相机摆回安装位 (位姿+FOV)。"""
         self.client.call('simResetCameraToSettings', str(camera_name), vehicle_name)
 
+    def simGetPayloadStatus(self, vehicle_name=''):
+        """BEIMING patch: 外设挂载槽位状态查询 (地面站外设面板)。
+        返回 JSON 字符串: {"vehicle": ..., "slots": [{name, mounted, asset, mass, dropped}]}
+        mounted=false 统一涵盖"未配置"与"已抛投/卸下" (槽位恒挂接, 空挂即无网格体)。"""
+        return self.client.call('simGetPayloadStatus', vehicle_name)
+
+    def simDropPayload(self, vehicle_name='', socket_name=''):
+        """BEIMING patch: 抛投单个挂载槽位 (生成独立落体实体, 继承机体速度)。
+        投放质量由服务端按网格体映射表判定; 槽位名非法/空挂时抛 rpc 异常。"""
+        return self.client.call('simDropPayload', vehicle_name, str(socket_name))
+
+    def simDropAllPayloads(self, vehicle_name=''):
+        """BEIMING patch: 一次抛投全部已挂载槽位, 返回成功抛投的槽位数。"""
+        return self.client.call('simDropAllPayloads', vehicle_name)
+
+    def simMountPayload(self, vehicle_name='', socket_name='', asset_path=''):
+        """BEIMING patch: 挂载外设到槽位 (重新生成语义, 现场遗留旧实体不回收)。
+        asset_path 空串 = 按机型蓝图默认恢复槽位; 失败抛 rpc 异常。"""
+        return self.client.call('simMountPayload', vehicle_name, str(socket_name), str(asset_path))
+
     def simSetCameraFov(self, camera_name, fov_degrees, vehicle_name=''):
         """
         - Control the field of view of a selected camera
