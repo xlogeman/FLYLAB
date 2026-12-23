@@ -41,10 +41,12 @@ class VehicleController(threading.Thread):
         self._flying = False    # 已解锁且在空中 (视觉反控门控依据)
         self._fly_streak = 0    # 连续报"空中"的拍数 (过滤上电瞬态误报)
         # QGC 式遥测 (随 0.5s 心跳采样, 飞行中积分行程/时长):
-        # alt=相对起飞点高度 hs=水平速度 vs=垂直速度 hdg=航向 dist=行程
-        # ftime=飞行时间 flying=在空中; None=无有效数据, 界面显示 "--"
-        self._tele = {'alt': None, 'hs': None, 'vs': None, 'hdg': None,
-                      'dist': None, 'ftime': None, 'flying': False}
+        # alt=相对起飞点高度 hs=水平速度 vs=垂直速度 lat/lon=GNSS 经纬度
+        # hdg=航向 dist=行程 ftime=飞行时间 flying=在空中;
+        # None=无有效数据, 界面显示 "--"
+        self._tele = {'alt': None, 'hs': None, 'vs': None,
+                      'lat': None, 'lon': None,
+                      'hdg': None, 'dist': None, 'ftime': None, 'flying': False}
         self._tele_t = 0.0        # 上次遥测采样时刻 (monotonic, 0=未采样)
         self._tele_prev = None    # 上次采样水平位置 (x, y)
         self._z_ground = 0.0      # 起飞点 z (NED), 高度基准
@@ -84,7 +86,7 @@ class VehicleController(threading.Thread):
             self._home = None
             self._tele_t = 0.0
             self._tele_prev = None
-            for k in ('alt', 'hs', 'vs', 'hdg', 'dist', 'ftime'):
+            for k in ('alt', 'hs', 'vs', 'lat', 'lon', 'hdg', 'dist', 'ftime'):
                 self._tele[k] = None
 
     def request(self, key):
@@ -201,6 +203,15 @@ class VehicleController(threading.Thread):
             2.0 * (q.w_val * q.z_val + q.x_val * q.y_val),
             1.0 - 2.0 * (q.y_val * q.y_val + q.z_val * q.z_val))) + 360.0) % 360.0
             if st.can_arm else None)
+        # 经纬度 (GNSS 仿真, RPC 连通即有效, 与传感层 airsim_nav 同源):
+        # 独立 try, GPS 查询失败保持上次值, 不影响其余遥测
+        try:
+            gp = self._client.getGpsData('Gps', VEHICLE).gnss.geo_point
+            if math.isfinite(gp.latitude) and math.isfinite(gp.longitude):
+                tele['lat'] = gp.latitude
+                tele['lon'] = gp.longitude
+        except Exception:
+            pass
         with self._lock:
             self._tele.update(tele)
 

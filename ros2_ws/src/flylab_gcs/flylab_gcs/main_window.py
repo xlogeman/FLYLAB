@@ -103,7 +103,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         # 日志框: TeeLogger 分流先挂上, 后续所有日志都能上屏
         self.log_panel = LogPanel()
         self.log_line.connect(self.log_panel.append_line)
-        self.tele_bar = TelemetryBar()   # QGC 式遥测六值条 (画面下方, 日志框之上)
+        self.tele_bar = TelemetryBar()   # QGC 式遥测八值条 (画面下方, 日志框之上)
         self.camera_tab.add_bottom_widget(self.tele_bar)
         self.camera_tab.add_bottom_widget(self.log_panel)
         self.node.set_log_sink(
