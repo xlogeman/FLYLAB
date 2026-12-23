@@ -172,11 +172,21 @@ protected:
     double dist_h = 0.0;
     const double dist_meas = takeover_->measure_distance(&dist_h);
     if (std::isnan(dist_meas)) {
-      os << ",\"dist\":null,\"dist_h\":null}";
+      os << ",\"dist\":null,\"dist_h\":null";
     } else {
       os << ",\"dist\":" << num(dist_meas)
-         << ",\"dist_h\":" << num(dist_h) << "}";
+         << ",\"dist_h\":" << num(dist_h);
     }
+    // 当前目标经纬度 (度, WGS84): 飞机 GNSS + 视线几何反演 (见
+    // TrackTakeover::measure_target_geo); 缺失 = null 面板整行隐藏
+    double tlat = 0.0, tlon = 0.0;
+    if (takeover_->measure_target_geo(&tlat, &tlon)) {
+      os << ",\"tlat\":" << num(tlat, 6)
+         << ",\"tlon\":" << num(tlon, 6);
+    } else {
+      os << ",\"tlat\":null,\"tlon\":null";
+    }
+    os << "}";
     std_msgs::msg::String out;
     out.data = os.str();
     info_pub_->publish(out);

@@ -184,7 +184,8 @@ def _semantic_fields(data):
 def _track_fields(data):
     """追踪节点状态 -> {字段名: 文本|None|HIDE_ROW}。"""
     out = {'目标': None, '相似度': None, '直线距': HIDE_ROW,
-           '水平距': HIDE_ROW, '尺寸': None, '跟随': HIDE_ROW, '检出': HIDE_ROW}
+           '水平距': HIDE_ROW, '目标纬度': HIDE_ROW, '目标经度': HIDE_ROW,
+           '尺寸': None, '跟随': HIDE_ROW, '检出': HIDE_ROW}
     # 云台跟随状态 (追踪节点伺服开关, 旧节点无 follow 字段整行隐藏)
     follow = data.get('follow')
     if follow is not None:
@@ -203,6 +204,15 @@ def _track_fields(data):
     dist_h = data.get('dist_h')
     if dist_h is not None:
         out['水平距'] = f'{dist_h:.1f}m'
+    # 目标经纬度 (度): 节点以飞机 GNSS + 视线几何反演 (机体系视线方位旋到
+    # NED 后水平外推, 见 flylab_control TrackTakeover.measure_target_geo);
+    # 视线/GNSS 任一失效 (未升空/近水平/丢失/断流) 节点发 null 整行隐藏
+    tlat = data.get('tlat')
+    if tlat is not None:
+        out['目标纬度'] = f'{tlat:.6f}°'
+    tlon = data.get('tlon')
+    if tlon is not None:
+        out['目标经度'] = f'{tlon:.6f}°'
     w, h = data.get('w'), data.get('h')
     if w and h:
         out['尺寸'] = f'{w}x{h}px'
@@ -444,6 +454,8 @@ SECTIONS = {
             ('相似度', lambda d: _track_fields(d)['相似度']),
             ('直线距', lambda d: _track_fields(d)['直线距']),
             ('水平距', lambda d: _track_fields(d)['水平距']),
+            ('目标纬度', lambda d: _track_fields(d)['目标纬度']),
+            ('目标经度', lambda d: _track_fields(d)['目标经度']),
             ('尺寸', lambda d: _track_fields(d)['尺寸']),
             ('跟随', lambda d: _track_fields(d)['跟随']),
             ('检出', lambda d: _track_fields(d)['检出']),

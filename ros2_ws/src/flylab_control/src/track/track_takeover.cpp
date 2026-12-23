@@ -204,6 +204,23 @@ TrackTakeover::TrackTakeover(rclcpp::Node & node)
       gimbal_t_ = std::chrono::steady_clock::now();
     });
 
+  // ---------- 飞机 GNSS 经纬度基准 (传感层 airsim_nav 常驻 50Hz, 链路无关) ----------
+  // 目标经纬度反演的基准点: 与视线水平偏移增量相加时坐标系原点自动抵消,
+  // 不依赖 EKF origin。传感层话题不属 /flylab/* 契约, 字面量就地书写
+  // (同 px4_offboard_client_mavros.hpp 的 /mavros/* 、airsim_nav.cpp 的
+  // 发布端), 订阅端 best_effort 兼容发布端 reliable (消费不过来 DDS 丢帧);
+  // 过期/无效在 measure_target_geo 里判 (面板隐藏)
+  const auto gps_topic =
+    node.declare_parameter<std::string>("gps_topic", "/airsim/gps");
+  gps_sub_ = node.create_subscription<sensor_msgs::msg::NavSatFix>(
+    gps_topic, rclcpp::QoS(rclcpp::KeepLast(1)).best_effort(),
+    [this](const sensor_msgs::msg::NavSatFix::SharedPtr msg) {
+      std::lock_guard<std::mutex> lk(mutex_);
+      gps_lat_ = msg->latitude;
+      gps_lon_ = msg->longitude;
+      gps_t_ = std::chrono::steady_clock::now();
+    });
+
   // ---------- 控制主循环 (固定频率, 不随图像帧率波动) ----------
   dt_ = 1.0 / std::max(1.0, control_hz);
   timer_ = node.create_wall_timer(
@@ -301,6 +318,44 @@ double TrackTakeover::measure_distance(double * horiz_out) const
     *horiz_out = h / std::tan(rad);
   }
   return h / std::sin(rad);
+}
+
+bool TrackTakeover::measure_target_geo(double * lat_out, double * lon_out) const
+{
+  *lat_out = std::numeric_limits<double>::quiet_NaN();
+  *lon_out = std::numeric_limits<double>::quiet_NaN();
+  std::lock_guard<std::mutex> lk(mutex_);
+  double deg = 0.0, az_body = 0.0;
+  // 视线 (俯角 + 机体系方位) 与高度的有效性判据与 measure_distance 同款;
+  // measure_locked 不自带锁, 调用方持锁 (本函数已持)
+  if (!measure_locked(&deg, &az_body) || deg < 3.0) {
+    return false;
+  }
+  const auto pos = px4_->localPosition();
+  if (!pos.z_valid || pos.z >= 0.0f) {
+    return false;
+  }
+  // GNSS 基准: 过期 (>1s, 发布 50Hz 留足裕量) 或无效视为缺失
+  if (gps_t_ == std::chrono::steady_clock::time_point{} ||
+      std::chrono::steady_clock::now() - gps_t_ >
+        std::chrono::duration<double>(1.0) ||
+      !std::isfinite(gps_lat_) || !std::isfinite(gps_lon_)) {
+    return false;
+  }
+  // 视线水平偏移 (NED): L = h/tanθ (与 measure_distance 同式);
+  // 方位 = 飞控航向 (NED yaw, 北=0 右正) + 机体系视线方位 (度→弧度)
+  const double rad = deg * M_PI / 180.0;
+  const double dist_h = -static_cast<double>(pos.z) / std::tan(rad);
+  const double los =
+    px4_->controlHeadingNED() + az_body * M_PI / 180.0;
+  const double dn = dist_h * std::cos(los);
+  const double de = dist_h * std::sin(los);
+  // 局部平面近似 (米/度纬度 111320): 公里尺度内误差远小于视线几何
+  // 误差源 (θ 小时的 L 发散 / 方位角误差 × L 放大), 精度足够面板显示
+  *lat_out = gps_lat_ + dn / 111320.0;
+  *lon_out = gps_lon_ +
+    de / (111320.0 * std::cos(gps_lat_ * M_PI / 180.0));
+  return true;
 }
 
 void TrackTakeover::reset_los_locked()

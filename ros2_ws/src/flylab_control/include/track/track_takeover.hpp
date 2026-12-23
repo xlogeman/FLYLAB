@@ -21,6 +21,7 @@
 #include "common/gimbal_follow.hpp"
 #include "cbf_offboard_client.hpp"
 #include "px4_offboard_client.hpp"
+#include <sensor_msgs/msg/nav_sat_fix.hpp>
 
 namespace flylab_control
 {
@@ -125,6 +126,15 @@ public:
   /// —— 面板显示用, 帧上下文调用 (与 measure_down_deg 同约定)
   double measure_distance(double * horiz_out = nullptr) const;
 
+  /// 当前目标经纬度 (度, WGS84): 飞机 GNSS 基准 (/airsim/gps 缓存) +
+  /// 视线水平偏移的局部平面近似 —— los 方位 = 飞控航向 (controlHeadingNED)
+  /// + 机体系视线方位 (measure_locked 的 az_out, 右正), ΔN = L·cos(los),
+  /// ΔE = L·sin(los), L = h/tanθ 与 measure_distance 同式; GNSS 基准与
+  /// ΔNED 增量同以飞机自身为参考, 坐标系原点自动抵消, 无需 EKF origin。
+  /// 失效条件 = measure_distance 同款 + GNSS 缺失/过期 (>1s): 输出置
+  /// NaN 返回 false (面板显示用, 帧上下文调用)
+  bool measure_target_geo(double * lat_out, double * lon_out) const;
+
 private:
   /// 视线/距离状态复位 (调用方持锁; 俯冲打击与机体跟随共用): 丢失超时
   /// 窗口从复位时刻重新起算; 滤波/迟滞/限斜率状态一并复位 (重新激活时
@@ -168,6 +178,7 @@ private:
   rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr pitch_target_sub_;
   rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr dist_target_sub_;
   rclcpp::Subscription<geometry_msgs::msg::Quaternion>::SharedPtr gimbal_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr gps_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
   mutable std::mutex mutex_;   // 高度环测量/目标 (帧上下文与 ROS 回调并发)
 
@@ -176,6 +187,11 @@ private:
   Mode mode_ = Mode::Gimbal;         // 反控模式 (activate 切换)
   bool nose_follow_ = true;          // 机头跟随开关 (/flylab/track_follow)
   std::chrono::steady_clock::time_point frame_t_;
+  // ---------- 飞机 GNSS 基准 (mutex_; gps 回调 vs 帧上下文并发) ----------
+  // 目标经纬度反演基准点 (/airsim/gps 缓存): 过期/无效时 geo 测量失效
+  double gps_lat_ = std::numeric_limits<double>::quiet_NaN();
+  double gps_lon_ = std::numeric_limits<double>::quiet_NaN();
+  std::chrono::steady_clock::time_point gps_t_;
   // ---------- 高度环测量/目标 (受 mutex_ 保护) ----------
   // 俯视角度目标 (度, 下正); NaN = 未设置 (不启用)
   double pitch_target_ = std::numeric_limits<double>::quiet_NaN();
