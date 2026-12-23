@@ -27,7 +27,7 @@
   接管控制 / 视觉算法 / 飞行链路, 全部下拉或 toggle 交互
   (接管控制菜单含: 视觉反控 / 目标追踪反控 / 手动遥控 / 航线飞行)
   左侧画面 + 底部日志框 (camera_widget 内部布局)
-  右栏: 航线地图 + 罗盘 → 云台 (视场/变焦) → 手动遥控双摇杆
+  右栏: 航线地图 + 罗盘 → 云台 | 外设信息 (并排) → 手动遥控双摇杆
 """
 import os
 import time
@@ -57,6 +57,7 @@ from .panels.teleop_panel import TeleopPanelMixin
 from .panels.track_takeover_panel import TrackTakeoverPanelMixin
 from .panels.vehicle_panel import VehiclePanelMixin
 from .processes import ManagedProcess
+from .payload_panel import PayloadPanel
 from .screen_capture import ScreenCapture
 from .sensor_monitor import SensorMonitor
 from .telemetry_bar import TelemetryBar
@@ -213,7 +214,16 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         map_lay.addWidget(self.map_view, stretch=3)
         map_lay.addWidget(self.compass, stretch=1)
         self.camera_tab.add_side_widget(map_row)
-        self.camera_tab.add_side_widget(self.camera_tab.gimbal_box)
+        # 云台 (视场/变焦) 与外设信息并排一行 (宽度 2:1, 同 map_row 思路);
+        # 外设面板只读, 独立 1s 轮询线程查 simGetPayloadStatus, 每槽位一
+        # 竖排块显示设备/空挂, RPC 断连显示离线 (见 payload_panel.py)
+        self.payload_panel = PayloadPanel(self.log, host, config.AIRSIM_RPC_PORT)
+        gimbal_row = QWidget()
+        gimbal_lay = QHBoxLayout(gimbal_row)
+        gimbal_lay.setContentsMargins(0, 0, 0, 0)
+        gimbal_lay.addWidget(self.camera_tab.gimbal_box, stretch=2)
+        gimbal_lay.addWidget(self.payload_panel, stretch=1)
+        self.camera_tab.add_side_widget(gimbal_row)
         self.camera_tab.add_side_widget(self._build_teleop_panel())
         # 算法信息面板 (右栏底部): 默认空白, 运行中算法动态显示对应分组
         # (config.ALGORITHMS 的 'panel' 键 + 视觉反控降落); 顶部调节行
@@ -530,6 +540,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
             self._stop_px4,
             lambda: [self._stop_link(k) for k in list(self.link_procs)],
             self.veh_ctrl.stop,
+            self.payload_panel.stop,   # 外设面板轮询线程兜底停止
             self.screen_cap.shutdown,   # 录制中先收尾落盘再关界面
             self.camera_tab.shutdown,
         ):
