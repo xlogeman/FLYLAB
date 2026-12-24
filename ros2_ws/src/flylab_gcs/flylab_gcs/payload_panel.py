@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""右栏"外设信息"面板 —— QGroupBox 只读显示当前挂载槽位状态 (标题/灰色
-边框样式与 算法信息/手动遥控 一致)。
+"""右栏"外设信息"面板 —— QGroupBox 显示当前挂载槽位状态并提供投掷按钮
+(标题/灰色边框样式与 算法信息/手动遥控 一致)。
 
 数据源: BeimingSim 侧 simGetPayloadStatus RPC (Python SDK 封装见
 Cosys-AirSim client.py 的 BEIMING patch), JSON 契约 (见 BeimingSim
@@ -10,7 +10,9 @@ BeimingPayload.h BuildSlotStatusJson):
 线程模型: 独立守护线程 1s 一拍轮询 (与飞行控制/抓图 RPC 会话互不拖累,
 客户端短超时 2s 快速失败), 经 Qt 信号投递到 GUI 线程刷新; RPC 断连时
 槽位块常驻, 状态/资产行以 '--' 占位, 连通后自动恢复。挂架左/右槽位块
-建面板即常驻, slots 名单与默认不一致时重建, 文本去重刷新。
+建面板即常驻 (左信息右投掷按钮), slots 名单与默认不一致时重建, 文本
+去重刷新。投掷按钮仅在线且该槽位已挂载时可点, 点击另起一次性线程发
+simDropPayload (独立客户端, 不与轮询线程共享 RPC 会话)。
 注意: mounted=false 统一涵盖"未配置"与"已抛投/卸下" (槽位恒挂接,
 空挂即无网格体); dropped 为兼容保留字段恒为 false。
 """
@@ -19,7 +21,8 @@ import threading
 import time
 
 from PyQt5.QtCore import pyqtSignal
-from PyQt5.QtWidgets import QFrame, QGroupBox, QLabel, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import (QFrame, QGroupBox, QHBoxLayout, QLabel,
+                             QPushButton, QVBoxLayout, QWidget)
 
 try:
     import cosysairsim as airsim
@@ -41,7 +44,8 @@ _SLOT_NAME_ZH = {'socket_left': '左侧', 'socket_right': '右侧'}
 
 
 class PayloadPanel(QGroupBox):
-    """外设挂载面板: 每槽位一个竖排块 (槽位名/状态/设备资产+质量 自上而下)。"""
+    """外设挂载面板: 每槽位一块 (左信息竖排 槽位名/状态/设备资产+质量,
+    右侧投掷按钮)。"""
 
     _status_ready = pyqtSignal(object)   # slots 列表 (dict); None = RPC 离线
 
@@ -57,6 +61,8 @@ class PayloadPanel(QGroupBox):
         # 挂架左/右槽位块建面板即常驻 (RPC 未连通时数据行以 '--' 占位)
         self._slot_names = ['socket_left', 'socket_right']
         self._blocks = []            # 槽位竖排块 (槽位数/名变化时重建)
+        self._btns = []              # 每槽位投掷按钮 (随块重建, 初始禁用)
+        self._drop_inflight = set()  # 在途投掷槽位名 (防连点, GUI/工作线程共用)
         self._seps = []              # 槽位块之间的横向分隔线 (随块重建)
         self._build_blocks()
 
@@ -100,8 +106,9 @@ class PayloadPanel(QGroupBox):
         return _SLOT_NAME_ZH.get(raw, raw)
 
     def _build_blocks(self):
-        # 重建槽位竖排块 (块间夹横向分隔线, 最后一块后不加); 槽位名文本
-        # 与加重样式在建块时一次性设置
+        # 重建槽位块: 左侧竖排信息 (槽位名/状态/设备资产+质量) + 右侧投掷
+        # 按钮; 块间夹横向分隔线, 最后一块后不加。槽位名文本与加重样式在
+        # 建块时一次性设置
         for blk in self._blocks:
             self._lay.removeWidget(blk)
             blk.deleteLater()
@@ -109,6 +116,7 @@ class PayloadPanel(QGroupBox):
             self._lay.removeWidget(sep)
             sep.deleteLater()
         self._blocks = []
+        self._btns = []
         self._seps = []
         for i in range(len(self._slot_names)):
             if i > 0:
@@ -119,8 +127,10 @@ class PayloadPanel(QGroupBox):
                 self._lay.addWidget(sep)
                 self._seps.append(sep)
             box = QWidget()
-            v = QVBoxLayout(box)
-            v.setContentsMargins(0, 0, 0, 0)
+            h = QHBoxLayout(box)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(6)
+            v = QVBoxLayout()
             v.setSpacing(1)
             labs = []
             for j in range(3):
@@ -132,9 +142,22 @@ class PayloadPanel(QGroupBox):
             labs[0].setText(self._name_zh(i))
             labs[0].setStyleSheet('font-size: 11px; font-weight: bold;')
             v.addStretch(1)   # 块内弹性空白: 文本聚在块顶不随拉伸散开
+            btn = QPushButton('投掷')
+            btn.setToolTip(f'抛投{self._name_zh(i)}槽位外设')
+            btn.setStyleSheet(
+                'QPushButton { font-size: 11px; padding: 2px 8px; '
+                'border: 1px solid #bbb; border-radius: 4px; '
+                'background: #f6f6f6; }'
+                'QPushButton:hover { background: #e8e8e8; }'
+                'QPushButton:disabled { color: #aaa; background: #eee; }')
+            btn.setEnabled(False)   # 未连通/未挂载前禁用, 由 _on_status 同步
+            btn.clicked.connect(lambda _, i=i: self._on_drop(i))
+            h.addLayout(v, 1)   # 信息区吃满剩余宽度, 按钮保持固有宽
+            h.addWidget(btn)
             # 各块等 stretch 平分工作区高度 (文本行数不同也不偏袒)
             self._lay.addWidget(box, 1)
             self._blocks.append(labs)
+            self._btns.append(btn)
 
     def _on_status(self, slots):
         if slots is not None:
@@ -145,6 +168,11 @@ class PayloadPanel(QGroupBox):
         # RPC 离线 (slots=None): 槽位块常驻, 状态/资产行以 '--' 占位
         for i, row in enumerate(self._blocks):
             slot = slots[i] if slots is not None and i < len(slots) else None
+            # 投掷按钮: 仅在线、该槽位已挂载且无在途投掷时可点 (点击瞬间
+            # 的禁用由此处轮询恢复, 服务端卸下或在途未归前保持禁用)
+            self._btns[i].setEnabled(
+                slot is not None and bool(slot.get('mounted'))
+                and self._slot_names[i] not in self._drop_inflight)
             if slot is None:
                 texts = (self._name_zh(i), '--', '--')
                 styles = (None, 'color: #999; font-size: 11px;',
@@ -166,3 +194,25 @@ class PayloadPanel(QGroupBox):
                     lab.setText(text)
                     if styles[j]:
                         lab.setStyleSheet(styles[j])
+
+    # ---------- 投掷 (GUI 线程入口 + 一次性 RPC 线程) ----------
+
+    def _on_drop(self, i):
+        name = self._slot_names[i]
+        self.log.info(f'外设面板: 发送{self._name_zh(i)}({name})投掷命令')
+        self._drop_inflight.add(name)
+        self._btns[i].setEnabled(False)   # 点击即禁用防连点
+        # 一次性线程独立建 RPC 客户端, 与轮询线程会话互不影响
+        threading.Thread(target=self._do_drop, args=(name,),
+                         daemon=True).start()
+
+    def _do_drop(self, name):
+        try:
+            client = airsim.MultirotorClient(
+                ip=self.host, port=self.port, timeout_value=RPC_TIMEOUT)
+            client.simDropPayload(VEHICLE, name)
+            self.log.info(f'外设面板: {name} 投掷命令已送达')
+        except Exception as e:
+            self.log.error(f'外设面板: {name} 投掷发送失败: {e}')
+        finally:
+            self._drop_inflight.discard(name)
