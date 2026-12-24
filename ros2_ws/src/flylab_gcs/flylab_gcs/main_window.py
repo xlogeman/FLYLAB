@@ -215,8 +215,8 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         map_lay.addWidget(self.compass, stretch=1)
         self.camera_tab.add_side_widget(map_row)
         # 云台 (视场/变焦) 与外设信息并排一行 (宽度 2:1, 同 map_row 思路);
-        # 外设面板只读, 独立 1s 轮询线程查 simGetPayloadStatus, 每槽位一
-        # 竖排块显示设备/空挂, RPC 断连显示离线 (见 payload_panel.py)
+        # 外设面板只读, 独立 1s 轮询线程查 simGetPayloadStatus, 挂架左/右
+        # 槽位块常驻, RPC 断连数据行显示 -- (见 payload_panel.py)
         self.payload_panel = PayloadPanel(self.log, host, config.AIRSIM_RPC_PORT)
         gimbal_row = QWidget()
         gimbal_lay = QHBoxLayout(gimbal_row)
