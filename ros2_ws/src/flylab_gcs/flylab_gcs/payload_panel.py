@@ -7,6 +7,12 @@ Cosys-AirSim client.py 的 BEIMING patch), JSON 契约 (见 BeimingSim
 BeimingPayload.h BuildSlotStatusJson):
   {"vehicle": .., "slots": [{"name", "mounted", "asset", "mass", "dropped"}]}
 
+显示样式: 槽位名单恒定, 换挂设备只体现为 asset 变化, 故设备行样式按
+asset 网格体名查 _DEV_PROFILES 样式表 (前缀匹配), 未命中回退
+_DEV_GENERIC; 反馈的 mounted/asset 变化时每拍就地换样式, 布局与槽位
+结构不动。新设备样式在表加条目即可; 服务端 BuildSlotStatusJson 后续
+若增补 type 字段, 查表键应优先换 type。
+
 线程模型: 独立守护线程 1s 一拍轮询 (与飞行控制/抓图 RPC 会话互不拖累,
 客户端短超时 2s 快速失败), 经 Qt 信号投递到 GUI 线程刷新; RPC 断连时
 槽位块常驻, 状态/资产行以 '--' 占位, 连通后自动恢复。挂架左/右槽位块
@@ -41,6 +47,26 @@ _ROW_EMPTY = ('○', '空挂', '#999')
 
 # 槽位名中文化显示 (未知名称回退原始名, 兜底 BeimingSim 新增槽位)
 _SLOT_NAME_ZH = {'socket_left': '左侧', 'socket_right': '右侧'}
+
+# 设备样式表: asset 网格体名前缀 → {'label': 设备显示名 (覆盖 asset 原名),
+# 'icon': 行首图标, 'color': 主题色}。槽位不变, 换挂设备只变 asset, 故
+# 样式按 asset 判定、_on_status 每拍就地套用; 未命中回退 _DEV_GENERIC
+# (显示 asset 原名, 不加图标, 默认前景色)。新设备在此加一行, 布局与
+# 刷新逻辑不动。服务端 BuildSlotStatusJson 后续若增补 type 字段, 查表
+# 键应优先换 type (asset 前缀仅作现契约下的判定方案)。
+_DEV_PROFILES = (
+    # 示例: ('BP_Warhead', {'label': '弹头', 'icon': '▾', 'color': '#f44336'}),
+)
+_DEV_GENERIC = {'label': '', 'icon': '', 'color': '#999'}
+
+
+def _dev_profile(asset):
+    """按 asset 名前缀查设备样式, 未命中回退 _DEV_GENERIC。"""
+    if asset:
+        for prefix, prof in _DEV_PROFILES:
+            if asset.startswith(prefix):
+                return prof
+    return _DEV_GENERIC
 
 
 class PayloadPanel(QGroupBox):
@@ -180,13 +206,23 @@ class PayloadPanel(QGroupBox):
             else:
                 mounted = bool(slot.get('mounted'))
                 mark, word, color = (_ROW_MOUNTED if mounted else _ROW_EMPTY)
-                asset = slot.get('asset') or '--'
+                asset = slot.get('asset') or ''
+                prof = _dev_profile(asset)
+                # 设备行文本 = 图标 + 样式名 (命中表则覆盖 asset 原名),
+                # 空资产显 '--'; asset 变化时文本随之变, 去重刷新连同样式
+                # 一并就地更新, 布局不重建
+                disp = f"{prof['icon']} {prof['label'] or asset or '--'}".strip()
                 mass = slot.get('mass') or 0.0
                 texts = (self._name_zh(i), f'{mark} {word}',
-                         f'{asset} ({mass:.1f}kg)' if mounted else '--')
+                         f'{disp} ({mass:.1f}kg)' if mounted else '--')
+                if mounted:
+                    # 命中设备样式表用主题色, 否则默认前景色
+                    dev_style = (('color: %s;' % prof['color'])
+                                 if prof['label'] else '') + 'font-size: 11px;'
+                else:
+                    dev_style = 'color: #999; font-size: 11px;'
                 styles = (None, f'color: {color}; font-size: 11px;',
-                          'font-size: 11px;' if mounted
-                          else 'color: #999; font-size: 11px;')
+                          dev_style)
             # 文本去重刷新避免重绘闪动; 文本不变则挂载态/离线态也未变,
             # 样式随之同条件更新 (槽位名样式已在建块时设置)
             for j, (lab, text) in enumerate(zip(row, texts)):
