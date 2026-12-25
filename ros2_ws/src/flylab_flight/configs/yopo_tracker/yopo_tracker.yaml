@@ -1,4 +1,4 @@
-# YOPO 端到端目标追踪节点运行配置 (fly_yopo.launch.py 经 --config 注入 test_yopo_ros.py)
+# YOPO 端到端目标追踪节点运行配置 (yopo_tracker.launch.py 经 --config 注入 test_yopo_ros.py)
 # 键与 test_yopo_ros.py 内置 settings 一致, 未列出的键用脚本内置默认值
 #
 # 相机强约束 (BeimingSim settings.json, 须与本配置一致, 否则网络输入失真):

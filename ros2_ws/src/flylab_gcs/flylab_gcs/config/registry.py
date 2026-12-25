@@ -209,7 +209,7 @@ FLIGHT_LINKS = [
          # (BeimingSim WalkerNPC 等)。tracker:= 由 flight_panel 按工具栏
          # 当前通信链路注入; rviz:=false: 追踪可视化经 yopo_net 的
          # /yopo_net/* 话题进地面站画面, 不必拉起 RViz
-         'cmd': ['ros2', 'launch', 'flylab_flight', 'fly_yopo.launch.py',
+         'cmd': ['ros2', 'launch', 'flylab_flight', 'yopo_tracker.launch.py',
                  'mavros:=false', 'rviz:=false'],
          'need_link': True,
          'needs': ['YOPO 图', 'YOPO 深度', '里程计']},

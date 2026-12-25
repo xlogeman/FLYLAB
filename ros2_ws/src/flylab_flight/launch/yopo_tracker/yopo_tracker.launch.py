@@ -7,8 +7,8 @@ from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, Pyth
 from launch_ros.actions import Node
 
 # YOPO 端到端目标追踪一键启动 (追踪 BeimingSim WalkerNPC 行人等目标):
-#   ros2 launch flylab_flight fly_yopo.launch.py                     # 默认 MAVROS 链路
-#   ros2 launch flylab_flight fly_yopo.launch.py tracker:=uxrce      # uXRCE-DDS 链路
+#   ros2 launch flylab_flight yopo_tracker.launch.py                  # 默认 MAVROS 链路
+#   ros2 launch flylab_flight yopo_tracker.launch.py tracker:=uxrce   # uXRCE-DDS 链路
 # 地面站入口: 自主飞行 → 神经飞行 → YOPOv2 追踪 (need_link 门控 + 传感门控,
 #   mavros:=false rviz:=false 由 flight_panel 注入)
 # 组件: 1. yopo_net (YOPO-Tracker 推理节点, 纯 Python 非 colcon 包, 随本包安装到
@@ -20,15 +20,15 @@ from launch_ros.actions import Node
 #       3. tracker_mavros / tracker_uxrce (chase_mode 追踪接管: 解锁后自动切
 #          OFFBOARD, YOPO 锁定目标前悬停等待, 锁定后跟随 50Hz 指令流;
 #          无 RViz 点目标语义, 到达检测禁用 —— 追移动目标永不"到达")
-#       4. RViz (rviz/yopo/yopo.rviz: 候选轨迹/目标预测可视化)
+#       4. RViz (rviz/yopo_tracker/yopo_tracker.rviz: 候选轨迹/目标预测可视化)
 # 前提: PX4 SITL + UE/AirSim 已启动; settings.json 的 front_cam(彩色)+yopo_cam
-#       (DepthPerspective) 须与 configs/yopo/flylab_yopo.yaml 头注约束一致
+#       (DepthPerspective) 须与 configs/yopo_tracker/yopo_tracker.yaml 头注约束一致
 # 可选参数:
 #   tracker:=uxrce|mavros   跟踪链路选择 (默认 mavros)
 #   xrce:=true              启动 MicroXRCEAgent udp4 -p 8888
 #   mavros:=false           不随 launch 启动 MAVROS (已手动启动时用)
 #   fcu_url:=udp://:14542@  MAVROS 连接串 (默认 MAVROS 专属实例)
-#   config:=<文件名>        YOPO 运行配置文件名 (configs/yopo/ 下, 默认 flylab_yopo.yaml)
+#   config:=<文件名>        YOPO 运行配置文件名 (configs/yopo_tracker/ 下, 默认 yopo_tracker.yaml)
 #   rviz:=false             不启动 RViz
 
 
@@ -37,7 +37,7 @@ def generate_launch_description():
     # YOPO-Tracker 随本包整体安装 (CMakeLists install), 脚本以 cwd=包目录方式起
     # (config 包导入与权重相对路径都依赖该目录)
     yopo_dir = os.path.join(pkg_share, 'yopo', 'YOPO-Tracker')
-    rviz_config_file = os.path.join(pkg_share, 'rviz', 'yopo', 'yopo.rviz')
+    rviz_config_file = os.path.join(pkg_share, 'rviz', 'yopo_tracker', 'yopo_tracker.rviz')
 
     use_rviz = LaunchConfiguration('rviz', default='true')
     start_xrce = LaunchConfiguration('xrce', default='false')
@@ -57,8 +57,8 @@ def generate_launch_description():
                               description='轨迹跟踪链路: mavros=MAVROS 桥 (默认) / uxrce=uXRCE-DDS 直连'),
         DeclareLaunchArgument('mavros', default_value='true', description='是否随 launch 启动 MAVROS'),
         DeclareLaunchArgument('fcu_url', default_value='udp://:14542@', description='MAVROS 连接串'),
-        DeclareLaunchArgument('config', default_value='flylab_yopo.yaml',
-                              description='YOPO 运行配置文件名 (configs/yopo/ 下)'),
+        DeclareLaunchArgument('config', default_value='yopo_tracker.yaml',
+                              description='YOPO 运行配置文件名 (configs/yopo_tracker/ 下)'),
 
         # 可选: MicroXRCEAgent (PX4 与 ROS2 的 uXRCE-DDS 桥)
         ExecuteProcess(
@@ -67,11 +67,11 @@ def generate_launch_description():
             condition=IfCondition(start_xrce),
         ),
 
-        # 1. YOPO 推理节点 (纯 Python; 运行配置真源 configs/yopo/<config>.yaml 经
+        # 1. YOPO 推理节点 (纯 Python; 运行配置真源 configs/yopo_tracker/<config>.yaml 经
         #    --config 注入, 覆盖脚本内置上游默认话题/阈值)
         ExecuteProcess(
             cmd=['python3', os.path.join(yopo_dir, 'test_yopo_ros.py'),
-                 '--config', PathJoinSubstitution([pkg_share, 'configs', 'yopo', LaunchConfiguration('config')])],
+                 '--config', PathJoinSubstitution([pkg_share, 'configs', 'yopo_tracker', LaunchConfiguration('config')])],
             cwd=yopo_dir,
             output='screen',
         ),

@@ -599,7 +599,7 @@ if __name__ == "__main__":
                 'visualize': True               # visualize all trajectories? (set False for real flight to save computation)
                 }
     if args.config:
-        # flylab: 话题/阈值等运行参数由外部 yaml 注入 (真源 flylab_flight/configs/yopo/), 未覆盖的键用上面默认值
+        # flylab: 话题/阈值等运行参数由外部 yaml 注入 (真源 flylab_flight/configs/yopo_tracker/), 未覆盖的键用上面默认值
         from ruamel.yaml import YAML
         settings.update(YAML().load(open(args.config)) or {})
         print("config overrides from:", args.config)
