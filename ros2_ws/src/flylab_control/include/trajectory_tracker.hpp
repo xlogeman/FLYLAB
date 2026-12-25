@@ -64,6 +64,13 @@ public:
     node_.declare_parameter<double>("control_rate_hz", default_rate_hz);
     node_.declare_parameter<std::string>("pos_cmd_topic", "/planning/pos_cmd"); // 规划指令话题 (桥接节点输出)
     node_.declare_parameter<double>("link_timeout_sec", 3.0); // 飞控数据断链判定超时 (秒)
+    // 追踪接管模式 (YOPO 端到端追踪等自主追目标算法): 与"点 RViz 目标 ->
+    // 规划 -> 到达交还"的一次性任务语义不同, 算法持续追移动目标 —— 启动即
+    // 进入规划模式 (解锁后自动切 OFFBOARD, 算法未锁定目标前悬停等待), 且
+    // 到达检测禁用 (目标静止悬停时速度 < 阈值, 靠近任意静态目标点会被误判
+    // 到达而交还控制权)
+    node_.declare_parameter<bool>("chase_mode", false);
+    planner_active_ = node_.get_parameter("chase_mode").as_bool();
 
     // ---------------- 订阅 / 发布 / 定时器 ----------------
     goal_3d_publisher_ = node_.create_publisher<geometry_msgs::msg::PoseStamped>("/goal_pose_3d", 10);
@@ -161,6 +168,12 @@ private:
   /// 强制高度 -> 记录目标(ENU) -> 接管控制权 -> 转发规划器
   void rvizGoalCallback(const geometry_msgs::msg::PoseStamped & msg)
   {
+    // 追踪接管模式: 控制权已在算法手中, 静态目标点语义不适用 (会引入
+    // 到达交还), 忽略并提示
+    if (node_.get_parameter("chase_mode").as_bool()) {
+      RCLCPP_WARN(logger_, "追踪接管模式忽略 RViz 目标点 (控制权归追踪算法)");
+      return;
+    }
     const double target_z = node_.get_parameter("goal_z_height").as_double();
     geometry_msgs::msg::PoseStamped goal = msg;
     goal.pose.position.z = target_z;

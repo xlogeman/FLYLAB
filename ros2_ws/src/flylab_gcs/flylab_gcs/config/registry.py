@@ -201,6 +201,19 @@ FLIGHT_LINKS = [
          'config_dir': SUPER_CONFIG_DIR,
          'external_output': True},
     ]},
+    {'name': '神经避障', 'items': [
+        {'name': 'YOPO 追踪',
+         # 端到端神经追踪 (YOPOv2): 与 EGO/SUPER "点目标点后规划飞行" 不同,
+         # 追踪接管无需点目标 —— tracker 以 chase_mode 启动 (解锁后自动切
+         # OFFBOARD, YOPO 锁定目标前悬停等待), 前提是场景里有可追目标
+         # (BeimingSim WalkerNPC 等)。tracker:= 由 flight_panel 按工具栏
+         # 当前通信链路注入; rviz:=false: 追踪可视化经 yopo_net 的
+         # /yopo_net/* 话题进地面站画面, 不必拉起 RViz
+         'cmd': ['ros2', 'launch', 'flylab_flight', 'fly_yopo.launch.py',
+                 'mavros:=false', 'rviz:=false'],
+         'need_link': True,
+         'needs': ['YOPO 图', '深度图', '里程计']},
+    ]},
     {'name': '相机定位', 'items': [
         {'name': 'OpenVINS',
          'cmd': ['ros2', 'launch', 'flylab_flight', 'openvins_msckf.launch.py'],
