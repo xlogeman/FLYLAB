@@ -1,0 +1,6 @@
+# 推理运行时依赖（flylab 环境：Ubuntu 22.04 / ROS2 Humble / Python 3.10）
+# 注意：cv2 用系统 OpenCV，勿 pip 装 opencv-python（与 Qt 冲突，见 flylab README §7）
+torch
+scipy
+ruamel-yaml
+numpy

@@ -1,0 +1,11 @@
+.idea/
+__pycache__/
+
+# 训练数据集目录（训练已裁剪，保留规则防误提交）
+dataset/
+coco-train2017/
+dataset_val/
+
+# 只追踪预训练权重 epoch50.pth，其余 checkpoint 不入库
+saved/*
+!saved/epoch50.pth
