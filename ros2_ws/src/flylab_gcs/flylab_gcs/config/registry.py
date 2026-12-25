@@ -201,8 +201,8 @@ FLIGHT_LINKS = [
          'config_dir': SUPER_CONFIG_DIR,
          'external_output': True},
     ]},
-    {'name': '神经避障', 'items': [
-        {'name': 'YOPO 追踪',
+    {'name': '神经飞行', 'items': [
+        {'name': 'YOPOv2 追踪',
          # 端到端神经追踪 (YOPOv2): 与 EGO/SUPER "点目标点后规划飞行" 不同,
          # 追踪接管无需点目标 —— tracker 以 chase_mode 启动 (解锁后自动切
          # OFFBOARD, YOPO 锁定目标前悬停等待), 前提是场景里有可追目标

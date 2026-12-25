@@ -87,10 +87,10 @@ class FlightPanelMixin:
                 act.setToolTip(' '.join(link['cmd'] + self._flight_args(link)))
                 self._flight_menu_acts.append((act, link))
                 self._apply_flight_gate(act, link, running, link_ok)
-        # 末尾固定"停止全部链路"项 (与算法菜单"停止算法"同款): 并行链路
+        # 末尾固定"停止链路"项 (与算法菜单"停止算法"同款): 并行链路
         # 逐条进二级菜单停太繁琐, 一键全停。无运行中链路时置灰 (红点清空)
         menu.addSeparator()
-        stop_act = menu.addAction('停止全部链路')
+        stop_act = menu.addAction('停止链路')
         stop_act.setEnabled(bool(running))
         ui_style.set_stop_menu_icon(stop_act, bool(running))
         stop_act.triggered.connect(lambda: self._stop_flight())

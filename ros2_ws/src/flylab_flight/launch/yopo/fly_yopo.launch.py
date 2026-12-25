@@ -9,7 +9,7 @@ from launch_ros.actions import Node
 # YOPO 端到端目标追踪一键启动 (追踪 BeimingSim WalkerNPC 行人等目标):
 #   ros2 launch flylab_flight fly_yopo.launch.py                     # 默认 MAVROS 链路
 #   ros2 launch flylab_flight fly_yopo.launch.py tracker:=uxrce      # uXRCE-DDS 链路
-# 地面站入口: 自主飞行 → 神经避障 → YOPO 追踪 (need_link 门控 + 传感门控,
+# 地面站入口: 自主飞行 → 神经飞行 → YOPOv2 追踪 (need_link 门控 + 传感门控,
 #   mavros:=false rviz:=false 由 flight_panel 注入)
 # 组件: 1. yopo_net (YOPO-Tracker 推理节点, 纯 Python 非 colcon 包, 随本包安装到
 #          share/flylab_flight/yopo/; 输入来自常驻传感层 sensors.launch.py
