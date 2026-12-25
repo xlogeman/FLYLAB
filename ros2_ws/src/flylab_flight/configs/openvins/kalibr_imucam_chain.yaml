@@ -30,11 +30,11 @@ cam0:
   distortion_coeffs: [0.0, 0.0, 0.0, 0.0]
 
   # 【相机内参】 格式为: [fu, fv, cu, cv] (焦距x, 焦距y, 主点x, 主点y)
-  # 基于 400x300 分辨率和 90度 FOV 计算得出
-  intrinsics: [200.0, 200.0, 200.0, 150.0]
+  # 基于 640x384 分辨率和 90度 FOV 计算得出: fx=(W/2)/tan45°=320
+  intrinsics: [320.0, 320.0, 320.0, 192.0]
 
   # 【分辨率】 必须与 AirSim 配置文件中的 Width/Height 严格一致
-  resolution: [400, 300]
+  resolution: [640, 384]
 
   # 【ROS话题】 该相机图像发布的 ROS Topic 名字
   rostopic: "/vio/left/image_raw"
@@ -57,7 +57,7 @@ cam1:
   camera_model: pinhole
   distortion_model: radtan
   distortion_coeffs: [0.0, 0.0, 0.0, 0.0]
-  intrinsics: [200.0, 200.0, 200.0, 150.0]
-  resolution: [400, 300]
+  intrinsics: [320.0, 320.0, 320.0, 192.0]
+  resolution: [640, 384]
   rostopic: "/vio/right/image_raw"
   timeshift_cam_imu: 0.0

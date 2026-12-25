@@ -21,8 +21,8 @@ output_path: "/root/flylab/ros2_ws/src/vins_fusion/log/"    # VINS运行日志�
 # ===============================================
 cam0_calib: "stereo_intrinsics.yaml"   # 左相机内参配置文件路径
 cam1_calib: "stereo_intrinsics.yaml"   # 右相机内参配置文件路径
-image_width: 400                           # 图像分辨率 宽
-image_height: 300                          # 图像分辨率 高
+image_width: 640                           # 图像分辨率 宽 (匹配 AirSim left_cam/right_cam)
+image_height: 384                          # 图像分辨率 高
 
 # ===============================================
 # 4. 相机到机身(IMU)的外参矩阵 (T_cam_to_body)

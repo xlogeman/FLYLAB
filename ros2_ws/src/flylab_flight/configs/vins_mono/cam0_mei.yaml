@@ -1,10 +1,11 @@
 %YAML:1.0
 ---
 # 定义模型的类型为MEI（Mixed Excitation Model），用于表示相机的投影模型
+# 匹配 AirSim left_cam (640x384, FOV90): fx=(W/2)/tan45°=320, fy=320, cx=320, cy=192
 model_type: PINHOLE 
 camera_name: camera
-image_width: 400
-image_height: 300
+image_width: 640
+image_height: 384
 
 
 # 畸变参数，用于校正径向和切向畸变
@@ -17,8 +18,8 @@ distortion_parameters:
 
 # 投影参数，用于将3D点投影到图像平面
 projection_parameters:
-   fx: 200
-   fy: 200
-   cx: 200
-   cy: 150
+   fx: 320
+   fy: 320
+   cx: 320
+   cy: 192
 

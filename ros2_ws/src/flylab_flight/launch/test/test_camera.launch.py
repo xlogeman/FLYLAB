@@ -9,7 +9,7 @@
 #   - 一个 airsim_camera 实例只能采一种 image_type, 所以场景图 (0=Scene) 与
 #     深度图 (1=DepthPlanar) 各起一个实例, 各占一条 RPC 通道, 互不影响
 #   - 默认相机名与 UE 端 settings.json 一致:
-#       left_cam / right_cam (Scene, 640x480), depth_cam (DepthPlanar, 400x300)
+#       left_cam / right_cam (Scene, 640x384), depth_cam (DepthPlanar, 400x300)
 #   - 图像显示不需要 TF, RViz Fixed Frame 随意也不会影响 Image 窗口;
 #     RViz 布局: 左侧 Displays 面板, 右侧三个图像窗口纵向铺满
 #   - 缺相机/名字不对: 终端每 2 秒一条 "返回空图像" 警告, UE 端 settings.json

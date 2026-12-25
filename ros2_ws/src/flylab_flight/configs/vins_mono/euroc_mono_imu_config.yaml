@@ -19,8 +19,8 @@ output_path: "/root/flylab/ros2_ws/src/flylab_flight/log/"    # VINS运行日志
 # 3. 相机内参与分辨率
 # ===============================================
 cam0_calib: "cam0_mei.yaml"   # 相机内参配置文件路径
-image_width: 400              # 图像分辨率 宽
-image_height: 300             # 图像分辨率 高
+image_width: 640              # 图像分辨率 宽 (匹配 AirSim left_cam)
+image_height: 384             # 图像分辨率 高
 
 # ===============================================
 # 4. 相机到机身(IMU)的外参矩阵 (T_cam_to_body)
