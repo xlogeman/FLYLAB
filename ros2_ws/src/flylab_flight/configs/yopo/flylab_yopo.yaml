@@ -1,0 +1,21 @@
+# YOPO 端到端目标追踪节点运行配置 (fly_yopo.launch.py 经 --config 注入 test_yopo_ros.py)
+# 键与 test_yopo_ros.py 内置 settings 一致, 未列出的键用脚本内置默认值
+#
+# 相机强约束 (BeimingSim settings.json, 须与本配置一致, 否则网络输入失真):
+#   front_cam (ImageType 0, bgr8) + depth_cam (ImageType 2 DepthPerspective, 32FC1 米)
+#   两相机同位姿 (X0.33 / Pitch0)、同 FOV (90° 水平)、同分辨率 640x384 (5:3)
+#   —— 与 YOPO 内参模型 (320x192, 90° 水平 FOV -> 垂直 ~61.9°) resize 零畸变
+# 权重约束: saved/epoch50.pth 训练于 6m/s 速度域 + 固定相机俯角, 机型/相机须匹配
+
+pitch_angle_deg: 0                                  # 相机下俯角 (负为上仰), 与 settings.json 相机 Pitch 严格一致
+odom_topic: /airsim/odom                            # 真值里程计 (sensors.launch.py 常驻发布)
+depth_topic: /airsim/cam/depth_cam/image_raw
+rgb_topic: /airsim/cam/front_cam/image_raw
+ctrl_topic: /planning/pos_cmd                       # flylab_flight tracker_mavros/tracker_uxrce 订阅
+image_fps: 30                                       # 图像帧率 (EKF 用), 与传感层相机 period_ms=33 对应
+simulation: true                                    # AirSim 深度无无效点, 跳过修补; 真机改 false
+conf_thresh: 0.9                                    # 目标置信度阈值
+ekf_thresh: 2.0                                     # 目标 EKF 拒收距离 (米, -1 关闭)
+plan_from_reference: false                          # 从里程计实测状态起规划 (非参考状态)
+verbose: false                                      # 打印分段耗时
+visualize: true                                     # 发布全部候选轨迹可视化 (真机建议 false 省算力)

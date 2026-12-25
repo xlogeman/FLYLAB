@@ -573,6 +573,7 @@ def parser():
     parser = argparse.ArgumentParser()
     parser.add_argument("--use_tensorrt", type=int, default=0, help="use tensorrt or not")
     parser.add_argument("--weight", type=str, default="saved/epoch50.pth", help="policy weight path (relative to this script)")
+    parser.add_argument("--config", type=str, default="", help="yaml file overriding the settings dict below")
     return parser
 
 
@@ -597,6 +598,11 @@ if __name__ == "__main__":
                 'verbose': False,               # print timing?
                 'visualize': True               # visualize all trajectories? (set False for real flight to save computation)
                 }
+    if args.config:
+        # flylab: 话题/阈值等运行参数由外部 yaml 注入 (真源 flylab_flight/configs/yopo/), 未覆盖的键用上面默认值
+        from ruamel.yaml import YAML
+        settings.update(YAML().load(open(args.config)) or {})
+        print("config overrides from:", args.config)
     node = YopoNet(settings, weight)
 
     try:

@@ -152,6 +152,13 @@ install(DIRECTORY
   DESTINATION share/${PROJECT_NAME}
 )
 
+# YOPO-Tracker (纯 Python 推理节点, 非 colcon 包, 不单独编译) 随本包整体安装,
+# fly_yopo.launch.py 以 share/flylab_flight/yopo/YOPO-Tracker 为 cwd 启动
+install(DIRECTORY
+  ${CMAKE_CURRENT_SOURCE_DIR}/../YOPO-Tracker
+  DESTINATION share/${PROJECT_NAME}/yopo
+)
+
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()

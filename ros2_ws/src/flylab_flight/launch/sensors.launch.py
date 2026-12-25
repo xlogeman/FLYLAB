@@ -17,7 +17,8 @@
 # 话题速查 (与 test_sensors.launch.py 一致, 见其头注):
 #   /airsim/cam/<相机名>/image_raw   场景图 mono8 (grayscale 默认开, ORB-SLAM3
 #                                    要求 mono8; VINS 自转 mono8, GCS 显示走
-#                                    直连 RPC 不经此话题) / 深度图 32FC1 米
+#                                    直连 RPC 不经此话题) / front_cam 彩色 bgr8
+#                                    (YOPO) / 深度图 32FC1 米 (DepthPerspective)
 #   /airsim/cam/<相机名>/camera_info 针孔内参 (FOV+分辨率)
 #   /airsim/imu/data                 IMU FLU 200Hz (/data_raw 为 FRD 原生)
 #   /airsim/odom                     真值里程计 ENU 100Hz + TF world->base_link
@@ -43,7 +44,10 @@ def generate_launch_description():
             description='场景相机 (left_cam,right_cam, Scene mono8)')
     declare_depth = DeclareLaunchArgument(
             'depth', default_value='true',
-            description='深度相机 (depth_cam, DepthPlanar 32FC1 米)')
+            description='深度相机 (depth_cam, DepthPerspective 32FC1 米)')
+    declare_yopo = DeclareLaunchArgument(
+            'yopo', default_value='true',
+            description='YOPO 前视彩色相机 (front_cam, bgr8)')
     declare_imu = DeclareLaunchArgument(
             'imu', default_value='true',
             description='IMU 采集节点 (200Hz)')
@@ -71,7 +75,9 @@ def generate_launch_description():
                          'grayscale': True,
                          'period_ms': 33}])
 
-    # ---- 深度相机 (深度建图/EGO 避障消费, 附 camera_info + 安装静态 TF) ----
+    # ---- 深度相机 (深度建图/EGO 避障/YOPO 消费, 附 camera_info + 安装静态 TF) ----
+    # ImageType 2 = DepthPerspective (视线距离): 与 YOPO 训练语义一致
+    # (BeimingSim settings.json depth_cam 亦须为 ImageType 2, 两处成对改)
     airsim_camera_depth = Node(
             package='flylab_flight',
             executable='airsim_camera',
@@ -79,7 +85,20 @@ def generate_launch_description():
             output='screen',
             condition=IfCondition(LaunchConfiguration('depth')),
             parameters=[{'camera_names': 'depth_cam',
-                         'image_type': 1,
+                         'image_type': 2,
+                         'period_ms': 33}])
+
+    # ---- YOPO 前视彩色相机 (front_cam, bgr8; 现有 scene 实例只出 mono8 供
+    #      ORB/VINS, YOPO 网络需要彩色) ----
+    airsim_camera_yopo_rgb = Node(
+            package='flylab_flight',
+            executable='airsim_camera',
+            name='airsim_camera_yopo_rgb',
+            output='screen',
+            condition=IfCondition(LaunchConfiguration('yopo')),
+            parameters=[{'camera_names': 'front_cam',
+                         'image_type': 0,
+                         'grayscale': False,
                          'period_ms': 33}])
 
     # ---- IMU (200Hz, FLU 标准话题) ----
@@ -139,6 +158,7 @@ def generate_launch_description():
 
     ld.add_action(declare_scene)
     ld.add_action(declare_depth)
+    ld.add_action(declare_yopo)
     ld.add_action(declare_imu)
     ld.add_action(declare_odom)
     ld.add_action(declare_lidar)
@@ -148,6 +168,7 @@ def generate_launch_description():
     ld.add_action(declare_rotation_hz)
     ld.add_action(airsim_camera_scene)
     ld.add_action(airsim_camera_depth)
+    ld.add_action(airsim_camera_yopo_rgb)
     ld.add_action(airsim_imu)
     ld.add_action(airsim_odom)
     ld.add_action(airsim_lidar)

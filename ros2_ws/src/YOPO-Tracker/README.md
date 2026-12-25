@@ -3,7 +3,7 @@
 来源：[TJU-Aerial-Robotics/YOPO-Tracker](https://github.com/TJU-Aerial-Robotics/YOPO-Tracker)
 论文：YOPOv2-Tracker: An End-to-End Agile Tracking and Navigation Framework (IEEE T-RO 2026)
 
-端到端目标追踪：RGBD（480×270，4 通道）+ 机体系速度/加速度 → 网络直接输出候选轨迹末状态（P/V/A）+ 目标 3D 位置 + 置信度 + 轨迹时长；节点内部对选中轨迹做五次多项式拟合，以 50Hz 发 `quadrotor_msgs/PositionCommand`（pos+vel+acc+yaw+yaw_dot），内置目标 EKF、目标丢失刹车转头搜索、目标静止悬停状态机。无需独立目标检测（目标位置由网络预测）。
+端到端目标追踪：RGBD（320×192，4 通道，640×384 采集后节点内 resize）+ 机体系速度/加速度 → 网络直接输出候选轨迹末状态（P/V/A）+ 目标 3D 位置 + 置信度 + 轨迹时长；节点内部对选中轨迹做五次多项式拟合，以 50Hz 发 `quadrotor_msgs/PositionCommand`（pos+vel+acc+yaw+yaw_dot），内置目标 EKF、目标丢失刹车转头搜索、目标静止悬停状态机。无需独立目标检测（目标位置由网络预测）。
 
 ## 裁剪说明
 
@@ -11,18 +11,22 @@
 
 ## 与 flylab 接入要点
 
+- 一键启动：`ros2 launch flylab_flight fly_yopo.launch.py`（tracker:=uxrce 可选 uXRCE 链路）；本节点随 flylab_flight 安装到 `share/flylab_flight/yopo/`，运行配置真源在 `flylab_flight/configs/yopo/flylab_yopo.yaml`（经 `--config` 注入，覆盖脚本内置默认）
 - 输入话题：odom = `/airsim/odom`；depth/rgb = `/airsim/cam/<相机名>/image_raw`（depth 须 32FC1 或 16UC1，rgb 须 bgr8/rgb8；时间轴已统一，`ApproximateTimeSynchronizer(slop=0.05)` 可同步）
-- 输出话题：`ctrl_topic` 指向 `/planning/pos_cmd`，复用 flylab_flight 现有 `tracker_mavros`/`tracker_uxrce` → PX4 offboard（`TRAJECTORY_STATUS_EMPTY` 悬停语义与 super_cmd_bridge 已处理的一致）
-- 相机参数：`config/traj_opt.yaml` 硬编码 FOV/分辨率，`pitch_angle_deg` 为相机下俯角——AirSim 端相机须与之完全一致，或改造节点订阅 `/camera_info` 取内参（推荐）
+- 输出话题：`ctrl_topic` 指向 `/planning/pos_cmd`，复用 flylab_flight 现有 `tracker_mavros`/`tracker_uxrce` → PX4 offboard（注意：flylab 的 `TrajectoryTracker` 不读 `trajectory_flag`，且本节点目标未锁定时不发布，offboard 断流需 tracker 侧保持逻辑，接入时处理）
+- 相机要求（BeimingSim settings.json）：front_cam（彩色 bgr8）+ depth_cam（ImageType 2 DepthPerspective）同位姿、同 FOV 90°、同分辨率 640×384（5:3，与内参模型 320×192 resize 零畸变）；`pitch_angle_deg`（configs/yopo/flylab_yopo.yaml）与相机 Pitch 严格一致
 - 预训练权重 `saved/epoch50.pth` 训练于 6m/s 速度域 + 固定相机俯角，AirSim 端须用匹配的小机型，否则动力学不匹配
 - 依赖：torch(CUDA) + 系统 OpenCV（勿装 pip 版 opencv-python，与 Qt 冲突）+ numpy + scipy + ruamel-yaml + 工作区内 quadrotor_msgs；首次运行 backbone 经 torch.hub 联网下载 resnet18 ImageNet 权重
 
-## 运行（上游原方式，供参考）
+## 运行
 
 ```bash
-cd YOPO
+# flylab 方式（推荐, 需先有传感层: ros2 launch flylab_flight sensors.launch.py）
+ros2 launch flylab_flight fly_yopo.launch.py
+
+# 上游原方式（供参考）: 话题/参数走脚本内置默认
 python test_yopo_ros.py            # 可选 --weight=saved/epoch50.pth
-rviz2 -d yopo.rviz
+rviz2 -d ../flylab_flight/rviz/yopo/yopo.rviz
 ```
 
 ## 引用
