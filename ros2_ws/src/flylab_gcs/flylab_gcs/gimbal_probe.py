@@ -24,9 +24,22 @@ from .gimbal import MountNotReady, capture_mount
 # AirSim 车辆名 (云台/抓取/探测共用同一目标)
 VEHICLE = 'PX4'
 
-# settings.json 里配置过的全部相机: simSetCameraPose 按机体系下发, 首次
-# 同步时逐个下发一次 (供 UE 重玩检测), 切到某相机时指纹含相机名必失配
-DEFAULT_CAMERAS = ['left_cam', 'front_cam', 'right_cam', 'depth_cam']
+# ---------- 设备表 (唯一相机清单, 新增相机只改这里) ----------
+# 按拉图 ImageType 分组, 与 Windows 端 settings.json 各相机启用的类型一致
+SCENE_CAMS = ['left_cam', 'front_cam', 'right_cam']      # 彩色 Scene
+DEPTH_PLANAR_CAMS = ['depth_cam', 'ego_cam']             # z 深度 (米)
+DEPTH_PERSPECTIVE_CAMS = ['yopo_cam']                    # 射线距离 (YOPO)
+# 算法相机: 固定安装位, 不参与云台下发与机型重置
+ALGO_CAMS = ['ego_cam', 'yopo_cam']
+
+# 云台管理的相机 (人工视角语义): simSetCameraPose 按机体系下发, 首次同步
+# 逐个下发一次 (供 UE 重玩检测), 切到某相机时指纹含相机名必失配
+DEFAULT_CAMERAS = [c for c in SCENE_CAMS + DEPTH_PLANAR_CAMS
+                   + DEPTH_PERSPECTIVE_CAMS if c not in ALGO_CAMS]
+
+# 视频源菜单完整清单 (顺序 = 分组拼接; ImageType 派发见
+# camera_grabber.camera_request_spec)
+VIDEO_CAMERAS = SCENE_CAMS + DEPTH_PLANAR_CAMS + DEPTH_PERSPECTIVE_CAMS
 
 # 相机真实 FOV 轮询周期 (秒): UE 侧机型热换装/配置改动原地重建相机,
 # RPC 连接不断 (连接纪元不触发), 只能靠周期比对 simGetCameraInfo 察觉

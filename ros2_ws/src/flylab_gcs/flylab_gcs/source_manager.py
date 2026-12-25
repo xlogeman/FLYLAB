@@ -16,8 +16,8 @@ import threading
 from PyQt5.QtCore import QObject, QTimer, pyqtSignal
 from PyQt5.QtWidgets import QFileDialog, QMenu, QToolButton
 
-from .camera_grabber import (DEFAULT_CAMERAS, FILE_PREFIX, IMAGE_PREFIX,
-                           LOCAL_PREFIX, probe_airsim_cameras)
+from .camera_grabber import (FILE_PREFIX, IMAGE_PREFIX, LOCAL_PREFIX,
+                           VIDEO_CAMERAS, probe_airsim_cameras)
 from .camera_sources import list_local_cameras
 from .panels import ui_style
 
@@ -162,7 +162,7 @@ class SourceManager(QObject):
         def scan():
             try:
                 cams = probe_airsim_cameras(
-                    self.grabber.host, self.grabber.port, DEFAULT_CAMERAS)
+                    self.grabber.host, self.grabber.port, VIDEO_CAMERAS)
             finally:
                 self._airsim_scanning = False   # 异常也不卡死后续重扫
             if cams != self._airsim_cams:
@@ -187,7 +187,7 @@ class SourceManager(QObject):
         def scan():
             try:
                 airsim_cams = probe_airsim_cameras(
-                    self.grabber.host, self.grabber.port, DEFAULT_CAMERAS)
+                    self.grabber.host, self.grabber.port, VIDEO_CAMERAS)
                 local_cams = list_local_cameras()
             finally:
                 self._auto_selecting = False   # 异常也不卡死重试路径

@@ -28,10 +28,11 @@ except ImportError:
 
 from . import config
 from .camera_sources import LocalFileReader, cv2
-# DEFAULT_CAMERAS/VEHICLE 在 gimbal_probe (机型/相机设备清单, 云台逐相机
-# 下发/首拍同步与拉图探测共用), 此处再导出供 camera_widget 源菜单等引用方使用
+# 设备表 (SCENE/DEPTH_*/VIDEO_CAMERAS/VEHICLE) 唯一定义在 gimbal_probe,
+# 此处再导出 VIDEO_CAMERAS 供 source_manager 源菜单使用
 from .gimbal_controller import GimbalController
-from .gimbal_probe import DEFAULT_CAMERAS, VEHICLE
+from .gimbal_probe import (DEPTH_PERSPECTIVE_CAMS, DEPTH_PLANAR_CAMS,
+                           VIDEO_CAMERAS, VEHICLE)
 
 GRAB_HZ = 60        # AirSim 拉取频率上限 (实际帧率 = min(该值, 1/RPC往返延迟))
 # AirSim 拉图流水线 worker 数: 每个 worker 独立 RPC 连接并发拉图。
@@ -65,11 +66,22 @@ def _to_np(data, dtype):
     return np.frombuffer(data, dtype=dtype)
 
 
+def camera_request_spec(cam):
+    """相机名 -> (ImageType, pixels_as_float): 按设备表 ImageType 分组派发
+    (清单见 gimbal_probe), 请求类型与 settings.json 相机启用的类型一致,
+    未启用的类型拿不到帧; 未登记相机按 Scene 处理 (探测无帧即不进菜单)。"""
+    if cam in DEPTH_PLANAR_CAMS:
+        return (airsim.ImageType.DepthPlanar, True)
+    if cam in DEPTH_PERSPECTIVE_CAMS:
+        return (airsim.ImageType.DepthPerspective, True)
+    return (airsim.ImageType.Scene, False)
+
+
 def probe_airsim_cameras(host, port, cameras):
     """逐相机探测 UE 相机是否真的出图 (视频源菜单只列出有画面的源)。
     连上 RPC 后对每个相机发一次取图请求, width>0 视为有效 (与拉图
-    _decode_response 的有效性判据一致); 相机名含 'depth' 走 DepthPlanar,
-    与拉图循环同款请求。包含当前在用的源 —— 没画面就不显示, UE 未启动/
+    _decode_response 的有效性判据一致); ImageType 按 camera_request_spec
+    派发, 与拉图循环同款请求。包含当前在用的源 —— 没画面就不显示, UE 未启动/
     未 play 时调用方拿到 [], UE 相机组 (含默认源) 整组不出现。
     探测用独立短超时连接, 失败不影响拉图流水线。"""
     if not cameras:
@@ -83,12 +95,8 @@ def probe_airsim_cameras(host, port, cameras):
     ok = set()
     for cam in cameras:
         try:
-            if 'depth' in cam.lower():
-                req = airsim.ImageRequest(
-                    cam, airsim.ImageType.DepthPlanar, True, False)
-            else:
-                req = airsim.ImageRequest(
-                    cam, airsim.ImageType.Scene, False, False)
+            itype, as_float = camera_request_spec(cam)
+            req = airsim.ImageRequest(cam, itype, as_float, False)
             resp = client.simGetImages([req], VEHICLE)
             if resp and resp[0].width > 0:
                 ok.add(cam)
@@ -482,18 +490,17 @@ class Grabber(threading.Thread):
                     if client is None:
                         continue
                 t_start = time.monotonic()
-                is_depth = 'depth' in cam.lower()
+                itype, is_depth = camera_request_spec(cam)
                 # 云台/FOV/跟随 RPC 全部在 gimbal_rpc.GimbalRpc 线程处理
                 # (独立连接), 拉图循环只剩 simGetImages
                 if is_depth:
-                    # 深度必须用 DepthPlanar: Scene+float 读回会触发 D3D12
-                    # 断言并返回 NaN/Inf
-                    req = airsim.ImageRequest(
-                        cam, airsim.ImageType.DepthPlanar, True, False)
+                    # 深度必须 pixels_as_float: Scene+float 读回会触发
+                    # D3D12 断言并返回 NaN/Inf
+                    req = airsim.ImageRequest(cam, itype, True, False)
                 else:
                     # PNG 压缩传输 (体积 1/3, 约定见 config.DISPLAY_SCENE_COMPRESS)
                     req = airsim.ImageRequest(
-                        cam, airsim.ImageType.Scene, False, self._scene_compress)
+                        cam, itype, False, self._scene_compress)
                 resp = client.simGetImages([req], VEHICLE)
 
                 arr = self._decode_response(resp, is_depth)
