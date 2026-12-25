@@ -1,0 +1,19 @@
+# YOPOv1 目标点避障节点运行配置 (yopo.launch.py 经 --config 注入 src/YOPO/test_yopo_ros.py)
+# 键与 test_yopo_ros.py 内置 settings 一致, 未列出的键用脚本内置默认值
+#
+# 相机强约束 (BeimingSim settings.json, 须与本配置一致, 否则网络输入失真):
+#   yopo_cam (ImageType 2 DepthPerspective, 32FC1 米) —— v1 只用深度, 无需 RGB;
+#   FOV (90° 水平) 须与 YOPO 内参模型 (96x160, 90° 水平 FOV) 匹配
+# 权重约束: saved/epoch50.pth 训练于 6m/s 速度域 + 固定相机俯角, 机型/相机须匹配
+# (v1 与 yopo-track 的区别: v1 深度单目 + 外部目标点导航, yopo-track 是
+#  RGB-D 追人, 配置见 configs/yopo_tracker/, 互不共用)
+
+goal: [50.0, 0.0, 2.0]                             # 初始目标点 (RViz 2D Goal Pose 可覆盖, z 强制 2)
+env: simulation                                    # 深度单位 ('simulation'=米 scale 1.0 / '435'=毫米 scale 0.001)
+pitch_angle_deg: 0                                 # 相机下俯角 (负为上仰), 与 settings.json 相机 Pitch 严格一致
+odom_topic: /airsim/odom                           # 真值里程计 (sensors.launch.py 常驻发布)
+depth_topic: /airsim/cam/yopo_cam/image_raw
+ctrl_topic: /planning/pos_cmd                      # flylab_flight tracker_mavros/tracker_uxrce 订阅
+plan_from_reference: false                         # 从里程计实测状态起规划 (非参考状态)
+verbose: false                                     # 打印分段耗时
+visualize: true                                    # 发布全部候选轨迹可视化 (真机建议 false 省算力)

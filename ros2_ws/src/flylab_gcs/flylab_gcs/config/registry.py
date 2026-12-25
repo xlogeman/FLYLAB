@@ -200,9 +200,18 @@ FLIGHT_LINKS = [
          'config_arg': 'config',
          'config_dir': SUPER_CONFIG_DIR,
          'external_output': True},
+        {'name': 'yopov1避障',
+         # YOPOv1 目标点避障 (TJU 上游 v1, 深度单目端到端): 与 EGO/SUPER 同为
+         # "点目标点后规划飞行" —— RViz 点 2D Goal Pose 发 /move_base_simple/goal,
+         # yopo_net 端到端出 PositionCommand (无需雷达/RGB, 只要 yopo_cam 深度
+         # + 里程计)。tracker:= 由 flight_panel 注入, rviz 默认 true (点目标
+         # 在 RViz 完成, 候选轨迹亦经 /yopo_net/* 可视化)
+         'cmd': ['ros2', 'launch', 'flylab_flight', 'yopo.launch.py', 'mavros:=false'],
+         'need_link': True,
+         'needs': ['YOPO 深度', '里程计']},
     ]},
-    {'name': '神经飞行', 'items': [
-        {'name': 'YOPOv2 追踪',
+    {'name': '追踪避障', 'items': [
+        {'name': 'yopo-track',
          # 端到端神经追踪 (YOPOv2): 与 EGO/SUPER "点目标点后规划飞行" 不同,
          # 追踪接管无需点目标 —— tracker 以 chase_mode 启动 (解锁后自动切
          # OFFBOARD, YOPO 锁定目标前悬停等待), 前提是场景里有可追目标

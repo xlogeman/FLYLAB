@@ -353,6 +353,7 @@ def parser():
     parser = argparse.ArgumentParser()
     parser.add_argument("--use_tensorrt", type=int, default=0, help="use tensorrt or not")
     parser.add_argument("--epoch", type=int, default=50, help="epoch number")
+    parser.add_argument("--config", type=str, default="", help="yaml file overriding the settings dict below")
     return parser
 
 
@@ -374,6 +375,12 @@ def main(args=None):
                 'verbose': False,               # 打印耗时？
                 'visualize': True               # 可视化所有轨迹？(实飞改为False节省计算)
                 }
+    if parsed_args.config:
+        # flylab: 话题/目标点等运行参数由外部 yaml 注入 (真源 flylab_flight/configs/yopo/),
+        # 未覆盖的键用上面内置默认值
+        from ruamel.yaml import YAML
+        settings.update(YAML().load(open(parsed_args.config)) or {})
+        print("config overrides from:", parsed_args.config)
     yopo_node = YopoNet(settings, weight)
     rclpy.spin(yopo_node)
     yopo_node.destroy_node()

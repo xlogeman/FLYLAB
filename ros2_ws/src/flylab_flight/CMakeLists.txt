@@ -159,6 +159,13 @@ install(DIRECTORY
   DESTINATION share/${PROJECT_NAME}/yopo
 )
 
+# YOPOv1 (TJU 上游目标点避障, 纯 Python 推理节点, 非 colcon 包, 不单独编译)
+# 随本包整体安装, yopo.launch.py 以 share/flylab_flight/yopo/YOPO 为 cwd 启动
+install(DIRECTORY
+  ${CMAKE_CURRENT_SOURCE_DIR}/../YOPO
+  DESTINATION share/${PROJECT_NAME}/yopo
+)
+
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
