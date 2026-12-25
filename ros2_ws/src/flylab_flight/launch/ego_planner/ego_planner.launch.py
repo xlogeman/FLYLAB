@@ -15,7 +15,7 @@ def generate_launch_description():
 
     # 话题参数
     odometry_topic = LaunchConfiguration('odometry_topic', default='/airsim/odom')               # 里程计 (真值; 后续可换 VINS/ORB)
-    depth_topic = LaunchConfiguration('depth_topic', default='/airsim/cam/depth_cam/image_raw')  # 深度相机
+    depth_topic = LaunchConfiguration('depth_topic', default='/airsim/cam/ego_cam/image_raw')  # 深度相机
     camera_pose_topic = LaunchConfiguration('camera_pose_topic', default='/nouse/camera_pose')   # 不使用, 相机位置走 TF
     cloud_topic = LaunchConfiguration('cloud_topic', default='/nouse/cloud')                     # 不使用, 走深度图
 
@@ -87,7 +87,7 @@ def generate_launch_description():
     ld.add_action(DeclareLaunchArgument('drone_id', default_value='0', description='Drone ID'))
     ld.add_action(DeclareLaunchArgument('flight_type', default_value='1', description='1: manual goal, 2: waypoints'))
     ld.add_action(DeclareLaunchArgument('odometry_topic', default_value='/airsim/odom'))
-    ld.add_action(DeclareLaunchArgument('depth_topic', default_value='/airsim/cam/depth_cam/image_raw'))
+    ld.add_action(DeclareLaunchArgument('depth_topic', default_value='/airsim/cam/ego_cam/image_raw'))
     ld.add_action(DeclareLaunchArgument('camera_pose_topic', default_value='/nouse/camera_pose'))
     ld.add_action(DeclareLaunchArgument('cloud_topic', default_value='/nouse/cloud'))
     ld.add_action(ego_planner_node)

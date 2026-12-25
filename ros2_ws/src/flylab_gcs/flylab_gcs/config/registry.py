@@ -187,7 +187,7 @@ FLIGHT_LINKS = [
          # tracker:= 由 flight_panel 按工具栏当前通信链路注入 (mavros|uxrce)
          'cmd': ['ros2', 'launch', 'flylab_flight', 'fly_ego.launch.py', 'mavros:=false'],
          'need_link': True,
-         'needs': ['深度图', 'IMU', '里程计', 'GPS']},
+         'needs': ['EGO 深度', 'IMU', '里程计', 'GPS']},
         {'name': 'SUPER 避障',
          # tracker:= 同上由 flight_panel 注入
          'cmd': ['ros2', 'launch', 'flylab_flight', 'fly_super.launch.py', 'mavros:=false'],
@@ -212,7 +212,7 @@ FLIGHT_LINKS = [
          'cmd': ['ros2', 'launch', 'flylab_flight', 'fly_yopo.launch.py',
                  'mavros:=false', 'rviz:=false'],
          'need_link': True,
-         'needs': ['YOPO 图', '深度图', '里程计']},
+         'needs': ['YOPO 图', 'YOPO 深度', '里程计']},
     ]},
     {'name': '相机定位', 'items': [
         {'name': 'OpenVINS',

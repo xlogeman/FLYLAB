@@ -18,7 +18,8 @@
 #   /airsim/cam/<相机名>/image_raw   场景图 mono8 (grayscale 默认开, ORB-SLAM3
 #                                    要求 mono8; VINS 自转 mono8, GCS 显示走
 #                                    直连 RPC 不经此话题) / front_cam 彩色 bgr8
-#                                    (YOPO) / 深度图 32FC1 米 (DepthPerspective)
+#                                    + yopo_cam 深度 (YOPO) / depth_cam,ego_cam
+#                                    深度 32FC1 米 (DepthPlanar, z 深度)
 #   /airsim/cam/<相机名>/camera_info 针孔内参 (FOV+分辨率)
 #   /airsim/imu/data                 IMU FLU 200Hz (/data_raw 为 FRD 原生)
 #   /airsim/odom                     真值里程计 ENU 100Hz + TF world->base_link
@@ -44,10 +45,13 @@ def generate_launch_description():
             description='场景相机 (left_cam,right_cam, Scene mono8)')
     declare_depth = DeclareLaunchArgument(
             'depth', default_value='true',
-            description='深度相机 (depth_cam, DepthPerspective 32FC1 米)')
+            description='深度相机 (depth_cam, DepthPlanar 32FC1 米, 感知建图用)')
+    declare_ego_depth = DeclareLaunchArgument(
+            'ego_depth', default_value='true',
+            description='EGO 避障深度相机 (ego_cam, DepthPlanar 32FC1 米)')
     declare_yopo = DeclareLaunchArgument(
             'yopo', default_value='true',
-            description='YOPO 前视彩色相机 (front_cam, bgr8)')
+            description='YOPO 前视相机 (front_cam 彩色 bgr8 + yopo_cam 深度)')
     declare_imu = DeclareLaunchArgument(
             'imu', default_value='true',
             description='IMU 采集节点 (200Hz)')
@@ -75,9 +79,11 @@ def generate_launch_description():
                          'grayscale': True,
                          'period_ms': 33}])
 
-    # ---- 深度相机 (深度建图/EGO 避障/YOPO 消费, 附 camera_info + 安装静态 TF) ----
-    # ImageType 2 = DepthPerspective (视线距离): 与 YOPO 训练语义一致
-    # (BeimingSim settings.json depth_cam 亦须为 ImageType 2, 两处成对改)
+    # ---- 深度相机 (感知建图 octomap 消费, 附 camera_info + 安装静态 TF) ----
+    # ImageType 1 = DepthPlanar (z 深度): point_cloud_xyz/EGO grid_map 均按
+    # 标准针孔 z 深度反投影, 语义必须匹配; YOPO 的射线距离需求走独立 yopo_cam
+    # (深度类型由 airsim_camera 的 RPC 请求决定, settings.json 的 CaptureSettings
+    #  只需有对应 ImageType 条目给出分辨率/FOV, 否则掉回 CameraDefaults)
     airsim_camera_depth = Node(
             package='flylab_flight',
             executable='airsim_camera',
@@ -85,11 +91,23 @@ def generate_launch_description():
             output='screen',
             condition=IfCondition(LaunchConfiguration('depth')),
             parameters=[{'camera_names': 'depth_cam',
-                         'image_type': 2,
+                         'image_type': 1,
                          'period_ms': 33}])
 
-    # ---- YOPO 前视彩色相机 (front_cam, bgr8; 现有 scene 实例只出 mono8 供
-    #      ORB/VINS, YOPO 网络需要彩色) ----
+    # ---- EGO 避障深度相机 (ego_cam, DepthPlanar, 独立于建图链路) ----
+    airsim_camera_ego_depth = Node(
+            package='flylab_flight',
+            executable='airsim_camera',
+            name='airsim_camera_ego_depth',
+            output='screen',
+            condition=IfCondition(LaunchConfiguration('ego_depth')),
+            parameters=[{'camera_names': 'ego_cam',
+                         'image_type': 1,
+                         'period_ms': 33}])
+
+    # ---- YOPO 前视相机 (front_cam 彩色 + yopo_cam 深度; 现有 scene 实例只出
+    #      mono8 供 ORB/VINS, YOPO 网络需要彩色; 深度用 DepthPerspective 与
+    #      训练语义一致, 与建图/EGO 的 z 深度相独立) ----
     airsim_camera_yopo_rgb = Node(
             package='flylab_flight',
             executable='airsim_camera',
@@ -99,6 +117,15 @@ def generate_launch_description():
             parameters=[{'camera_names': 'front_cam',
                          'image_type': 0,
                          'grayscale': False,
+                         'period_ms': 33}])
+    airsim_camera_yopo_depth = Node(
+            package='flylab_flight',
+            executable='airsim_camera',
+            name='airsim_camera_yopo_depth',
+            output='screen',
+            condition=IfCondition(LaunchConfiguration('yopo')),
+            parameters=[{'camera_names': 'yopo_cam',
+                         'image_type': 2,
                          'period_ms': 33}])
 
     # ---- IMU (200Hz, FLU 标准话题) ----
@@ -158,6 +185,7 @@ def generate_launch_description():
 
     ld.add_action(declare_scene)
     ld.add_action(declare_depth)
+    ld.add_action(declare_ego_depth)
     ld.add_action(declare_yopo)
     ld.add_action(declare_imu)
     ld.add_action(declare_odom)
@@ -168,7 +196,9 @@ def generate_launch_description():
     ld.add_action(declare_rotation_hz)
     ld.add_action(airsim_camera_scene)
     ld.add_action(airsim_camera_depth)
+    ld.add_action(airsim_camera_ego_depth)
     ld.add_action(airsim_camera_yopo_rgb)
+    ld.add_action(airsim_camera_yopo_depth)
     ld.add_action(airsim_imu)
     ld.add_action(airsim_odom)
     ld.add_action(airsim_lidar)

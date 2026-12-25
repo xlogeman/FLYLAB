@@ -15,7 +15,7 @@ from launch_ros.actions import Node
 #          / MicroXRCEAgent (tracker:=uxrce + xrce:=true)
 #       3. tracker_mavros / tracker_uxrce (RViz 点目标接管, 到达后交还 QGC)
 #       4. RViz
-# 依赖: 传感数据 (/airsim/cam/depth_cam/* /airsim/imu /airsim/odom /airsim/gps)
+# 依赖: 传感数据 (/airsim/cam/ego_cam/* DepthPlanar z 深度 /airsim/imu /airsim/odom /airsim/gps)
 #       由常驻传感层 sensors.launch.py 提供 (地面站自动拉起; 命令行须先手动
 #       启动, 本 launch 不再内置传感节点)
 # 可选参数:

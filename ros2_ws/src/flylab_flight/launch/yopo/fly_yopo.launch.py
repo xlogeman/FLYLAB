@@ -14,14 +14,14 @@ from launch_ros.actions import Node
 # 组件: 1. yopo_net (YOPO-Tracker 推理节点, 纯 Python 非 colcon 包, 随本包安装到
 #          share/flylab_flight/yopo/; 输入来自常驻传感层 sensors.launch.py
 #          —— 地面站自动拉起, 命令行须先手动启动, 本 launch 不再内置传感节点。
-#          订阅 /airsim/odom + /airsim/cam/{front_cam,depth_cam}/image_raw,
+#          订阅 /airsim/odom + /airsim/cam/{front_cam,yopo_cam}/image_raw,
 #          50Hz 发 quadrotor_msgs/PositionCommand -> /planning/pos_cmd, 无需桥接)
 #       2. MAVROS 桥 (14542) / MicroXRCEAgent (tracker:=uxrce + xrce:=true)
 #       3. tracker_mavros / tracker_uxrce (chase_mode 追踪接管: 解锁后自动切
 #          OFFBOARD, YOPO 锁定目标前悬停等待, 锁定后跟随 50Hz 指令流;
 #          无 RViz 点目标语义, 到达检测禁用 —— 追移动目标永不"到达")
 #       4. RViz (rviz/yopo/yopo.rviz: 候选轨迹/目标预测可视化)
-# 前提: PX4 SITL + UE/AirSim 已启动; settings.json 的 front_cam(彩色)+depth_cam
+# 前提: PX4 SITL + UE/AirSim 已启动; settings.json 的 front_cam(彩色)+yopo_cam
 #       (DepthPerspective) 须与 configs/yopo/flylab_yopo.yaml 头注约束一致
 # 可选参数:
 #   tracker:=uxrce|mavros   跟踪链路选择 (默认 mavros)

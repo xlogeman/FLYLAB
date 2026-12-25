@@ -2,14 +2,16 @@
 # 键与 test_yopo_ros.py 内置 settings 一致, 未列出的键用脚本内置默认值
 #
 # 相机强约束 (BeimingSim settings.json, 须与本配置一致, 否则网络输入失真):
-#   front_cam (ImageType 0, bgr8) + depth_cam (ImageType 2 DepthPerspective, 32FC1 米)
+#   front_cam (ImageType 0, bgr8) + yopo_cam (ImageType 2 DepthPerspective, 32FC1 米)
 #   两相机同位姿 (X0.33 / Pitch0)、同 FOV (90° 水平)、同分辨率 640x384 (5:3)
 #   —— 与 YOPO 内参模型 (320x192, 90° 水平 FOV -> 垂直 ~61.9°) resize 零畸变
+#   (深度类型由 airsim_camera 的 RPC 请求决定, settings.json 只需有对应
+#    ImageType 条目给出分辨率/FOV; 建图/EGO 的 z 深度走 depth_cam/ego_cam, 不共用)
 # 权重约束: saved/epoch50.pth 训练于 6m/s 速度域 + 固定相机俯角, 机型/相机须匹配
 
 pitch_angle_deg: 0                                  # 相机下俯角 (负为上仰), 与 settings.json 相机 Pitch 严格一致
 odom_topic: /airsim/odom                            # 真值里程计 (sensors.launch.py 常驻发布)
-depth_topic: /airsim/cam/depth_cam/image_raw
+depth_topic: /airsim/cam/yopo_cam/image_raw
 rgb_topic: /airsim/cam/front_cam/image_raw
 ctrl_topic: /planning/pos_cmd                       # flylab_flight tracker_mavros/tracker_uxrce 订阅
 image_fps: 30                                       # 图像帧率 (EKF 用), 与传感层相机 period_ms=33 对应
