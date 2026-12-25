@@ -105,7 +105,7 @@ traj_opt:
     penna_thr: 1.0e+5
 
   flatness:
-    mass: 1.5   # 机型 PhysicsParams.Mass (configs/vehicles/fucker_coax_x100.json)
+    mass: 1.5   # 机型 PhysicsParams.Mass (Windows 端 settings.json)
     dh: 0.35
     dv: 0.35
     cp: 0.001

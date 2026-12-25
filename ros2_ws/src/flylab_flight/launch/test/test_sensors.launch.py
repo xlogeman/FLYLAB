@@ -115,7 +115,7 @@ def generate_launch_description():
     # ---- LiDAR (参数必须与 UE 端 settings.json 的 Lidar1 一致) ----
     declare_gpu_lidar = DeclareLaunchArgument(
             'gpu_lidar', default_value='true',
-            description='UE 端是否使用 GPULidar (SensorType 8)')
+            description='UE 端是否使用 GPULidar (SensorType 12)')
     declare_num_channels = DeclareLaunchArgument(
             'num_channels', default_value='64',
             description='UE 端 Lidar1 NumberOfChannels')

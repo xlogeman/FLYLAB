@@ -154,7 +154,7 @@ def generate_launch_description():
     # FAST-LIO 原链路用 50 也兼容 (每圈一帧靠 sim_stamp 去重, 25 只是轮询更密)
     declare_gpu_lidar = DeclareLaunchArgument(
             'gpu_lidar', default_value='true',
-            description='UE 端是否使用 GPULidar (SensorType 8)')
+            description='UE 端是否使用 GPULidar (SensorType 12)')
     declare_num_channels = DeclareLaunchArgument(
             'num_channels', default_value='64',
             description='UE 端 Lidar1 NumberOfChannels')

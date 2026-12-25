@@ -54,11 +54,11 @@
     grid_map/local_map_margin: 10           # 局部地图的边界余量
     grid_map/ground_height: 0.02            # 地面高度（小于此高度的物体被忽略，飞行最低高度必须大于此值）
 
-    # 相机内参，匹配 AirSim 配置 (W400, H300, FOV90)，与 configs/ego_planner/settings.json 保持一致
-    grid_map/cx: 200.0
-    grid_map/cy: 150.0
-    grid_map/fx: 200.0
-    grid_map/fy: 200.0
+    # 相机内参，匹配 AirSim 配置 (W640, H384, FOV90)，与 Windows 端 settings.json 的 ego_cam 条目保持一致
+    grid_map/cx: 320.0
+    grid_map/cy: 192.0
+    grid_map/fx: 320.0
+    grid_map/fy: 320.0
 
     # 深度图滤波去噪参数
     grid_map/use_depth_filter: true         # 启用深度图滤波

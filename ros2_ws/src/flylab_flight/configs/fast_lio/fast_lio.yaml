@@ -1,6 +1,6 @@
 /**:
     ros__parameters:
-        # FAST-LIO 建图参数 —— 适配 flylab 仿真链路 (configs/fast_lio/settings.json + airsim_sensor_lidar 节点)
+        # FAST-LIO 建图参数 —— 适配 flylab 仿真链路 (UE 端 settings.json + airsim_sensor_lidar 节点)
         feature_extract_enable: false      # 直接法 (scan-to-map), 默认关闭特征提取
         point_filter_num: 1                # 每 N 点取 1, Mid-360 仿真单帧 ~2 万点, 全量使用
         max_iteration: 4

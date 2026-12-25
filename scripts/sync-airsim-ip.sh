@@ -12,10 +12,10 @@
 #   mirrored (WSL 共享主机 IP)     → ControlIp = 127.0.0.1 (localhost 恒定,
 #                                    WSL 与 Windows 共享端口空间, 直达 PX4)
 #
-# 同步范围: 仓库内全部 settings.json + Windows 端生效文件
-#           (/mnt/c/Users/*/Documents/AirSim/settings.json) + 机型模板
-#           (settings_*.json, 换机型复制成 settings.json 时不同步会把
-#           过期 IP 带回来) —— 后两者必须直写, 靠手动复制必忘。
+# 同步范围: Windows 端生效文件 (/mnt/c/Users/*/Documents/AirSim/settings.json)
+#           + 机型模板 (settings_*.json, 换机型复制成 settings.json 时不同步会把
+#           过期 IP 带回来) —— 必须直写, 靠手动复制必忘。仓库内不再保留 AirSim
+#           settings 模板, Windows 端为唯一配置源。
 #
 # 输出约定: env.sh 每次 source 调用, IP 未变时静默; 只有实际改写了文件
 #           才输出一行 (ControlIp 只在 UE 启动时读取, 改完需重启 UE)。
@@ -39,8 +39,6 @@ case "$IP" in
 esac
 
 FILES=(
-    /root/flylab/ros2_ws/src/flylab_flight/configs/settings.json
-    /root/flylab/ros2_ws/src/flylab_flight/configs/*/settings.json
     /mnt/c/Users/*/Documents/AirSim/settings.json
     /mnt/c/Users/*/Documents/AirSim/settings_*.json
 )

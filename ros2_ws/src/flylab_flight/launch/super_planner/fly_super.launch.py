@@ -16,8 +16,7 @@ from launch_ros.actions import Node
 #       4. MAVROS 桥 (14542) / MicroXRCEAgent (tracker:=uxrce + xrce:=true)
 #       5. tracker_mavros / tracker_uxrce (RViz 点目标接管, 到达后交还 QGC)
 #       6. RViz
-# 前提: PX4 SITL + UE/AirSim 已启动; settings.json 需含 Lidar1
-#       (默认 GPU 雷达 SensorType 8, 与 fast_lio 链路共用 configs/fast_lio/settings.json)
+# 前提: PX4 SITL + UE/AirSim 已启动; settings.json 需含 Lidar1 (默认 GPU 雷达 SensorType 12)
 # 可选参数:
 #   tracker:=uxrce|mavros   跟踪链路选择 (默认 mavros)
 #   xrce:=true              启动 MicroXRCEAgent udp4 -p 8888

@@ -50,7 +50,7 @@ def generate_launch_description():
 
     # 启动 vins_estimator 原始数据（绿色轨迹）
     # VINS 单目+IMU 配置随 flylab_flight 包分发（configs/vins_mono/，含相机内参 cam0_mei.yaml）
-    # AirSim 端参数用 configs/vins_mono/settings.json（复制到 Windows 的 Documents/AirSim/ 下）
+    # AirSim 端参数在 Windows 端 settings.json（Documents/AirSim/）中维护
     config_path = os.path.join(pkg_share, 'configs/vins_mono/euroc_mono_imu_config.yaml')
     vins_estimator_node = launch_ros.actions.Node(
             package='vins_fusion',

@@ -36,7 +36,7 @@ def generate_launch_description():
             description='是否叠加真值里程计 (点云随无人机移动)')
     declare_gpu_lidar = DeclareLaunchArgument(
             'gpu_lidar', default_value='true',
-            description='UE 端是否使用 GPULidar (SensorType 8)')
+            description='UE 端是否使用 GPULidar (SensorType 12)')
     declare_num_channels = DeclareLaunchArgument(
             'num_channels', default_value='64',
             description='UE 端 Lidar1 NumberOfChannels')

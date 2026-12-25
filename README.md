@@ -99,7 +99,7 @@ usbipd attach --busid 1-8 --wsl ubuntu-22.04
 
 **算法信息面板**：算法发 `{"src": "<key>", ...}` JSON 到 `/flylab/algo_info`，`panel_sections.SECTIONS` 注册字段表 + `config.ALGORITHMS` 加 `'panel'` 键即随算法显隐；稠密输出（深度/分割）可带 `"img"`（base64 JPEG）进分组顶部图片区。
 
-**其他**：名字含 `depth` 的源自动伪彩（0.2~20m）；UE 断线自动重连只保留最新帧；相机需在 UE 端 `settings.json` 配置过（`configs/settings.json` 已含全部）；OpenCV 用 GTK 后端（勿装 pip 版 opencv-python，Qt 与 PyQt5 冲突）。
+**其他**：名字含 `depth` 的源自动伪彩（0.2~20m）；UE 断线自动重连只保留最新帧；相机需在 UE 端 `settings.json` 配置过；OpenCV 用 GTK 后端（勿装 pip 版 opencv-python，Qt 与 PyQt5 冲突）。
 
 ## 5. flylab_vision
 
@@ -137,7 +137,7 @@ flylab_vision/
 ## 7. 注意事项
 
 - **改质量后**：同步重算 `MPC_THR_HOVER`，否则悬停漂移；settings.json 复制到 Windows 端 `Documents\AirSim\` 后重启 UE 生效
-- **雷达配置**：`configs/fast_lio/settings.json` 为 GPU 雷达（`SensorType: 8`，对齐 Mid-360）；`configs/settings.json` 为 CPU 雷达（`SensorType: 6`，**必须 `LimitPoints: false`**，否则被 5000 点上限截断、帧内拼接错位且帧率掉到 ~1.7Hz）
+- **雷达配置**（均在 Windows 端 UE 的 `settings.json` 中维护，仓库不保留模板）：GPU 雷达 `SensorType: 12`，对齐 Mid-360；CPU 雷达 `SensorType: 6`，**必须 `LimitPoints: false`**，否则被 5000 点上限截断、帧内拼接错位且帧率掉到 ~1.7Hz
 - **雷达时间戳**：AirSim 点云是单时刻瞬时快照，统一填 `time = 1/rotation_hz` 并以 `LidarData.time_stamp` 标定 ROS 偏移；逐点合成时间会反向注入运动剪切导致漂移，勿改回
 - **传感器时间轴**：IMU/LiDAR/odom 统一经 `SimClockSync` 映射到同一时间轴（`src/sensors/airsim_common.hpp`），bridge_super 去畸变、FAST-LIO 融合都依赖此约定
 - **WSL 时钟漂移**：高负载下漂移可达秒级，timesyncd 步进纠偏会导致时间戳整体跳变（去畸变拖影/FAST-LIO reset），已用 chrony slew 模式根治；验证 `chronyc tracking` 的 System time 应为毫秒级
@@ -190,7 +190,7 @@ wsl -d ubuntu-22.04
 分卷包只含 Linux 侧（PX4 SITL + ROS2 + 地面站），UE 端仿真器需在 Windows 单独部署：
 
 1. 安装 Cosys-AirSim 的 UE 项目 `BeimingSim`（需单独分发）
-2. 本仓库 `configs/settings.json` 复制到 Windows `Documents\AirSim\`，重启 UE 生效
+2. Windows `Documents\AirSim\settings.json` 中配置相机/传感器/机型 PhysicsParams（仓库不再保留 settings 模板，该文件为唯一配置源），重启 UE 生效
 3. `ControlIp` 改为 WSL 可达的 IP；WSL 重启后 IP 会变，容器/发行版内跑 `scripts/sync-airsim-ip.sh` 同步（§7 的 14580 被抢占等端口坑同样适用）
 
 之后按 §2 快速开始起 PX4 / 通信链路 / 地面站即可复现实验。
