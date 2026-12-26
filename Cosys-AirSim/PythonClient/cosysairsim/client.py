@@ -1267,19 +1267,8 @@ class VehicleClient:
         return self.client.call('simDetachPayload', vehicle_name, str(socket_name))
 
     def simDetachAllPayloads(self, vehicle_name=''):
-        """BEIMING patch: 一次分离全部已挂载槽位, 返回成功分离的槽位数
-        (地面站暂无调用点, 与 simDropAllPayloads 成对预留 SDK 接口)。"""
+        """BEIMING patch: 一次分离全部已挂载槽位, 返回成功分离的槽位数。"""
         return self.client.call('simDetachAllPayloads', vehicle_name)
-
-    # Legacy methods keep the old wire names for old servers.
-    def simDropPayload(self, vehicle_name='', socket_name=''):
-        """BEIMING patch: 抛投单个挂载槽位 (生成独立落体实体, 继承机体速度)。
-        投放质量由服务端按网格体映射表判定; 槽位名非法/空挂时抛 rpc 异常。"""
-        return self.client.call('simDropPayload', vehicle_name, str(socket_name))
-
-    def simDropAllPayloads(self, vehicle_name=''):
-        """BEIMING patch: 一次抛投全部已挂载槽位, 返回成功抛投的槽位数。"""
-        return self.client.call('simDropAllPayloads', vehicle_name)
 
     def simMountPayload(self, vehicle_name='', socket_name='', asset_path=''):
         """BEIMING patch: 挂载外设到槽位 (重新生成语义, 现场遗留旧实体不回收)。
