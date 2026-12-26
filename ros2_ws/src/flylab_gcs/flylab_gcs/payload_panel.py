@@ -5,13 +5,13 @@
 数据源: BeimingSim 侧 simGetPayloadStatus RPC (Python SDK 封装见
 Cosys-AirSim client.py 的 BEIMING patch), JSON 契约 (见 BeimingSim
 BeimingPayload.h BuildSlotStatusJson):
-  {"vehicle": .., "slots": [{"name", "mounted", "asset", "mass", "dropped"}]}
+  {"vehicle": .., "slots": [{"name", "mounted", "asset", "mass", "dropped", "type", "device_id", "display_name"}]}
 
 显示样式: 槽位名单恒定, 换挂设备只体现为 asset 变化, 故设备行样式按
 asset 网格体名查 _DEV_PROFILES 样式表 (前缀匹配), 未命中回退
 _DEV_GENERIC; 反馈的 mounted/asset 变化时每拍就地换样式, 布局与槽位
-结构不动。新设备样式在表加条目即可; 服务端 BuildSlotStatusJson 后续
-若增补 type 字段, 查表键应优先换 type。
+结构不动。新设备样式在表加条目即可; 服务端 BuildSlotStatusJson 已
+增补 type 字段 (payload_protocol 透传), 查表键切换 type 预留未做。
 
 线程模型: 独立守护线程 1s 一拍轮询 (与飞行控制/抓图 RPC 会话互不拖累,
 客户端短超时 2s 快速失败), 经 Qt 信号投递到 GUI 线程刷新; RPC 断连时
@@ -22,7 +22,6 @@ simDropPayload (独立客户端, 不与轮询线程共享 RPC 会话)。
 注意: mounted=false 统一涵盖"未配置"与"已抛投/卸下" (槽位恒挂接,
 空挂即无网格体); dropped 为兼容保留字段恒为 false。
 """
-import json
 import threading
 import time
 
@@ -36,6 +35,8 @@ except ImportError:
     import sys
     sys.path.insert(0, '/root/flylab/Cosys-AirSim/PythonClient')
     import cosysairsim as airsim
+
+from .payload_protocol import parse_payload_slots
 
 VEHICLE = 'PX4'          # 与 vehicle_control 同一目标机
 POLL_INTERVAL = 1.0      # 轮询周期 (s)
@@ -52,8 +53,8 @@ _SLOT_NAME_ZH = {'socket_left': '左侧', 'socket_right': '右侧'}
 # 'icon': 行首图标, 'color': 主题色}。槽位不变, 换挂设备只变 asset, 故
 # 样式按 asset 判定、_on_status 每拍就地套用; 未命中回退 _DEV_GENERIC
 # (显示 asset 原名, 不加图标, 默认前景色)。新设备在此加一行, 布局与
-# 刷新逻辑不动。服务端 BuildSlotStatusJson 后续若增补 type 字段, 查表
-# 键应优先换 type (asset 前缀仅作现契约下的判定方案)。
+# 刷新逻辑不动。服务端已增补 type 字段, 查表键应切换 type (asset
+# 前缀仅作过渡判定方案)。
 _DEV_PROFILES = (
     # 示例: ('BP_Warhead', {'label': '弹头', 'icon': '▾', 'color': '#f44336'}),
 )
@@ -108,7 +109,7 @@ class PayloadPanel(QGroupBox):
                     client = airsim.MultirotorClient(
                         ip=self.host, port=self.port, timeout_value=RPC_TIMEOUT)
                 raw = client.simGetPayloadStatus(VEHICLE)
-                slots = json.loads(raw).get('slots', [])
+                slots = parse_payload_slots(raw)
                 self._status_ready.emit(slots)
                 if not last_ok:
                     last_ok = True

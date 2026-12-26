@@ -1254,7 +1254,10 @@ class VehicleClient:
 
     def simGetPayloadStatus(self, vehicle_name=''):
         """BEIMING patch: 外设挂载槽位状态查询 (地面站外设面板)。
-        返回 JSON 字符串: {"vehicle": ..., "slots": [{name, mounted, asset, mass, dropped}]}
+        返回 JSON 字符串: {"vehicle": ..., "slots": [{name, mounted, asset, mass, dropped, type, device_id, display_name}]}
+        type: bomb/gun/light/test, none for empty, unknown for unregistered.
+        device_id is a stable model key, display_name is UTF-8 text.
+        Older servers omit these three fields.
         mounted=false 统一涵盖"未配置"与"已抛投/卸下" (槽位恒挂接, 空挂即无网格体)。"""
         return self.client.call('simGetPayloadStatus', vehicle_name)
 
