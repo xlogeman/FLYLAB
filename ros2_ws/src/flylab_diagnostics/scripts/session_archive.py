@@ -20,11 +20,11 @@ def git(root, *args):
         return None
 
 
-def processes():
+def processes(extra=None):
     for comm in Path('/proc').glob('[0-9]*/comm'):
         try:
             name = comm.read_text().strip()
-            if name in ('px4', 'fsm_node', 'tracker_mavros', 'tracker_uxrce'):
+            if name in ('px4', 'tracker_mavros', 'tracker_uxrce', extra):
                 yield name, comm.parent
         except OSError:
             continue
@@ -59,7 +59,10 @@ def snapshot(session, meta, path, label):
 
 
 def observe(session, meta, seen, active):
-    for name, proc in processes():
+    adapter = None
+    if meta.get('algorithm_archive') == 'super':
+        import super_archive as adapter
+    for name, proc in processes(adapter.PROCESS if adapter else None):
         if name == 'px4':
             active.update(open_logs(proc))
         if proc in seen:
@@ -71,16 +74,9 @@ def observe(session, meta, seen, active):
                     key, _, value = pair.partition(b'=')
                     if key in (b'PX4_SIM_MODEL', b'PX4_SYS_AUTOSTART'):
                         entry[key.decode()] = value.decode(errors='replace')
-            if name == 'fsm_node':
-                args = (proc/'cmdline').read_bytes().decode(errors='replace').split('\0')
-                for flag, path in zip(args, args[1:]):
-                    if flag != '--params-file':
-                        continue
-                    params = yaml.safe_load(Path(path).read_text())
-                    for block in params.values():
-                        config = block.get('ros__parameters', {}).get('config_name')
-                        if isinstance(config, str) and Path(config).suffix in ('.yaml', '.yml'):
-                            snapshot(session, meta, Path(config), 'planner')
+            if adapter and name == adapter.PROCESS:
+                for config in adapter.config_paths(proc):
+                    snapshot(session, meta, config, 'planner')
             meta['processes'].append(entry)
             seen.add(proc)
         except (OSError, ValueError, AttributeError, yaml.YAMLError) as exc:
@@ -109,7 +105,8 @@ def save(session, meta):
     tmp.replace(session/'session.json')
 
 
-def run(session, project, settings, vehicle, age, collision, parent):
+def run(session, project, settings, vehicle, age, collision, parent,
+        cloud_topics='', algorithm_archive='off'):
     session, project = Path(session), Path(project).resolve()
     root = project/'px4.1.15.2/build/px4_sitl_default/rootfs'
     try:
@@ -117,6 +114,8 @@ def run(session, project, settings, vehicle, age, collision, parent):
     except FileNotFoundError:
         start = (session/'CLOSED').stat().st_mtime_ns
     meta = dict(start_ns=start, end_ns=None, project=str(project), vehicle=vehicle,
+                cloud_topics=cloud_topics.split(',') if cloud_topics else [],
+                algorithm_archive=algorithm_archive,
                 cmd_stale_ms=float(age), collision=collision == '1',
                 ros_distro=os.getenv('ROS_DISTRO'), ros_domain=os.getenv('ROS_DOMAIN_ID','0'),
                 configs={}, processes=[], errors={}, ulogs=[])

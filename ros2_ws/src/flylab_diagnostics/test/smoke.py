@@ -20,6 +20,7 @@ topics = ['/airsim/odom', '/planning/pos_cmd', '/airsim/lidar/points_raw', '/clo
 exe = Path(get_package_prefix('flylab_diagnostics')) / 'lib/flylab_diagnostics/flight_recorder'
 with tempfile.TemporaryDirectory() as root:
     args = [str(exe), '--ros-args', '-p', 'root:=' + root]
+    args.extend(['-p', 'cloud_topics:=' + ','.join(topics[2:])])
     pubs = []
     for topic, cls in zip(topics, [Odometry, PositionCommand, PointCloud2, PointCloud2]):
         target = '/recorder_test' + topic
@@ -55,7 +56,7 @@ with tempfile.TemporaryDirectory() as root:
     timing = rows('data/timing.csv')
     system = rows('data/system.csv')
     assert len(system) >= 3 and len(timing) == 4 * len(system)
-    for topic in topics:
+    for topic in topics[:2] + ['/recorder_test' + t for t in topics[2:]]:
         samples = [r for r in timing if r['topic'] == topic]
         assert sum(int(r['count']) for r in samples) == 3
         assert sum(int(r['backwards']) for r in samples) == 1

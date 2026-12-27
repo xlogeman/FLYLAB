@@ -15,13 +15,28 @@ ros2 launch flylab_diagnostics flight_recorder.launch.py
 
 - data/vehicle_state.csv 保存 /airsim/odom 的原始位姿和 twist，保留 frame_id 与 child_frame，未变换坐标。
 - data/commands.csv 保存 /planning/pos_cmd 的位置、速度、加速度、偏航、偏航率和消息原有轨迹编号。指令是否被 PX4 执行需要其他证据。
-- data/sensors.csv 保存 /airsim/lidar/points_raw 与 /cloud_registered 的宽×高及字节数，包含无效点，不保存点内容。
+- data/sensors.csv 保留原有表头，按启用的 PointCloud2 话题记录宽×高及字节数，包含无效点，不保存点内容。
 - events.csv 记录会话起止、各话题首次接收和源时间戳倒退。
 - summary.csv 记录写入行数和写队列溢出数。CLOSED 表示正常关闭，INCOMPLETE 表示尚未完成。
 
 elapsed_ns 为节点启动后的单调时间，interval_ns 为同一订阅两次回调间隔，首帧为 -1。receive_ros_ns 是回调时 ROS 时间，source_ns 是消息 header.stamp。核实两个时钟的映射前不要相减推断链路延迟。
 
 使用 best effort 订阅，深度 20。后台写队列上限 8192 行，每秒刷新文件流。队列丢弃数不包括 DDS 丢包。进程被强制终止可能丢失尾部数据。
+
+## 可选点云监控和算法配置归档
+
+默认 cloud_topics:=off 和 algorithm_archive:=off。普通飞行不创建点云订阅，不读取 SUPER 参数文件。未选择的话题不计入 timing.csv 和摘要。原有日志无需迁移。
+
+单独监控雷达或恢复先前两路统计及 SUPER 配置快照
+
+```bash
+ros2 launch flylab_diagnostics flight_recorder.launch.py cloud_topics:=/airsim/lidar/points_raw
+
+ros2 launch flylab_diagnostics flight_recorder.launch.py \
+  cloud_topics:=/airsim/lidar/points_raw,/cloud_registered algorithm_archive:=super
+```
+
+cloud_topics 接受逗号分隔的 PointCloud2 话题，可只选 /cloud_registered 或使用自定义名称。启用后仍会接收完整消息，仅保存统计。algorithm_archive:=super 仅在 archive:=true 时扫描 fsm_node 的配置，不会启动算法。session.json 保留选定的话题及归档模式。碰撞采集仍需单独选择 collision:=true。
 
 ## 时序和负载
 
@@ -39,7 +54,7 @@ ros2 run flylab_diagnostics summarize.py /root/flylab/flight_logs/YYYY-MM-DD/HHM
 
 默认 archive:=true。独立助手保存 session.json 和 configs/，不修改运行参数。project 默认 /root/flylab。settings:=auto 在 /mnt/c/Users/*/Documents/AirSim 下只有一个 settings.json 时复制，支持指定绝对路径或 settings:=off。快照可能含本机网络信息，分享前检查。
 
-session.json 含起止系统时间（纳秒）、Git 提交及工作区修改标记、ROS 环境、记录器参数和本机观测到的进程。仅在进程可读时采集 PX4_SIM_MODEL、PX4_SYS_AUTOSTART 和 fsm_node 参数文件指向的规划 YAML。进程可能属于其他实验。AirSim 文件和 PX4 的起止 parameters.bson 是磁盘快照，不保证等于全部内存参数。缺失项检查 errors。CLOSED 仅指 CSV 收尾，归档完成应检查 end_ns。
+session.json 含起止系统时间（纳秒）、Git 提交及工作区修改标记、ROS 环境、记录器参数和本机观测到的进程。仅在进程可读时采集 PX4_SIM_MODEL、PX4_SYS_AUTOSTART。进程可能属于其他实验。AirSim 文件和 PX4 的起止 parameters.bson 是磁盘快照，不保证等于全部内存参数。缺失项检查 errors。CLOSED 仅指 CSV 收尾，归档完成应检查 end_ns。
 
 ulogs 按路径列出 SITL rootfs/log 下符合 ULog 文件头的候选。px4_fd 表示会话中曾观测到 PX4 打开该文件，mtime_only 仅表示修改时间落在会话内。open_at_check 反映结束检查时是否仍被 PX4 打开。短时打开可能未采到，多机并行时需核对。仅保存索引，不复制或移动 ULog，删除原文件前自行保留所需日志。可在 ros2_ws 运行 python3 src/flylab_diagnostics/test/archive_smoke.py 验证。
 

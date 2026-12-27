@@ -78,6 +78,25 @@ class Recorder : public rclcpp::Node {
   std::vector<rclcpp::SubscriptionBase::SharedPtr> subs_;
   fs::path dir_;
   pid_t archive_pid_ = -1;
+  std::string cloud_topics_;
+
+  void setup_cloud_health() {
+    std::istringstream input(declare_parameter<std::string>("cloud_topics", "off"));
+    std::string name;
+    while (std::getline(input, name, ',')) {
+      const auto first = name.find_first_not_of(" \t");
+      if (first == std::string::npos) continue;
+      name = name.substr(first, name.find_last_not_of(" \t") - first + 1);
+      if (name == "off") continue;
+      auto topic = get_node_topics_interface()->resolve_topic_name(name);
+      if (windows_.count(topic)) continue;
+      watch<Cloud>(topic, CLOUD, [](auto &s, const Cloud &m) {
+        s << ',' << uint64_t(m.width)*m.height << ',' << m.data.size();
+      });
+      if (!cloud_topics_.empty()) cloud_topics_ += ',';
+      cloud_topics_ += topic;
+    }
+  }
 
   void start_archive() {
     if (!declare_parameter<bool>("archive", true)) return;
@@ -93,7 +112,8 @@ class Recorder : public rclcpp::Node {
       declare_parameter<std::string>("settings", "auto"),
       declare_parameter<std::string>("vehicle", "PX4"),
       std::to_string(max_age_ms_), get_parameter("collision").as_bool() ? "1" : "0",
-      std::to_string(getpid())};
+      std::to_string(getpid()), cloud_topics_,
+      declare_parameter<std::string>("algorithm_archive", "off")};
     std::vector<char*> argv;
     for (auto &arg : args) argv.push_back(arg.data());
     argv.push_back(nullptr);
@@ -391,10 +411,7 @@ public:
       xyz(s, m.acceleration);
       s << ',' << m.yaw << ',' << m.yaw_dot << ',' << ++command_seq_;
     });
-    for (auto topic : {"/airsim/lidar/points_raw", "/cloud_registered"})
-      watch<Cloud>(topic, CLOUD, [](auto &s, const Cloud &m) {
-        s << ',' << uint64_t(m.width)*m.height << ',' << m.data.size();
-      });
+    setup_cloud_health();
     RCLCPP_INFO(get_logger(), "Recording to %s", dir_.c_str());
     start_archive();
     baseline_ = SystemSample();
