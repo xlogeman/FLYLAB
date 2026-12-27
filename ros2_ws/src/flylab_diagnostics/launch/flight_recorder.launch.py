@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import yaml
+from flylab_archive_adapters import load as load_adapter
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction, Shutdown
 from launch.substitutions import LaunchConfiguration
@@ -107,8 +108,7 @@ def resolve(profile, overrides):
     cfg['cmd_stale_ms'] = float(str(cfg['cmd_stale_ms']))
     if not math.isfinite(cfg['cmd_stale_ms']) or cfg['cmd_stale_ms'] <= 0:
         raise ValueError('cmd_stale_ms must be finite and positive')
-    if cfg['algorithm_archive'] not in ('off', 'super'):
-        raise ValueError('algorithm_archive must be off or super')
+    load_adapter(cfg['algorithm_archive'])
     topics = cfg['cloud_topics']
     if isinstance(topics, str):
         topics = [] if topics == 'off' else topics.split(',')

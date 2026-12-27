@@ -226,6 +226,27 @@ archive 开启时，configs/effective_config.yaml 保存本次启动配置，ses
 
 ## 可选点云监控和算法配置归档
 
+设置 `archive:=true`（默认）后，可用 `algorithm_archive` 选择一种配置归档方式。记录器只读观察本机进程，不启动算法。
+
+| 参数值 | 识别依据 | 归档内容 |
+|---|---|---|
+| `off` | 不匹配算法进程 | 只保留通用归档 |
+| `super` | fsm_node 的 --params-file | ROS 参数 config_name 指向的 YAML |
+
+```bash
+ros2 launch flylab_diagnostics flight_recorder.launch.py algorithm_archive:=super
+```
+
+每个匹配进程首次观察时采集一次。相对路径按该进程的工作目录解析。配置副本保存在会话的 `configs/planner_*.yaml` 或 `.yml` 中，来源和校验值见 `session.json` 的 configs 字段。未发现匹配进程时没有算法快照。多个同类实例可能同时被采集，不按 ROS 域或无人机编号区分。仅保存配置文件，不保存模型权重或运行期间的参数变化。
+
+### 扩展归档适配器
+
+在 `scripts/flylab_archive_adapters/` 新增一个 Python 模块，文件名采用小写字母开头的字母、数字和下划线组合。文件名即参数值，`off` 保留，以下划线开头的辅助文件不注册。模块提供进程名字符串 `PROCESS`（Linux /proc/PID/comm）和函数 `config_paths(proc)`。后者接收进程目录 Path，返回 YAML 路径的可迭代对象。只安装可信模块。
+
+重新构建并执行 `source install/setup.bash` 后即可使用新名称。launch 拒绝未知名称。绕过 launch 直接运行主节点时，归档器将未知名称或适配器异常写入 session.json 的 errors，继续采集通用数据。
+
+### 点云与 SUPER 示例
+
 默认配置使用 cloud_topics:=off 和 algorithm_archive:=off。普通飞行不创建点云订阅，不读取 SUPER 参数文件。未选择的话题不计入 timing.csv 和摘要。原有日志无需迁移。
 
 单独监控雷达或恢复先前两路统计及 SUPER 配置快照

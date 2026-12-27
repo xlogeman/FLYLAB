@@ -10,6 +10,7 @@ import sys
 import time
 
 import yaml
+from flylab_archive_adapters import load as load_adapter
 
 
 def git(root, *args):
@@ -20,11 +21,14 @@ def git(root, *args):
         return None
 
 
+BASE_PROCESSES = ('px4', 'tracker_mavros', 'tracker_uxrce')
+
+
 def processes(extra=None):
     for comm in Path('/proc').glob('[0-9]*/comm'):
         try:
             name = comm.read_text().strip()
-            if name in ('px4', 'tracker_mavros', 'tracker_uxrce', extra):
+            if name in BASE_PROCESSES or name == extra:
                 yield name, comm.parent
         except OSError:
             continue
@@ -58,10 +62,32 @@ def snapshot(session, meta, path, label):
         meta['errors'][label] = str(exc)
 
 
+def archive_configs(adapter, proc, session, meta):
+    """Return False for unrelated processes sharing the same executable."""
+    try:
+        paths = list(adapter.config_paths(proc))
+        for config in paths:
+            path = Path(config)
+            if not path.is_absolute():
+                path = (proc/'cwd'/path).resolve(strict=True)
+            if not path.is_file() or path.suffix not in ('.yaml', '.yml'):
+                raise ValueError(f'Expected YAML config file: {path}')
+            snapshot(session, meta, path, 'planner')
+        return bool(paths)
+    except Exception as exc:
+        # Plugin failures must not interrupt PX4 log association or session close.
+        meta['errors'][str(proc)] = str(exc)
+        return False
+
+
 def observe(session, meta, seen, active):
     adapter = None
-    if meta.get('algorithm_archive') == 'super':
-        import super_archive as adapter
+    if 'algorithm_archive' not in meta['errors']:
+        try:
+            adapter = load_adapter(meta.get('algorithm_archive', 'off'))
+        except Exception as exc:
+            # Direct node launches can bypass the launch file's validation.
+            meta['errors']['algorithm_archive'] = str(exc)
     for name, proc in processes(adapter.PROCESS if adapter else None):
         if name == 'px4':
             active.update(open_logs(proc))
@@ -75,8 +101,10 @@ def observe(session, meta, seen, active):
                     if key in (b'PX4_SIM_MODEL', b'PX4_SYS_AUTOSTART'):
                         entry[key.decode()] = value.decode(errors='replace')
             if adapter and name == adapter.PROCESS:
-                for config in adapter.config_paths(proc):
-                    snapshot(session, meta, config, 'planner')
+                matched = archive_configs(adapter, proc, session, meta)
+                if not matched and name not in BASE_PROCESSES:
+                    seen.add(proc)
+                    continue
             meta['processes'].append(entry)
             seen.add(proc)
         except (OSError, ValueError, AttributeError, yaml.YAMLError) as exc:

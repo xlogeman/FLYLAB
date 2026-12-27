@@ -11,7 +11,10 @@ def config_paths(proc):
     for flag, path in zip(args, args[1:]):
         if flag != '--params-file':
             continue
-        params = yaml.safe_load(Path(path).read_text())
+        params_path = Path(path)
+        if not params_path.is_absolute():
+            params_path = proc/'cwd'/params_path
+        params = yaml.safe_load(params_path.read_text())
         if not isinstance(params, dict):
             continue
         for block in params.values():
