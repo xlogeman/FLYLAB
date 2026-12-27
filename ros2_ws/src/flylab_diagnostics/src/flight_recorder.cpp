@@ -14,6 +14,8 @@
 #include <mutex>
 #include <sstream>
 #include <thread>
+#include <cmath>
+#include <std_msgs/msg/string.hpp>
 #include <map>
 #include <numeric>
 #include "metrics.hpp"
@@ -40,7 +42,9 @@ void xyz(std::ostream &s, const V &v) {
 }
 
 class Recorder : public rclcpp::Node {
-  enum Channel { STATE, COMMAND, CLOUD, EVENT, TIMING, SYSTEM, COUNT };
+  enum Channel { STATE, COMMAND, CLOUD, EVENT, TIMING, SYSTEM, HIT, COUNT };
+  int64_t odom_time_ = -1;
+  double speed_ = 0;
   std::map<std::string, TopicWindow> windows_;
   rclcpp::TimerBase::SharedPtr timer_;
   int64_t window_start_ = 0;
@@ -120,7 +124,7 @@ class Recorder : public rclcpp::Node {
       summary.exceptions(std::ios::failbit | std::ios::badbit);
       summary.open(dir_ / "summary.csv");
       summary << "channel,written,queue_dropped\n";
-      const char *names[] = {"vehicle_state", "commands", "sensors", "events", "timing", "system"};
+      const char *names[] = {"vehicle_state", "commands", "sensors", "events", "timing", "system", "collisions"};
       for (int i=0; i<COUNT; ++i)
         summary << names[i] << ',' << written_[i] + (i == EVENT ? 2 : 0)
                 << ',' << dropped_[i] << '\n';
@@ -176,6 +180,27 @@ public:
     files_[COMMAND].open(dir_ / "data/commands.csv");
     files_[CLOUD].open(dir_ / "data/sensors.csv");
     files_[EVENT].open(dir_ / "events.csv");
+    files_[HIT].open(dir_ / "data/collisions.csv");
+    files_[HIT] << "elapsed_ns,receive_ros_ns,latest_speed_mps,odom_receive_age_ms,"
+                   "sim_ns,vehicle,object_name,object_id,impact_n,impact_e,impact_d,"
+                   "position_n,position_e,position_d,normal_n,normal_e,normal_d,depth_m,rpc_ms\n";
+    if (declare_parameter<bool>("collision", false)) {
+      auto topic = declare_parameter<std::string>("collision_topic", "/flylab/diagnostics/collision");
+      subs_.push_back(create_subscription<std_msgs::msg::String>(topic, 20,
+        [this, topic](std_msgs::msg::String::ConstSharedPtr msg) {
+          const auto t = elapsed();
+          const bool hit = msg->data.rfind("HIT,", 0) == 0;
+          push(EVENT, std::to_string(t) + "," + (hit ? "COLLISION" : csv(msg->data)) + "," + topic);
+          if (!hit) return;
+          std::ostringstream row;
+          row << t << ',' << now().nanoseconds() << ',';
+          if (odom_time_ >= 0) row << speed_ << ',' << (t-odom_time_)/1e6;
+          else row << ',';
+          row << ',' << msg->data.substr(4);
+          push(HIT, row.str());
+        }));
+      push(EVENT, "0,COLLISION_ENABLED," + topic);
+    }
     files_[TIMING].open(dir_ / "data/timing.csv");
     files_[SYSTEM].open(dir_ / "data/system.csv");
     files_[TIMING] << "elapsed_ns,topic,window_ns,count,hz,silence_ms,max_interval_ms,backwards,missing_stamp,offset_p50_ms,offset_p95_ms,offset_p99_ms\n";
@@ -186,7 +211,10 @@ public:
     files_[CLOUD] << prefix << "points,bytes\n";
     files_[EVENT] << "elapsed_ns,event,topic\n0,SESSION_START,all\n";
 
-    watch<Odom>("/airsim/odom", STATE, [](auto &s, const Odom &m) {
+    watch<Odom>("/airsim/odom", STATE, [this](auto &s, const Odom &m) {
+      const auto &v = m.twist.twist.linear;
+      odom_time_ = elapsed();
+      speed_ = std::hypot(v.x, v.y, v.z);
       s << ',' << csv(m.child_frame_id);
       xyz(s, m.pose.pose.position);
       const auto &q = m.pose.pose.orientation;

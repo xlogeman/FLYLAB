@@ -33,3 +33,17 @@ elapsed_ns 为节点启动后的单调时间，interval_ns 为同一订阅两次
 - data/system.csv 记录 WSL 内 /proc/stat 的 CPU 忙碌百分比（iowait 计入空闲）、记录器进程 CPU 百分比（单核为 100%）、WSL 可用内存、记录器常驻内存（KiB）、采样时待写队列长度及累计溢出行数。不可用的指标留空。Windows 侧 UE 和 GPU 负载不在采集范围内。
 
 加载工作空间后运行 python3 src/flylab_diagnostics/test/smoke.py（工作目录 ros2_ws）。测试使用本机域 97 和独立测试话题，临时目录自动清理。
+## 可选碰撞采集
+
+在已加载工作空间的 WSL 终端执行
+
+```bash
+ros2 launch flylab_diagnostics flight_recorder.launch.py collision:=true vehicle:=PX4
+```
+
+默认关闭。host 默认取 PX4_SIM_HOST_ADDR，未设置时使用 127.0.0.1，port 默认 41451。vehicle 是 AirSim settings.json 中的车辆名称。当前 Cosys-AirSim 的 simGetCollisionInfo 会清除 has_collided，同一车辆仅应有一个读取者。首次返回可能包含启动前残留接触。独立进程每次请求完成后等待 50 ms，离线后约 1 秒重试。两次轮询间多次碰撞可能只保留最后一次，离线期间无法保证完整。相同物体相同非零时间戳去重，连续报告的本机与仿真间隔都小于 0.5 秒时合并，短时间二次撞击可能被合并。起降接触也记录。
+
+events.csv 记录启用、连接、掉线和 COLLISION。data/collisions.csv 中 sim_ns 为 AirSim 原始仿真时间，elapsed_ns 和 receive_ros_ns 对应记录器收到报告的时刻。impact 和 position 分别为接触点与机体位置（本地 NED 米），normal 为接触法线，depth_m 为穿透深度。object_id 是 UE 模板值，可能不唯一。latest_speed_mps 为收到报告时最近一条 /airsim/odom 的速度模长，odom_receive_age_ms 为该里程计回调距今时长，无里程计留空。该速度可能已经受撞击影响。rpc_ms 为单次查询往返耗时。
+
+在 ros2_ws 目录运行 python3 src/flylab_diagnostics/test/collision_smoke.py 可用本机模拟 RPC 服务测试，不连接真实 UE。
+
