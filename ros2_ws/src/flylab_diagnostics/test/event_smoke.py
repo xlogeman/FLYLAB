@@ -9,6 +9,7 @@ import time
 
 os.environ.update(ROS_DOMAIN_ID='89', ROS_LOCALHOST_ONLY='1')
 import rclpy
+from test_utils import waiter
 import rosbag2_py
 from ament_index_python.packages import get_package_prefix
 from rclpy.serialization import deserialize_message
@@ -26,11 +27,7 @@ def receive(msg):
     status.update(json.loads(msg.data))
 
 
-def wait(check):
-    deadline = time.monotonic()+10
-    while not check():
-        assert time.monotonic() < deadline, status
-        rclpy.spin_once(node, timeout_sec=.03)
+wait = waiter(node, status, timeout=10, interval=.03)
 
 
 def manual(client):

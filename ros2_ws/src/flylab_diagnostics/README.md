@@ -1,5 +1,25 @@
 # flylab_diagnostics
 
+## 代码分工与回归测试
+
+- `src/flight_recorder.cpp` 负责组装、定时检查和启停。订阅回调和事件编号由同一个执行器串行处理。
+- `src/logging/session.hpp` 负责会话目录、事件、触发服务和归档进程。`csv_writer.hpp` 负责通道、表头、写队列和收尾。关闭时先排空队列，再生成 summary.csv 和 CLOSED 标记。
+- `src/telemetry/flight_telemetry.hpp` 负责订阅、状态变化和健康统计。`tracking.hpp` 计算指令与里程计的跟踪误差。
+- `src/recorder/raw_recorder.cpp` 负责会话绑定和话题发现。`capture.hpp` 管理录制窗口，复用 RingBuffer 和 BagSink。
+- `configs/common.yaml` 是共享默认值的来源。构建时由 `scripts/generate_defaults.py` 生成 C++ 头文件。修改后重新编译。默认 launch 不启动原始录制器，单独运行 raw_recorder 时默认 monitor，仍需指定 topics。
+
+在 ros2_ws 目录加载 ROS 2 环境后执行
+
+```bash
+colcon build --packages-select flylab_diagnostics
+source install/setup.bash
+python3 src/flylab_diagnostics/test/run_all.py
+```
+
+测试入口依次运行所有 *smoke.py 和环形缓存 CTest。CSV 表头与 `test/csv_headers.json` 对照。碰撞测试使用模拟 RPC，实际飞行性能需另行验证。
+
+## 快速开始
+
 独立被动记录器。WSL 中首次构建及启动
 
 ```bash

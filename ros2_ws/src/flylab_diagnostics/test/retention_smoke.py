@@ -56,16 +56,23 @@ with tempfile.TemporaryDirectory() as tmp:
     args = [str(binary), '--ros-args', '-p', 'root:='+tmp, '-p', 'max_logs_mb:=1',
             '-p', 'archive:=false']
     root = Path(tmp)
+    # Verify the direct executable also applies the one-day compiled defaults.
+    due = fixture(12, 1)
+    fresh = fixture(13, 23/24)
     with subprocess.Popen(args) as process:
         try:
             for _ in range(100):
-                if list(root.glob('*/*/session_info.json')):
+                marker = next(root.glob('*/*/INCOMPLETE'), None)
+                if marker and (marker.parent/'session_info.json').exists():
                     break
                 assert process.poll() is None
                 time.sleep(.05)
+            else:
+                raise AssertionError('Recorder failed to open a new session')
+            assert not due.exists() and (fresh/'recorder/event_1').exists()
             (root/'unmanaged').write_bytes(bytes(MIB))
             assert process.wait(timeout=8) == 1
-            assert list(root.glob('*/*/CLOSED')) and (root/'unmanaged').exists()
+            assert (marker.parent/'CLOSED').exists() and (root/'unmanaged').exists()
         finally:
             if process.poll() is None:
                 process.terminate()

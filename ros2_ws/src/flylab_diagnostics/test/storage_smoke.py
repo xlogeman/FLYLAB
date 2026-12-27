@@ -10,6 +10,7 @@ import time
 
 os.environ.update(ROS_DOMAIN_ID='88', ROS_LOCALHOST_ONLY='1')
 import rclpy
+from test_utils import waiter
 import rosbag2_py
 from ament_index_python.packages import get_package_prefix
 from rclpy.serialization import deserialize_message
@@ -28,11 +29,7 @@ node.create_subscription(String, '/flylab/diagnostics/raw_status',
                          lambda m: status.update(json.loads(m.data)), 10)
 
 
-def wait(check):
-    deadline = time.monotonic()+10
-    while not check():
-        assert time.monotonic() < deadline, status
-        rclpy.spin_once(node, timeout_sec=.05)
+wait = waiter(node, status, timeout=10, interval=.05)
 
 
 with tempfile.TemporaryDirectory() as tmp:

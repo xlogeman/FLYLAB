@@ -41,7 +41,13 @@ def collide(server, trigger, sent):
 
 def verify(root, mode):
     session = next(Path(root).glob('*/*/CLOSED')).parent
-    cfg = yaml.safe_load((session/'configs/effective_config.yaml').read_text())['recorder']
+    effective = yaml.safe_load((session/'configs/effective_config.yaml').read_text())
+    defaults = yaml.safe_load((Path(__file__).resolve().parents[1]/'configs/common.yaml').read_text())
+    for key in ('keep_days', 'raw_keep_days', 'max_logs_mb', 'host_mount', 'host_free_mb'):
+        assert effective[key] == defaults[key], key
+    cfg = effective['recorder']
+    assert cfg['max_payload_mb'] == defaults['recorder']['max_payload_mb']
+    assert cfg['min_free_mb'] == 0  # explicit launch override
     assert cfg['mode'] == mode and cfg['topics'] == ['/fixture/data']
     run = session/'recorder'/(mode + '_1')
     manifest = json.loads((run/'manifest.json').read_text())
