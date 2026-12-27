@@ -50,6 +50,28 @@ ros2 service call /flylab/diagnostics/<session_id>/trigger std_srvs/srv/Trigger 
 
 同一 WSL 实例内的 Python 进程可用 time.monotonic_ns() 减 steady_origin_ns 得到实验相对纳秒。启动锚点 anchor_elapsed_ns、anchor_wall_ns、anchor_ros_ns 和 clocks.csv 的周期采样用于对齐系统时间和 ROS 时间。事件时间取主记录器观测时刻。仿真和 PX4 原始时间仍单独保留，不能假定已与本机同步。纳秒整数请使用 64 位精度解析。
 
+## 原始消息订阅检查（第十步）
+
+默认 launch 不启动 raw_recorder。先启动普通记录器，在同一 WSL 实例、同一 ROS 域的另一个终端加载工作空间，按需运行
+
+```bash
+ros2 run flylab_diagnostics raw_recorder --ros-args -p 'topics:=[/airsim/odom,/airsim/lidar/points_raw]'
+```
+
+另开终端查看实时接收统计
+
+```bash
+ros2 topic echo /flylab/diagnostics/raw_status --once
+```
+
+topics 为非空字符串数组，允许重复项并自动去重。只接收列出的消息，订阅本身会增加 DDS 负载。当前不缓存、不落盘、不生成 ROSBag2。未收到会话前只等待；发现多个主记录器时，建议启动时追加 -p session_id:=实际会话编号 选择目标。绑定后不切换会话，主记录器停止或从 ROS 图消失时退出。
+
+约每 0.5 秒检查发布端和发布 JSON 状态。等待发布者时显示 waiting，建立订阅后显示 subscribed，收到消息后显示 receiving。messages 与 serialized_bytes 是跨重连累计值，字节数取订阅回调中序列化缓冲区的长度，可能含对齐填充。last_elapsed_ns 是最近一次接收相对于会话起点的时间。发布者存活但停发时通过 elapsed_ns 与 last_elapsed_ns 的差值判断静默。
+
+所有发布者都支持 reliable 或 transient_local 时才选择对应策略，否则采用 best_effort 或 volatile。历史深度为 5。发布端消失后标记 offline 并等待恢复。重订阅可能再次收到静态消息。每个话题在一个会话内锁定首次成功订阅的类型，出现不一致时标为 type_conflict 并暂停，类型恢复后重试。自定义消息需在当前环境安装 C++ 类型支持库，订阅失败显示 subscription_error。
+
+在 ros2_ws 下运行 python3 src/flylab_diagnostics/test/raw_smoke.py 可在本地测试域 92 验证订阅流程。
+
 ## 实验配置
 
 启动时按 configs/common.yaml、configs/profiles/<名称>.yaml、显式 launch 参数的顺序合并，同一字段以后者为准，话题列表整体替换。省略 profile 时选择 default。当前支持以下配置。
