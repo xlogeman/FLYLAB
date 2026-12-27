@@ -9,6 +9,11 @@ host: auto
 port: 41451
 cloud_topics: []
 algorithm_archive: "off"
+max_logs_mb: 20480
+host_mount: /mnt/d
+host_free_mb: 30720
+keep_days: 1
+raw_keep_days: 1
 recorder:
   mode: "off"
   topics: []
@@ -20,4 +25,4 @@ recorder:
   max_topic_mb: 0
   max_buffer_messages: 65536
   min_free_mb: 5120
-  max_payload_mb: 0
+  max_payload_mb: 5120

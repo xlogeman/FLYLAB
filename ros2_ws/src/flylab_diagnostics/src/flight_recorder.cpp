@@ -19,6 +19,7 @@
 #include <map>
 #include <numeric>
 #include "metrics.hpp"
+#include "storage_guard.hpp"
 #include <json/json.h>
 #include <std_srvs/srv/trigger.hpp>
 #include <csignal>
@@ -81,6 +82,7 @@ class Recorder : public rclcpp::Node {
   std::thread writer_;
   std::vector<rclcpp::SubscriptionBase::SharedPtr> subs_;
   fs::path dir_;
+  StorageGuard storage_;
   pid_t archive_pid_ = -1;
   std::string cloud_topics_;
   using Text = std_msgs::msg::String;
@@ -467,9 +469,14 @@ class Recorder : public rclcpp::Node {
   }
 
 public:
+  bool storage_stop = false;
   std::atomic_bool failed{false};
   Recorder() : Node("flight_recorder") {
     auto root = declare_parameter<std::string>("root", "/root/flylab/flight_logs");
+    storage_.start(root, declare_parameter<int>("max_logs_mb", 20480),
+      declare_parameter<int>("min_free_mb", 5120), declare_parameter<int>("host_free_mb", 30720),
+      declare_parameter<std::string>("host_mount", "/mnt/d"),
+      declare_parameter<int>("keep_days", 1), declare_parameter<int>("raw_keep_days", 1));
     auto wall = std::time(nullptr);
     std::ostringstream path;
     path << std::put_time(std::localtime(&wall), "%Y-%m-%d/%H%M%S");
@@ -481,6 +488,7 @@ public:
     std::ofstream marker(dir_ / "INCOMPLETE");
     if (!marker) throw std::runtime_error("Cannot create session marker");
     marker.close();
+    std::ofstream(dir_ / ".flylab-managed") << "v1\n";
     fs::create_directory(dir_ / "data");
     for (auto &f : files_) f.exceptions(std::ios::failbit | std::ios::badbit);
     setup_flight_logs();
@@ -551,7 +559,14 @@ public:
     start_archive();
     baseline_ = SystemSample();
     window_start_ = elapsed();
-    timer_ = create_wall_timer(1s, [this]{ sample(); });
+    timer_ = create_wall_timer(1s, [this]{
+      if (!storage_.check()) {
+        RCLCPP_ERROR(get_logger(), "Storage guard stopped recording");
+        storage_stop = true;
+        return;
+      }
+      sample();
+    });
     writer_ = std::thread(&Recorder::write_loop, this);
   }
 
@@ -594,11 +609,17 @@ int main(int argc, char **argv) {
   rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
   std::signal(SIGINT, request_stop);
   std::signal(SIGTERM, request_stop);
-  auto node = std::make_shared<Recorder>();
+  std::shared_ptr<Recorder> node;
+  try { node = std::make_shared<Recorder>(); }
+  catch (const std::exception &e) {
+    std::cerr << e.what() << '\n';
+    rclcpp::shutdown();
+    return 1;
+  }
   rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(node);
-  while (rclcpp::ok() && !exit_requested) executor.spin_once(50ms);
+  while (rclcpp::ok() && !exit_requested && !node->storage_stop) executor.spin_once(50ms);
   node->stop();
   if (rclcpp::ok()) rclcpp::shutdown();
-  return node->failed ? 1 : 0;
+  return node->failed || node->storage_stop ? 1 : 0;
 }

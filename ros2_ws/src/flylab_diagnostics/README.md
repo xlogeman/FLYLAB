@@ -119,7 +119,19 @@ ros2 run flylab_diagnostics raw_recorder --ros-args \
 
 ### 磁盘保护及中断恢复
 
-continuous 和 event 均使用 SQLite resilient 配置。raw_recorder 参数 -p min_free_mb:=5120 表示在打开 bag 及每次写消息前检查目标文件系统的可用空间，默认预留 5 GiB。-p max_payload_mb:=0 表示不设单包序列化数据量上限，正整数表示上限（MiB）。实际文件还包含索引和日志开销，其他写入进程也会占用空间。WSL 内可用容量不代表 Windows 宿主盘剩余容量。阈值是录制保护措施，不能保证文件系统绝不写满。
+主记录器启动前和运行中（约每秒异步检查，下一次轮询处理结果）管理 root 下的日志。超过阈值后仍可能写入队列和收尾文件，属于软上限。停止的是诊断录制，飞控独立运行。未启动时不清理。
+
+| launch 参数 | 默认值 | 行为 |
+|---|---:|---|
+| max_logs_mb | 20480 | 按文件逻辑长度统计整个目录，达到上限按关闭时间从旧到新清理整次实验，仍超限则拒绝启动或停止 |
+| keep_days | 1 | 正常关闭满 24 小时后清理整次实验（含原始录制） |
+| raw_keep_days | 1 | 从 CLOSED 算起满 24 小时清理原始录制，若整次实验同时到期则一并清理 |
+| host_mount / host_free_mb | /mnt/d / 30720 | 此机 Ubuntu 虚拟磁盘在 D 盘。WSL 下挂载缺失或空间不足时停止，迁移后须修改挂载点。0 关闭宿主检查 |
+| min_free_mb | 5120 | 日志所在文件系统预留空间，launch 同时传给两个记录器 |
+
+天数设 0 只关闭相应的到期清理，目录配额仍然有效。所有容量参数按 MiB。仅管理带 .flylab-managed 标记、身份匹配、正常关闭满 5 分钟的新实验。旧版、未结束、含异常录制或符号链接的实验不自动清理，仍计入容量。重要实验在会话目录内创建空文件 `KEEP` 即可锁定，例如在该目录执行 `touch KEEP`。请勿把额外资料放在受管理的实验目录内。清理不可撤销，WSL 删除文件也不保证 Windows 虚拟磁盘立刻缩小。
+
+continuous 和 event 均使用 SQLite resilient 配置。raw_recorder 参数 -p min_free_mb:=5120 表示在打开 bag 及每次写消息前检查目标文件系统的可用空间，默认预留 5 GiB。-p max_payload_mb:=5120 默认限制每个 bag 的消息载荷为 5 GiB，0 表示不设单包序列化数据量上限，正整数表示上限（MiB）。实际文件还包含索引和日志开销，其他写入进程也会占用空间。WSL 内可用容量不代表 Windows 宿主盘剩余容量。阈值是录制保护措施，不能保证文件系统绝不写满。
 
 触限后停止整个 raw_recorder（退出码 1），不删除旧日志，不影响主记录器。manifest.json 中 stop_reason 为 low_disk_space 或 payload_limit，记录 disk_available_bytes、payload_bytes 和 storage_limited。空间不足可能在创建 bag 前触发，此时只有清单。释放空间后可在原会话中重新启动 raw_recorder。
 

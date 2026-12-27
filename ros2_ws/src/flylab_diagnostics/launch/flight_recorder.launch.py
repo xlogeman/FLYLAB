@@ -16,7 +16,8 @@ from rclpy.validate_topic_name import validate_topic_name
 CONFIGS = Path(__file__).parent.parent / 'configs'
 INHERIT = '<profile>'
 KEYS = ('collision', 'vehicle', 'host', 'port', 'root', 'archive', 'cloud_topics',
-        'algorithm_archive', 'project', 'settings', 'cmd_stale_ms')
+        'algorithm_archive', 'project', 'settings', 'cmd_stale_ms', 'max_logs_mb',
+        'host_mount', 'host_free_mb', 'keep_days', 'raw_keep_days')
 RAW = dict(raw_mode='mode', raw_topics='topics')
 RAW.update({k: k for k in ('triggers', 'pre_event_sec', 'post_event_sec', 'queue_mb',
                            'max_buffer_mb', 'max_topic_mb', 'max_buffer_messages',
@@ -74,6 +75,10 @@ def resolve(profile, overrides):
         else:
             cfg[key] = value
     validate_recorder(cfg['recorder'])
+    for key in ('max_logs_mb', 'host_free_mb', 'keep_days', 'raw_keep_days'):
+        cfg[key] = int(str(cfg[key]))
+        if not (1 if key == 'max_logs_mb' else 0) <= cfg[key] <= 2147483647:
+            raise ValueError(f'Invalid {key}')
     for key in ('archive', 'collision'):
         value = str(cfg[key]).lower()
         if value not in ('true', 'false', '1', '0'):
@@ -119,6 +124,7 @@ def start(context):
     raw = cfg.pop('recorder')
     params = {k: ParameterValue(v, value_type=str) if isinstance(v, str) else v
               for k, v in cfg.items()}
+    params['min_free_mb'] = raw['min_free_mb']
     params['collision_topic'] = topic
     if raw['mode'] != 'off':
         params['session_id'] = 's' + uuid.uuid4().hex
@@ -133,6 +139,9 @@ def start(context):
                         on_exit=[Shutdown(reason='flight_recorder exited')],
                         additional_env={'FLYLAB_LOG_PROFILE': profile,
                                         'FLYLAB_RAW_CONFIG': json.dumps(raw),
+                                        'FLYLAB_STORAGE_CONFIG': json.dumps({
+                                            k: cfg[k] for k in ('max_logs_mb', 'host_mount',
+                                                                'host_free_mb', 'keep_days', 'raw_keep_days')}),
                                         'FLYLAB_LOG_HOST': host, 'FLYLAB_LOG_PORT': port}))
     return actions
 

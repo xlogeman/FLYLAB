@@ -290,7 +290,7 @@ public:
     root_ = declare_parameter<std::string>("root", "/root/flylab/flight_logs");
     queue_mb_ = declare_parameter<int>("queue_mb", 64);
     const int reserve = declare_parameter<int>("min_free_mb", 5120);
-    const int payload = declare_parameter<int>("max_payload_mb", 0);
+    const int payload = declare_parameter<int>("max_payload_mb", 5120);
     if (reserve < 0 || payload < 0) throw std::invalid_argument("Negative storage limit");
     budget_ = {uint64_t(reserve) << 20, uint64_t(payload) << 20};
     if ((mode_ != "monitor" && mode_ != "continuous" && mode_ != "buffer" && mode_ != "event") || queue_mb_ <= 0)
