@@ -23,9 +23,31 @@ elapsed_ns 为节点启动后的单调时间，interval_ns 为同一订阅两次
 
 使用 best effort 订阅，深度 20。后台写队列上限 8192 行，每秒刷新文件流。队列丢弃数不包括 DDS 丢包。进程被强制终止可能丢失尾部数据。
 
+## 实验配置
+
+启动时按 configs/common.yaml、configs/profiles/<名称>.yaml、显式 launch 参数的顺序合并，同一字段以后者为准，话题列表整体替换。省略 profile 时选择 default。当前支持以下配置。
+
+| profile | 点云统计 | SUPER 配置快照 | 碰撞采集 |
+|---|---|---|---|
+| default | 关 | 关 | 关 |
+| manual | 关 | 关 | 关 |
+| super | 原始雷达和配准点云 | 开 | 开 |
+
+manual 显式固定三个开关，default 继承基础配置。super 会读取并清除 AirSim 的碰撞标志，其他程序需要该标志时请追加 collision:=false。选择配置只改变日志行为，不启动飞行算法，不保存原始点云。
+
+```bash
+ros2 launch flylab_diagnostics flight_recorder.launch.py profile:=manual
+ros2 launch flylab_diagnostics flight_recorder.launch.py profile:=super
+ros2 launch flylab_diagnostics flight_recorder.launch.py profile:=super collision:=false cloud_topics:=off
+```
+
+archive 开启时，configs/effective_config.yaml 保存本次启动配置，session.json 和两份摘要记录 profile 名称。archive:=false 会一并关闭快照和自动摘要。直接运行 flight_recorder 可执行文件会绕过 launch 配置加载，归档标记为 direct。
+
+自定义实验时在源码 configs/profiles/ 下增加 YAML 文件，沿用 common.yaml 中的字段，字符串 "off" 要带引号，cloud_topics 使用 YAML 列表，空列表表示不订阅。host 为 auto 时读取 PX4_SIM_HOST_ADDR，缺省回退本机。修改后重新构建并加载工作空间，使用 profile:=文件名（不含扩展名）。现有命令行参数仍可单独使用。
+
 ## 可选点云监控和算法配置归档
 
-默认 cloud_topics:=off 和 algorithm_archive:=off。普通飞行不创建点云订阅，不读取 SUPER 参数文件。未选择的话题不计入 timing.csv 和摘要。原有日志无需迁移。
+默认配置使用 cloud_topics:=off 和 algorithm_archive:=off。普通飞行不创建点云订阅，不读取 SUPER 参数文件。未选择的话题不计入 timing.csv 和摘要。原有日志无需迁移。
 
 单独监控雷达或恢复先前两路统计及 SUPER 配置快照
 

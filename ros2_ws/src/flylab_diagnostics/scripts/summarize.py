@@ -132,7 +132,7 @@ def build(root):
     if events['COLLISION'] != len(hits):
         warnings.append('碰撞事件和明细行数不一致')
     cpu = stats(num(r['cpu_pct']) for r in rows('data/system') if int(r['window_ns']) >= 500000000)
-    return dict(session=root.name, vehicle=meta.get('vehicle'), duration_s=duration,
+    return dict(session=root.name, profile=meta.get('profile'), vehicle=meta.get('vehicle'), duration_s=duration,
                 distance_m=distance if segments else None, skipped_segments=skipped,
                 speed_mps=stats(speeds), topics=topics, cpu_pct=cpu,
                 tracking=dict(fresh=fresh, stale=stale, **{k: stats(v) for k,v in metrics.items()}),
@@ -146,7 +146,7 @@ def fmt(value):
 
 def render(d):
     t = d['tracking']
-    lines = ['FLYLAB  飞行记录摘要', f"会话 {d['session']}    车辆 {d['vehicle'] or '—'}",
+    lines = ['FLYLAB  飞行记录摘要', f"会话 {d['session']}    配置 {d['profile'] or '—'}    车辆 {d['vehicle'] or '—'}",
              f"记录时长 {fmt(d['duration_s'])} s    连续里程计航程 {fmt(d['distance_m'])} m",
              f"平均速度 {fmt(d['speed_mps']['mean'])} m/s    最大速度 {fmt(d['speed_mps']['max'])} m/s",
              f"WSL CPU 峰值 {fmt(d['cpu_pct']['max'])}%    队列丢弃 {d['queue_dropped']} 行",

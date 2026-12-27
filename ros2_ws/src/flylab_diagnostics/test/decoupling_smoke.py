@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import yaml
 from unittest.mock import patch
 
 os.environ.update(ROS_DOMAIN_ID='94', ROS_LOCALHOST_ONLY='1')
@@ -32,8 +33,14 @@ node = rclpy.create_node('decoupling_test')
 topics = ['/airsim/lidar/points_raw', '/cloud_registered', '/test/custom_cloud']
 clouds = [node.create_publisher(PointCloud2, t, 10) for t in topics]
 odom = node.create_publisher(Odometry, '/airsim/odom', 10)
-for options, selected in [([], []), (['cloud_topics:=' + topics[2] + ',' + topics[2],
-                                     'algorithm_archive:=super'], [topics[2]])]:
+for profile, options, selected, adapter in [
+        ('default', [], [], 'off'),
+        ('manual', ['profile:=manual'], [], 'off'),
+        ('default', ['cloud_topics:=' + topics[2] + ',' + topics[2],
+                     'algorithm_archive:=super'], [topics[2]], 'super'),
+        ('super', ['profile:=super', 'collision:=false'], topics[:2], 'super'),
+        ('super', ['profile:=super', 'collision:=false', 'cloud_topics:=off',
+                   'algorithm_archive:=off'], [], 'off')]:
     with tempfile.TemporaryDirectory() as root:
         proc = subprocess.Popen(['ros2', 'launch', 'flylab_diagnostics',
                                  'flight_recorder.launch.py', 'root:=' + root,
@@ -41,9 +48,9 @@ for options, selected in [([], []), (['cloud_topics:=' + topics[2] + ',' + topic
         try:
             wait_for(lambda: odom.get_subscription_count() == 1)
             if selected:
-                wait_for(lambda: clouds[2].get_subscription_count() == 1)
+                wait_for(lambda: clouds[topics.index(selected[0])].get_subscription_count() == 1)
             time.sleep(.4)
-            assert [p.get_subscription_count() for p in clouds] == [0, 0, len(selected)]
+            assert [p.get_subscription_count() for p in clouds] == [int(t in selected) for t in topics]
             for p in clouds:
                 p.publish(PointCloud2(width=8, height=2))
             time.sleep(.3)
@@ -54,10 +61,15 @@ for options, selected in [([], []), (['cloud_topics:=' + topics[2] + ',' + topic
         session = next(Path(root).glob('*/*/CLOSED')).parent
         meta = json.loads((session/'session.json').read_text())
         assert meta['cloud_topics'] == selected
-        assert meta['algorithm_archive'] == ('super' if selected else 'off')
+        assert meta['algorithm_archive'] == adapter
+        cfg = yaml.safe_load((session/'configs/effective_config.yaml').read_text())
+        assert cfg['profile'] == profile == meta['profile']
+        assert cfg['cloud_topics'] == selected and cfg['algorithm_archive'] == adapter
+        assert cfg['collision'] is False and cfg['settings'] == 'off'
         with (session/'data/sensors.csv').open() as f:
-            assert [r['topic'] for r in csv.DictReader(f)] == selected
+            assert sorted(r['topic'] for r in csv.DictReader(f)) == sorted(selected)
         report = json.loads((session/'summary.json').read_text())
+        assert report['profile'] == profile
         assert set(report['topics']) == {'/airsim/odom', '/planning/pos_cmd', *selected}
         assert not report['warnings'], report
 node.destroy_node()

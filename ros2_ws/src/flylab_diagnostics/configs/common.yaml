@@ -1,0 +1,11 @@
+root: /root/flylab/flight_logs
+project: /root/flylab
+archive: true
+settings: auto
+vehicle: PX4
+cmd_stale_ms: 200.0
+collision: false
+host: auto
+port: 41451
+cloud_topics: []
+algorithm_archive: "off"

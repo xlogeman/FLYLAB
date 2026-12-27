@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as root, socket.socket() as server:
     server.listen()
     proc = subprocess.Popen([
         'ros2', 'launch', 'flylab_diagnostics', 'flight_recorder.launch.py',
-        'root:=' + root, 'collision:=true', 'host:=127.0.0.1',
+        'root:=' + root, 'profile:=super', 'host:=127.0.0.1',
         'port:=' + str(server.getsockname()[1])])
     try:
         for names in [['wall,"a"', 'wall,"a"', 'wall,"a"'], ['pole', None]]:
@@ -50,6 +50,7 @@ with tempfile.TemporaryDirectory() as root, socket.socket() as server:
     assert rows[0]['impact_d'] == '-3' and rows[0]['sim_ns'] == '1000000000'
     assert rows[0]['latest_speed_mps'] == ''
     report = json.loads((session/'summary.json').read_text())
+    assert report['profile'] == 'super'
     assert [r['object'] for r in report['collisions']] == ['wall,"a"', 'pole']
     assert report['collisions'][0]['latest_speed_mps'] is None
     assert report['warnings']

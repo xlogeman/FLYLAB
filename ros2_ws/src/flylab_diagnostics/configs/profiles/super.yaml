@@ -1,0 +1,6 @@
+# The collision RPC consumes the AirSim collision flag.
+collision: true
+cloud_topics:
+  - /airsim/lidar/points_raw
+  - /cloud_registered
+algorithm_archive: super

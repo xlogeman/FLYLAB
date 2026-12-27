@@ -120,6 +120,15 @@ def run(session, project, settings, vehicle, age, collision, parent,
                 ros_distro=os.getenv('ROS_DISTRO'), ros_domain=os.getenv('ROS_DOMAIN_ID','0'),
                 configs={}, processes=[], errors={}, ulogs=[])
     (session/'configs').mkdir(exist_ok=True)
+    meta['profile'] = os.getenv('FLYLAB_LOG_PROFILE', 'direct')
+    effective = dict(profile=meta['profile'], root=str(session.parent.parent),
+                     project=str(project), settings=settings, archive=True,
+                     vehicle=vehicle, cmd_stale_ms=float(age), collision=collision == '1',
+                     cloud_topics=meta['cloud_topics'], algorithm_archive=algorithm_archive)
+    if 'FLYLAB_LOG_HOST' in os.environ:
+        effective.update(host=os.environ['FLYLAB_LOG_HOST'], port=int(os.environ['FLYLAB_LOG_PORT']))
+    (session/'configs/effective_config.yaml').write_text(
+        yaml.safe_dump(effective, allow_unicode=True, sort_keys=False))
     seen, active = set(), set()
     observe(session, meta, seen, active)
     save(session, meta)
