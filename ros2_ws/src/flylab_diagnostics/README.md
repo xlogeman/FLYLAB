@@ -23,6 +23,33 @@ elapsed_ns 为节点启动后的单调时间，interval_ns 为同一订阅两次
 
 使用 best effort 订阅，深度 20。后台写队列上限 8192 行，每秒刷新文件流。队列丢弃数不包括 DDS 丢包。进程被强制终止可能丢失尾部数据。
 
+## 会话和公共事件（版本 1）
+
+主记录器是唯一的实验目录创建者。即使 archive:=false，也会生成 session_info.json、events.jsonl 和 data/clocks.csv。启用归档时 session.json 和 summary.json 也包含 session_id。session_info.json 为固定身份和启动时间信息，结束状态以 CLOSED 或 INCOMPLETE 为准。
+
+通过以下命令获取正在运行的会话（std_msgs/msg/String 内含 JSON）。订阅者使用可靠传输和 transient_local，晚启动也能收到当前状态。
+
+```bash
+ros2 topic echo /flylab/diagnostics/session --qos-durability transient_local --once
+ros2 topic echo /flylab/diagnostics/events
+```
+
+每个会话会发布 active、stopping 和 closed（或 failed）。进程强制退出时可能没有结束通知。多个记录器共用输出话题，订阅者按 session_id 筛选，以 directory 定位文件。启动终端打印对应会话的手动触发命令，复制执行即可。也可把 trigger_service 字段代入：
+
+```bash
+ros2 service call /flylab/diagnostics/<session_id>/trigger std_srvs/srv/Trigger '{}'
+```
+
+服务返回 MANUAL_TRIGGER 的事件编号，表示收到触发请求，当前不保存原始数据。events.jsonl 为完整结构化历史，events.csv 保留原三列。实时事件流采用 reliable、volatile，晚订阅者需要从文件补读历史。event_id 在单次会话内从 1 递增。每行含 session_id、event_id、elapsed_ns、ros_ns、source、type、topic、severity 和 data。COLLISION 的 data.collision_csv 是 collisions.csv 中从 sim_ns 起的 CSV 字段。PX4 的 FAILSAFE 与 FAILSAFE_CLEAR 来自 VehicleStatus.failsafe。传感器首次收到后，按秒检查静默是否达到 1 秒，连续静默只发一次 SENSOR_TIMEOUT，恢复时发 SENSOR_RECOVERED。规划指令不使用这一规则。
+
+外部算法可向会话的 event_input 发送 std_msgs/msg/String，内容如下。最大 16 KiB，类型限定 ALGO_ 前缀和大写字母、数字、下划线，severity 取 info、warning 或 error。错误会话及非法消息丢弃。
+
+```json
+{"session_id":"替换为当前会话编号","source":"example","type":"ALGO_TEST","severity":"info","data":{"sample":1}}
+```
+
+同一 WSL 实例内的 Python 进程可用 time.monotonic_ns() 减 steady_origin_ns 得到实验相对纳秒。启动锚点 anchor_elapsed_ns、anchor_wall_ns、anchor_ros_ns 和 clocks.csv 的周期采样用于对齐系统时间和 ROS 时间。事件时间取主记录器观测时刻。仿真和 PX4 原始时间仍单独保留，不能假定已与本机同步。纳秒整数请使用 64 位精度解析。
+
 ## 实验配置
 
 启动时按 configs/common.yaml、configs/profiles/<名称>.yaml、显式 launch 参数的顺序合并，同一字段以后者为准，话题列表整体替换。省略 profile 时选择 default。当前支持以下配置。

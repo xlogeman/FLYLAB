@@ -19,6 +19,10 @@
 #include <map>
 #include <numeric>
 #include "metrics.hpp"
+#include <json/json.h>
+#include <std_srvs/srv/trigger.hpp>
+#include <csignal>
+#include <set>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -55,7 +59,7 @@ void xyz(std::ostream &s, const V &v) {
 
 class Recorder : public rclcpp::Node {
   enum Channel { STATE, COMMAND, CLOUD, EVENT, TIMING, SYSTEM, HIT,
-                 STATUS, ESTIMATE, SETPOINT, TRACKING, COUNT };
+                 STATUS, ESTIMATE, SETPOINT, TRACKING, STRUCTURED, CLOCK_SAMPLE, COUNT };
   Cmd command_;
   int64_t command_time_ = -1;
   double max_age_ms_ = 200;
@@ -79,6 +83,113 @@ class Recorder : public rclcpp::Node {
   fs::path dir_;
   pid_t archive_pid_ = -1;
   std::string cloud_topics_;
+  using Text = std_msgs::msg::String;
+  using Trigger = std_srvs::srv::Trigger;
+  rclcpp::Publisher<Text>::SharedPtr session_pub_, event_pub_;
+  rclcpp::Service<Trigger>::SharedPtr trigger_;
+  Json::Value session_;
+  uint64_t event_id_ = 0;
+  bool failsafe_ = false;
+  std::set<std::string> silent_;
+
+  static std::string encode(const Json::Value &value) {
+    Json::StreamWriterBuilder writer;
+    writer["indentation"] = "";
+    return Json::writeString(writer, value);
+  }
+
+  static int64_t wall_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+  }
+
+  void publish_session(const std::string &state) {
+    session_["state"] = state;
+    session_["elapsed_ns"] = Json::Int64(elapsed());
+    Text msg;
+    msg.data = encode(session_);
+    session_pub_->publish(msg);
+  }
+
+  // All events are numbered by the single executor, including external requests.
+  uint64_t emit(int64_t t, const std::string &type, const std::string &topic,
+                const std::string &source, const std::string &severity = "info",
+                Json::Value data = Json::Value(Json::objectValue)) {
+    Json::Value e;
+    e["version"] = 1;
+    e["session_id"] = session_["session_id"];
+    e["event_id"] = Json::UInt64(++event_id_);
+    e["elapsed_ns"] = Json::Int64(t);
+    e["ros_ns"] = Json::Int64(now().nanoseconds());
+    e["source"] = source;
+    e["type"] = type;
+    e["topic"] = topic;
+    e["severity"] = severity;
+    e["data"] = std::move(data);
+    Text msg;
+    msg.data = encode(e);
+    push(EVENT, std::to_string(t) + "," + csv(type) + "," + csv(topic));
+    push(STRUCTURED, msg.data);
+    if (rclcpp::ok()) event_pub_->publish(msg);
+    return event_id_;
+  }
+
+  void setup_session() {
+    const auto origin = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        start_.time_since_epoch()).count();
+    const auto id = "s" + std::to_string(origin) + "_" + std::to_string(getpid());
+    const auto prefix = "/flylab/diagnostics/" + id;
+    session_["version"] = 1;
+    session_["session_id"] = id;
+    session_["directory"] = fs::absolute(dir_).string();
+    const auto profile = std::getenv("FLYLAB_LOG_PROFILE");
+    session_["profile"] = profile ? profile : "direct";
+    session_["steady_origin_ns"] = Json::Int64(origin);
+    session_["anchor_elapsed_ns"] = Json::Int64(elapsed());
+    session_["anchor_wall_ns"] = Json::Int64(wall_ns());
+    session_["anchor_ros_ns"] = Json::Int64(now().nanoseconds());
+    session_["trigger_service"] = prefix + "/trigger";
+    session_["event_input"] = prefix + "/input";
+    session_["event_output"] = "/flylab/diagnostics/events";
+    std::ofstream identity(dir_/"session_info.json");
+    identity.exceptions(std::ios::badbit | std::ios::failbit);
+    identity << encode(session_) << '\n';
+    identity.close();
+    session_pub_ = create_publisher<Text>("/flylab/diagnostics/session",
+        rclcpp::QoS(1).reliable().transient_local());
+    event_pub_ = create_publisher<Text>("/flylab/diagnostics/events", 100);
+    trigger_ = create_service<Trigger>(prefix + "/trigger",
+      [this](Trigger::Request::SharedPtr, Trigger::Response::SharedPtr response) {
+        auto id = emit(elapsed(), "MANUAL_TRIGGER", "manual", "operator");
+        response->success = true;
+        response->message = std::to_string(id);
+      });
+    subs_.push_back(create_subscription<Text>(prefix + "/input", 20,
+      [this, id](Text::ConstSharedPtr msg) {
+        if (msg->data.size() > 16384) return;
+        Json::CharReaderBuilder options;
+        options["failIfExtra"] = true;
+        options["stackLimit"] = 32;
+        Json::Value e;
+        std::string errors;
+        std::istringstream input(msg->data);
+        try {
+          if (!Json::parseFromStream(options, input, &e, &errors) || !e.isObject() ||
+              e["session_id"] != id || !e["source"].isString() || !e["type"].isString()) return;
+          const auto source = e["source"].asString(), type = e["type"].asString();
+          const auto severity = e.get("severity","info").asString();
+          auto data = e.get("data", Json::Value(Json::objectValue));
+          if (source.empty() || source.size()>64 || type.size()>96 || type.size()<=5 ||
+              type.rfind("ALGO_",0)!=0 || type.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos ||
+              !data.isObject() || (severity!="info" && severity!="warning" && severity!="error")) return;
+          emit(elapsed(), type, "external", source, severity, data);
+        } catch (const Json::Exception &) { return; }
+      }));
+    RCLCPP_INFO(get_logger(), "Manual event: ros2 service call %s/trigger std_srvs/srv/Trigger",
+                prefix.c_str());
+    publish_session("active");
+    emit(0, "SESSION_START", "all", "recorder");
+  }
 
   void setup_cloud_health() {
     std::istringstream input(declare_parameter<std::string>("cloud_topics", "off"));
@@ -142,6 +253,8 @@ class Recorder : public rclcpp::Node {
     const auto t = elapsed();
     const auto dt = t - window_start_;
     if (dt <= 0) return;
+    push(CLOCK_SAMPLE, std::to_string(t) + "," + std::to_string(wall_ns()) + "," +
+         std::to_string(now().nanoseconds()));
     SystemSample current;
     std::ostringstream row;
     row << t << ',' << dt << ',';
@@ -152,8 +265,12 @@ class Recorder : public rclcpp::Node {
           << std::accumulate(dropped_.begin(), dropped_.end(), uint64_t{0});
     }
     push(SYSTEM, row.str());
-    for (auto &[topic, window] : windows_)
+    for (auto &[topic, window] : windows_) {
+      if (topic != "/planning/pos_cmd" && window.last >= 0 && t-window.last >= 1000000000LL &&
+          silent_.insert(topic).second)
+        emit(t, "SENSOR_TIMEOUT", topic, "sensor", "warning");
       push(TIMING, window.finish(t, dt, topic));
+    }
     window_start_ = t;
     baseline_ = current;
   }
@@ -181,17 +298,16 @@ class Recorder : public rclcpp::Node {
           deadline = Clock::now() + 1s;
         }
       }
-      files_[EVENT] << elapsed() << ",SESSION_STOP,all\n";
       for (auto &f : files_) f.close();
       std::ofstream summary;
       summary.exceptions(std::ios::failbit | std::ios::badbit);
       summary.open(dir_ / "summary.csv");
       summary << "channel,written,queue_dropped\n";
       const char *names[] = {"vehicle_state", "commands", "sensors", "events", "timing", "system", "collisions",
-                             "px4", "estimates", "setpoints", "tracking"};
+                             "px4", "estimates", "setpoints", "tracking", "events_jsonl", "clocks"};
       static_assert(std::size(names) == COUNT);
       for (int i=0; i<COUNT; ++i)
-        summary << names[i] << ',' << written_[i] + (i == EVENT ? 2 : 0)
+        summary << names[i] << ',' << written_[i]
                 << ',' << dropped_[i] << '\n';
       summary.close();
       fs::rename(dir_ / "INCOMPLETE", dir_ / "CLOSED");
@@ -214,7 +330,8 @@ class Recorder : public rclcpp::Node {
         const auto &h = msg->header;
         const int64_t stamp = int64_t(h.stamp.sec)*1000000000 + h.stamp.nanosec;
         if (last < 0 || stamp < prev)
-          push(EVENT, std::to_string(t) + (last < 0 ? ",FIRST," : ",STAMP_BACKWARD,") + topic);
+          emit(t, last < 0 ? "FIRST" : "STAMP_BACKWARD", topic, "input", last < 0 ? "info" : "warning");
+        if (silent_.erase(topic)) emit(t, "SENSOR_RECOVERED", topic, "sensor");
         std::ostringstream row;
         row << std::setprecision(17) << t << ',' << ros << ',' << stamp << ','
             << (last < 0 ? -1 : t-last) << ',' << topic << ',' << csv(h.frame_id);
@@ -273,7 +390,13 @@ class Recorder : public rclcpp::Node {
         row << payload.str();
         if (channel == STATUS && previous_status_[topic] != payload.str()) {
           previous_status_[topic] = payload.str();
-          push(EVENT, std::to_string(t) + ",PX4_STATE_CHANGE," + topic);
+          emit(t, "PX4_STATE_CHANGE", topic, "px4");
+        }
+        if constexpr (std::is_same_v<Msg, px4_msgs::msg::VehicleStatus>) {
+          if (msg->failsafe != failsafe_) {
+            failsafe_ = msg->failsafe;
+            emit(t, failsafe_ ? "FAILSAFE" : "FAILSAFE_CLEAR", topic, "px4", failsafe_ ? "warning" : "info");
+          }
         }
         if (channel == SETPOINT) {
           if (command_time_ >= 0)
@@ -360,6 +483,11 @@ public:
     files_[COMMAND].open(dir_ / "data/commands.csv");
     files_[CLOUD].open(dir_ / "data/sensors.csv");
     files_[EVENT].open(dir_ / "events.csv");
+    files_[EVENT] << "elapsed_ns,event,topic\n";
+    files_[STRUCTURED].open(dir_ / "events.jsonl");
+    files_[CLOCK_SAMPLE].open(dir_ / "data/clocks.csv");
+    files_[CLOCK_SAMPLE] << "elapsed_ns,wall_ns,ros_ns\n";
+    setup_session();
     files_[HIT].open(dir_ / "data/collisions.csv");
     files_[HIT] << "elapsed_ns,receive_ros_ns,latest_speed_mps,odom_receive_age_ms,"
                    "sim_ns,vehicle,object_name,object_id,impact_n,impact_e,impact_d,"
@@ -370,7 +498,10 @@ public:
         [this, topic](std_msgs::msg::String::ConstSharedPtr msg) {
           const auto t = elapsed();
           const bool hit = msg->data.rfind("HIT,", 0) == 0;
-          push(EVENT, std::to_string(t) + "," + (hit ? "COLLISION" : csv(msg->data)) + "," + topic);
+          Json::Value data(Json::objectValue);
+          if (hit) data["collision_csv"] = msg->data.substr(4);
+          emit(t, hit ? "COLLISION" : msg->data, topic, "airsim",
+               hit || msg->data == "COLLISION_RPC_OFFLINE" ? "warning" : "info", data);
           if (!hit) return;
           std::ostringstream row;
           row << t << ',' << now().nanoseconds() << ',';
@@ -379,7 +510,7 @@ public:
           row << ',' << msg->data.substr(4);
           push(HIT, row.str());
         }));
-      push(EVENT, "0,COLLISION_ENABLED," + topic);
+      emit(elapsed(), "COLLISION_ENABLED", topic, "airsim");
     }
     files_[TIMING].open(dir_ / "data/timing.csv");
     files_[SYSTEM].open(dir_ / "data/system.csv");
@@ -389,7 +520,6 @@ public:
     files_[STATE] << prefix << "child_frame,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz\n";
     files_[COMMAND] << prefix << "trajectory_id,x,y,z,vx,vy,vz,ax,ay,az,yaw,yaw_dot,cmd_seq\n";
     files_[CLOUD] << prefix << "points,bytes\n";
-    files_[EVENT] << "elapsed_ns,event,topic\n0,SESSION_START,all\n";
 
     watch<Odom>("/airsim/odom", STATE, [this](auto &s, const Odom &m) {
       const auto &v = m.twist.twist.linear;
@@ -424,12 +554,15 @@ public:
   void stop() {
     if (!writer_.joinable()) return;
     sample();
+    emit(elapsed(), "SESSION_STOP", "all", "recorder");
+    if (rclcpp::ok()) publish_session("stopping");
     {
       std::lock_guard<std::mutex> lock(mutex_);
       stopping_ = true;
     }
     wake_.notify_one();
     writer_.join();
+    if (rclcpp::ok()) publish_session(failed ? "failed" : "closed");
     if (archive_pid_ > 0) {
       int status = 0;
       std::ofstream(dir_ / "STOP") << "stop\n";
@@ -449,10 +582,17 @@ public:
   }
 };
 
+static volatile std::sig_atomic_t exit_requested = 0;
+static void request_stop(int) { exit_requested = 1; }
+
 int main(int argc, char **argv) {
-  rclcpp::init(argc, argv);
+  rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
+  std::signal(SIGINT, request_stop);
+  std::signal(SIGTERM, request_stop);
   auto node = std::make_shared<Recorder>();
-  rclcpp::spin(node);
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node);
+  while (rclcpp::ok() && !exit_requested) executor.spin_once(50ms);
   node->stop();
   if (rclcpp::ok()) rclcpp::shutdown();
   return node->failed ? 1 : 0;

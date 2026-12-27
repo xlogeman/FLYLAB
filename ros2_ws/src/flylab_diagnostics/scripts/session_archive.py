@@ -120,6 +120,9 @@ def run(session, project, settings, vehicle, age, collision, parent,
                 ros_distro=os.getenv('ROS_DISTRO'), ros_domain=os.getenv('ROS_DOMAIN_ID','0'),
                 configs={}, processes=[], errors={}, ulogs=[])
     (session/'configs').mkdir(exist_ok=True)
+    identity = session/'session_info.json'
+    if identity.exists():
+        meta.update(json.loads(identity.read_text()))
     meta['profile'] = os.getenv('FLYLAB_LOG_PROFILE', 'direct')
     effective = dict(profile=meta['profile'], root=str(session.parent.parent),
                      project=str(project), settings=settings, archive=True,

@@ -132,7 +132,8 @@ def build(root):
     if events['COLLISION'] != len(hits):
         warnings.append('碰撞事件和明细行数不一致')
     cpu = stats(num(r['cpu_pct']) for r in rows('data/system') if int(r['window_ns']) >= 500000000)
-    return dict(session=root.name, profile=meta.get('profile'), vehicle=meta.get('vehicle'), duration_s=duration,
+    return dict(session=root.name, session_id=meta.get('session_id'), profile=meta.get('profile'),
+                vehicle=meta.get('vehicle'), duration_s=duration,
                 distance_m=distance if segments else None, skipped_segments=skipped,
                 speed_mps=stats(speeds), topics=topics, cpu_pct=cpu,
                 tracking=dict(fresh=fresh, stale=stale, **{k: stats(v) for k,v in metrics.items()}),
