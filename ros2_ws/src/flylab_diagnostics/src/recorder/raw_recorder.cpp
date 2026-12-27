@@ -36,6 +36,7 @@ class RawRecorder : public rclcpp::Node {
   bool done_ = false;
   std::string mode_, root_;
   int queue_mb_;
+  StorageBudget budget_{};
   std::unique_ptr<BagSink> sink_;
   std::unique_ptr<RingBuffer> buffer_;
   rclcpp::Subscription<Text>::SharedPtr events_;
@@ -115,7 +116,7 @@ class RawRecorder : public rclcpp::Node {
         history.push_back({x.meta, x.message, x.elapsed});
       });
       capture_["snapshot_messages"] = Json::UInt64(history.size());
-      sink_ = std::make_unique<BagSink>(bound_session_, root_, size_t(queue_mb_)*1024*1024,
+      sink_ = std::make_unique<BagSink>(bound_session_, root_, size_t(queue_mb_)*1024*1024, budget_,
                                         capture_, std::move(history));
       ++captures_;
     }
@@ -265,7 +266,7 @@ class RawRecorder : public rclcpp::Node {
         bound_session_ = value;
         armed_ns_ = steady_ns()-origin_;
         if (mode_ == "continuous")
-          sink_ = std::make_unique<BagSink>(value, root_, size_t(queue_mb_) * 1024 * 1024);
+          sink_ = std::make_unique<BagSink>(value, root_, size_t(queue_mb_) * 1024 * 1024, budget_);
         RCLCPP_INFO(get_logger(), "Attached to %s", id_.c_str());
         break;
       }
@@ -288,6 +289,10 @@ public:
     mode_ = declare_parameter<std::string>("mode", "monitor");
     root_ = declare_parameter<std::string>("root", "/root/flylab/flight_logs");
     queue_mb_ = declare_parameter<int>("queue_mb", 64);
+    const int reserve = declare_parameter<int>("min_free_mb", 5120);
+    const int payload = declare_parameter<int>("max_payload_mb", 0);
+    if (reserve < 0 || payload < 0) throw std::invalid_argument("Negative storage limit");
+    budget_ = {uint64_t(reserve) << 20, uint64_t(payload) << 20};
     if ((mode_ != "monitor" && mode_ != "continuous" && mode_ != "buffer" && mode_ != "event") || queue_mb_ <= 0)
       throw std::invalid_argument("Use mode:=monitor, buffer, event or continuous, queue_mb > 0");
     if (mode_ == "buffer" || mode_ == "event") {

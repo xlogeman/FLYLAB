@@ -21,7 +21,7 @@ target_link_libraries(raw_recorder jsoncpp_lib yaml-cpp)
 install(TARGETS flight_recorder raw_recorder DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch configs DESTINATION share/${PROJECT_NAME})
 install(FILES scripts/super_archive.py DESTINATION lib/${PROJECT_NAME})
-install(PROGRAMS scripts/collision_reader.py scripts/session_archive.py scripts/summarize.py
+install(PROGRAMS scripts/collision_reader.py scripts/session_archive.py scripts/summarize.py scripts/recover_bag.py
         DESTINATION lib/${PROJECT_NAME})
 if(BUILD_TESTING)
   enable_testing()

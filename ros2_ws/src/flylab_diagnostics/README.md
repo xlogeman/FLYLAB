@@ -115,7 +115,24 @@ ros2 run flylab_diagnostics raw_recorder --ros-args \
 
 主记录器若指定了自定义 root，第二个终端也要追加相同的 -p root:=路径。节点核对本地 session_info.json 和 INCOMPLETE 后创建 recorder/continuous_1/，同一会话内再次录制会递增编号。bag/ 保存 SQLite3 格式 ROSBag2（metadata.yaml 和 db3），manifest.json 保存会话编号、时间基准、队列上限、写入数和丢弃数。消息内容及 header 原样保留，bag 接收时间减 bag_epoch_ns 得到与 CSV 对齐的 elapsed_ns。QoS 元数据取首次写入时的发布者配置。
 
-可单独在第二个终端按 Ctrl+C 停止录制，或结束主会话。等 raw_recorder 退出再读取 bag，主会话 CLOSED 不代表 bag 已写完。manifest 的 closed 表示写入器正常关闭，partial 表示队列有丢弃，failed 表示写入异常。进程异常中止时可能停留在 recording。queue_mb 限制待写序列化消息容量（MiB），最多 8192 条，不含 DDS、在写消息和 SQLite 内存。队列丢弃数不包含 DDS 丢包。连续录制尚无磁盘配额，长时采集前请检查剩余空间。
+可单独在第二个终端按 Ctrl+C 停止录制，或结束主会话。等 raw_recorder 退出再读取 bag，主会话 CLOSED 不代表 bag 已写完。manifest 的 closed 表示写入器正常关闭，partial 表示录制不完整，failed 表示写入异常。进程异常中止时可能停留在 recording。queue_mb 限制待写序列化消息容量（MiB），最多 8192 条，不含 DDS、在写消息和 SQLite 内存。队列丢弃数不包含 DDS 丢包。
+
+### 磁盘保护及中断恢复
+
+continuous 和 event 均使用 SQLite resilient 配置。raw_recorder 参数 -p min_free_mb:=5120 表示在打开 bag 及每次写消息前检查目标文件系统的可用空间，默认预留 5 GiB。-p max_payload_mb:=0 表示不设单包序列化数据量上限，正整数表示上限（MiB）。实际文件还包含索引和日志开销，其他写入进程也会占用空间。WSL 内可用容量不代表 Windows 宿主盘剩余容量。阈值是录制保护措施，不能保证文件系统绝不写满。
+
+触限后停止整个 raw_recorder（退出码 1），不删除旧日志，不影响主记录器。manifest.json 中 stop_reason 为 low_disk_space 或 payload_limit，记录 disk_available_bytes、payload_bytes 和 storage_limited。空间不足可能在创建 bag 前触发，此时只有清单。释放空间后可在原会话中重新启动 raw_recorder。
+
+在加载工作空间后运行以下命令，替换实际目录。第一条只检查状态，第二条在独立目录重建一个包。
+
+```bash
+ros2 run flylab_diagnostics recover_bag.py /path/to/session
+ros2 run flylab_diagnostics recover_bag.py /path/to/session/recorder/event_1 --recover
+```
+
+active 表示目录锁仍被占用，interrupted 表示清单停在 recording 且锁已释放。无锁协议的旧录制不支持自动恢复。仅处理本项目单个 bag_0.db3 的格式。工具复制数据库和可用事务日志，校验 SQLite、重建 metadata.yaml、逐条读回核对条数。默认在原录制目录旁新建 recovered_*/，可用 --output 指向已有的其他目录。恢复前检查目标空间至少为源文件总大小两倍加 --min-free-mb（默认 5120 MiB）。成功后生成 recovery.json。失败可能留下未完成的副本。原始文件不被改写，未提交的数据、丢包和损坏数据库不保证可恢复。
+
+在 ros2_ws 运行 python3 src/flylab_diagnostics/test/storage_smoke.py 可在隔离域 88 对临时录制器测试触限、强制终止和副本恢复。
 
 用 ros2 bag info 查看 bag/ 目录。回放包含控制指令的日志前须使用与飞行系统隔离的 ROS 域。在 ros2_ws 下执行 python3 src/flylab_diagnostics/test/bag_smoke.py 可用本机测试域 91 验证录制、读回及回放。
 

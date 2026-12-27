@@ -12,7 +12,7 @@
   <depend>rosbag2_transport</depend>
   <depend>yaml_cpp_vendor</depend>
   <exec_depend>rosbag2_storage_default_plugins</exec_depend>
-  <test_depend>rosbag2_py</test_depend>
+  <exec_depend>rosbag2_py</exec_depend>
   <test_depend>ros2bag</test_depend>
   <depend>mavros_msgs</depend>
   <depend>px4_msgs</depend>

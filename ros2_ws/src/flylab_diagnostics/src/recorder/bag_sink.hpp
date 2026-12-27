@@ -11,6 +11,14 @@
 #include <mutex>
 #include <set>
 #include <thread>
+#include <sys/file.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+struct StorageBudget {
+  uint64_t reserve_bytes;
+  uint64_t payload_limit;
+};
 
 // A single worker owns all writer operations. Keep the DDS buffer alive by aliasing
 // its shared_ptr rather than copying or deserializing the payload.
@@ -23,6 +31,32 @@ public:
     int64_t elapsed;
   };
 private:
+  // Held until the final manifest has been published. Released by the kernel on crash.
+  struct RunLock {
+    int fd = -1;
+    void acquire(const std::filesystem::path &path) {
+      fd = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+      if (fd < 0 || ::flock(fd, LOCK_EX | LOCK_NB) != 0)
+        throw std::runtime_error("Cannot lock bag directory");
+    }
+    ~RunLock() { if (fd >= 0) ::close(fd); }
+  } lock_;
+  StorageBudget budget_;
+  std::atomic<uint64_t> available_{0}, payload_{0};
+  std::atomic<bool> limited_{false};
+  bool permits(size_t next) {
+    const auto free = std::filesystem::space(run_).available;
+    if (free == uintmax_t(-1)) throw std::runtime_error("Cannot determine free disk space");
+    available_ = free;
+    const bool low = free <= budget_.reserve_bytes || next > free - budget_.reserve_bytes;
+    if (!low && (!budget_.payload_limit || next <= budget_.payload_limit - payload_.load()))
+      return true;
+    const char *reason = low ? "low_disk_space" : "payload_limit";
+    manifest_["stop_reason"] = reason;
+    limited_ = true;
+    RCLCPP_WARN(rclcpp::get_logger("raw_recorder"), "Stopping raw recording: %s", reason);
+    return false;
+  }
   std::deque<Pending> history_;
   std::mutex mutex_;
   std::condition_variable wake_;
@@ -38,10 +72,12 @@ private:
 
   void loop() {
     try {
+      if (!permits(0)) return;
       rosbag2_cpp::Writer writer;
       rosbag2_storage::StorageOptions options{};
       options.uri = (run_/"bag").string();
       options.storage_id = "sqlite3";
+      options.storage_preset_profile = "resilient";
       writer.open(options);
       std::set<std::string> registered;
       while (true) {
@@ -57,6 +93,11 @@ private:
           queue_.pop_front();
           bytes_ -= item.message->capacity();
         }
+        const auto size = item.message->size();
+        if (!permits(size)) {
+          ++dropped_;
+          break;
+        }
         const auto &name = item.meta->name;
         if (registered.insert(name).second) writer.create_topic(*item.meta);
         auto bag_msg = std::make_shared<rosbag2_storage::SerializedBagMessage>();
@@ -65,6 +106,7 @@ private:
         bag_msg->serialized_data = std::shared_ptr<rcutils_uint8_array_t>(
             item.message, &item.message->get_rcl_serialized_message());
         writer.write(bag_msg);
+        payload_ += size;
         if (!written_) manifest_["first_elapsed_ns"] = Json::Int64(item.elapsed);
         manifest_["last_elapsed_ns"] = Json::Int64(item.elapsed);
         ++written_;
@@ -78,9 +120,9 @@ private:
   }
 
 public:
-  BagSink(const Json::Value &session, const std::string &root, size_t limit,
+  BagSink(const Json::Value &session, const std::string &root, size_t limit, StorageBudget budget,
           Json::Value capture = {}, std::deque<Pending> history = {})
-      : history_(std::move(history)), limit_(limit) {
+      : budget_(budget), history_(std::move(history)), limit_(limit) {
     namespace fs = std::filesystem;
     const auto base = fs::canonical(root);
     const auto dir = fs::canonical(session["directory"].asString());
@@ -100,7 +142,11 @@ public:
       run_ = parent/((capture.isNull() ? "continuous_" : "event_") + std::to_string(i));
       if (fs::create_directory(run_)) break;
     }
+    lock_.acquire(run_);
     manifest_["session_id"] = session["session_id"];
+    manifest_["writer_pid"] = Json::Int64(getpid());
+    manifest_["reserve_bytes"] = Json::UInt64(budget_.reserve_bytes);
+    manifest_["payload_limit_bytes"] = Json::UInt64(budget_.payload_limit);
     manifest_["bag_epoch_ns"] = Json::Int64(epoch_);
     manifest_["queue_limit_bytes"] = Json::UInt64(limit_);
     manifest_["state"] = "recording";
@@ -113,11 +159,11 @@ public:
     worker_ = std::thread(&BagSink::loop, this);
   }
 
-  bool failed() const { return failed_; }
+  bool failed() const { return failed_ || limited_; }
   void enqueue(std::shared_ptr<const Metadata> meta,
                std::shared_ptr<rclcpp::SerializedMessage> msg, int64_t elapsed) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (failed_ || stopping_ || queue_.size() >= 8192 || msg->capacity() > limit_-bytes_) {
+    if (failed() || stopping_ || queue_.size() >= 8192 || msg->capacity() > limit_-bytes_) {
       ++dropped_;
       return;
     }
@@ -128,6 +174,9 @@ public:
 
   void status(Json::Value &out) const {
     out["written"] = Json::UInt64(written_.load());
+    out["disk_available_bytes"] = Json::UInt64(available_.load());
+    out["payload_bytes"] = Json::UInt64(payload_.load());
+    out["storage_limited"] = limited_.load();
     out["queue_dropped"] = Json::UInt64(dropped_.load());
     out["run_directory"] = run_.string();
   }
@@ -140,9 +189,14 @@ public:
     }
     wake_.notify_one();
     worker_.join();
+    if (failed()) {
+      dropped_ += history_.size() + queue_.size();
+      history_.clear();
+      queue_.clear();
+    }
     if (!capture.isNull()) manifest_["capture"] = capture;
     status(manifest_);
-    const bool partial = dropped_ || (!capture.isNull() &&
+    const bool partial = limited_ || dropped_ || (!capture.isNull() &&
         (capture["post_truncated"].asBool() || capture["history_limited"].asBool() || !written_));
     manifest_["state"] = failed_ ? "failed" : (partial ? "partial" : "closed");
     std::ofstream out(run_/"manifest.tmp");
