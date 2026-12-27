@@ -50,7 +50,7 @@ ros2 service call /flylab/diagnostics/<session_id>/trigger std_srvs/srv/Trigger 
 
 同一 WSL 实例内的 Python 进程可用 time.monotonic_ns() 减 steady_origin_ns 得到实验相对纳秒。启动锚点 anchor_elapsed_ns、anchor_wall_ns、anchor_ros_ns 和 clocks.csv 的周期采样用于对齐系统时间和 ROS 时间。事件时间取主记录器观测时刻。仿真和 PX4 原始时间仍单独保留，不能假定已与本机同步。纳秒整数请使用 64 位精度解析。
 
-## 原始消息订阅检查（第十步）
+## 原始消息监测与连续录制
 
 默认 launch 不启动 raw_recorder。先启动普通记录器，在同一 WSL 实例、同一 ROS 域的另一个终端加载工作空间，按需运行
 
@@ -64,7 +64,21 @@ ros2 run flylab_diagnostics raw_recorder --ros-args -p 'topics:=[/airsim/odom,/a
 ros2 topic echo /flylab/diagnostics/raw_status --once
 ```
 
-topics 为非空字符串数组，允许重复项并自动去重。只接收列出的消息，订阅本身会增加 DDS 负载。当前不缓存、不落盘、不生成 ROSBag2。未收到会话前只等待；发现多个主记录器时，建议启动时追加 -p session_id:=实际会话编号 选择目标。绑定后不切换会话，主记录器停止或从 ROS 图消失时退出。
+topics 为非空字符串数组，允许重复项并自动去重。只接收列出的消息，订阅本身会增加 DDS 负载。默认 mode:=monitor 仅监测，不落盘。未收到会话前只等待；发现多个主记录器时，建议启动时追加 -p session_id:=实际会话编号 选择目标。绑定后不切换会话，主记录器停止或从 ROS 图消失时退出。
+
+需要保存原始消息时，在第二个终端使用以下命令代替监测命令。
+
+```bash
+ros2 run flylab_diagnostics raw_recorder --ros-args \
+  -p mode:=continuous -p queue_mb:=64 \
+  -p 'topics:=[/airsim/odom,/airsim/lidar/points_raw]'
+```
+
+主记录器若指定了自定义 root，第二个终端也要追加相同的 -p root:=路径。节点核对本地 session_info.json 和 INCOMPLETE 后创建 recorder/continuous_1/，同一会话内再次录制会递增编号。bag/ 保存 SQLite3 格式 ROSBag2（metadata.yaml 和 db3），manifest.json 保存会话编号、时间基准、队列上限、写入数和丢弃数。消息内容及 header 原样保留，bag 接收时间减 bag_epoch_ns 得到与 CSV 对齐的 elapsed_ns。QoS 元数据取首次写入时的发布者配置。
+
+可单独在第二个终端按 Ctrl+C 停止录制，或结束主会话。等 raw_recorder 退出再读取 bag，主会话 CLOSED 不代表 bag 已写完。manifest 的 closed 表示写入器正常关闭，partial 表示队列有丢弃，failed 表示写入异常。进程异常中止时可能停留在 recording。queue_mb 限制待写序列化消息容量（MiB），最多 8192 条，不含 DDS、在写消息和 SQLite 内存。队列丢弃数不包含 DDS 丢包。连续录制尚无磁盘配额，长时采集前请检查剩余空间。
+
+用 ros2 bag info 查看 bag/ 目录。回放包含控制指令的日志前须使用与飞行系统隔离的 ROS 域。在 ros2_ws 下执行 python3 src/flylab_diagnostics/test/bag_smoke.py 可用本机测试域 91 验证录制、读回及回放。
 
 约每 0.5 秒检查发布端和发布 JSON 状态。等待发布者时显示 waiting，建立订阅后显示 subscribed，收到消息后显示 receiving。messages 与 serialized_bytes 是跨重连累计值，字节数取订阅回调中序列化缓冲区的长度，可能含对齐填充。last_elapsed_ns 是最近一次接收相对于会话起点的时间。发布者存活但停发时通过 elapsed_ns 与 last_elapsed_ns 的差值判断静默。
 

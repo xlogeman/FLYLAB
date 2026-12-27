@@ -1,4 +1,5 @@
-// Session-bound discovery and serialized ingress. No message payloads are retained.
+// Session-bound discovery and optional continuous recording.
+#include "bag_sink.hpp"
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <json/json.h>
@@ -31,6 +32,9 @@ class RawRecorder : public rclcpp::Node {
   Gid owner_{};
   int64_t origin_ = 0;
   bool done_ = false;
+  std::string mode_, root_;
+  int queue_mb_;
+  std::unique_ptr<BagSink> sink_;
   rclcpp::Subscription<Text>::SharedPtr session_sub_;
   rclcpp::Publisher<Text>::SharedPtr status_;
   rclcpp::TimerBase::SharedPtr timer_;
@@ -92,13 +96,22 @@ class RawRecorder : public rclcpp::Node {
     if (!reliable) qos.best_effort();
     if (transient) qos.transient_local();
     const auto generation = ++s.generation;
+    auto meta = std::make_shared<rosbag2_storage::TopicMetadata>();
+    meta->name = topic;
+    meta->type = type;
+    meta->serialization_format = "cdr";
+    YAML::Node profiles;
+    for (const auto &ep : endpoints)
+      profiles.push_back(rosbag2_transport::Rosbag2QoS(ep.qos_profile()));
+    meta->offered_qos_profiles = YAML::Dump(profiles);
     s.subscription = create_generic_subscription(topic, type, qos,
-      [this, &s, generation](std::shared_ptr<rclcpp::SerializedMessage> message) {
+      [this, &s, generation, meta](std::shared_ptr<rclcpp::SerializedMessage> message) {
         if (generation != s.generation || done_) return;
         s.last_ns = steady_ns() - origin_;
         ++s.count;
         s.bytes += message->size();
         s.state = "receiving";
+        if (sink_) sink_->enqueue(meta, std::move(message), s.last_ns);
       });
     if (!s.type.empty()) ++s.reconnects;
     s.type = type;
@@ -114,6 +127,8 @@ class RawRecorder : public rclcpp::Node {
     root["version"] = 1;
     root["session_id"] = id_;
     root["state"] = state;
+    root["mode"] = mode_;
+    if (sink_) sink_->status(root);
     if (!id_.empty()) root["elapsed_ns"] = Json::Int64(steady_ns()-origin_);
     for (const auto &[topic, s] : streams_) {
       auto &item = root["topics"][topic];
@@ -139,10 +154,12 @@ class RawRecorder : public rclcpp::Node {
     if (done_) return;
     done_ = true;
     for (auto &[topic,s] : streams_) disconnect(s, "stopped");
-    report("stopped");
+    if (sink_) sink_->close();
+    if (rclcpp::ok()) report(failed() ? "failed" : "stopped");
   }
 
   void tick() {
+    if (failed()) return finish();
     const auto writers = get_publishers_info_by_topic(session_topic);
     std::set<Gid> live;
     for (const auto &writer : writers) live.insert(writer.endpoint_gid());
@@ -156,6 +173,8 @@ class RawRecorder : public rclcpp::Node {
         if (origin_ <= 0 || origin_ > steady_ns()) continue;
         id_ = id;
         owner_ = gid;
+        if (mode_ == "continuous")
+          sink_ = std::make_unique<BagSink>(value, root_, size_t(queue_mb_) * 1024 * 1024);
         RCLCPP_INFO(get_logger(), "Attached to %s", id_.c_str());
         break;
       }
@@ -175,6 +194,11 @@ class RawRecorder : public rclcpp::Node {
 
 public:
   RawRecorder() : Node("raw_recorder") {
+    mode_ = declare_parameter<std::string>("mode", "monitor");
+    root_ = declare_parameter<std::string>("root", "/root/flylab/flight_logs");
+    queue_mb_ = declare_parameter<int>("queue_mb", 64);
+    if ((mode_ != "monitor" && mode_ != "continuous") || queue_mb_ <= 0)
+      throw std::invalid_argument("Use mode:=monitor or continuous, queue_mb > 0");
     requested_ = declare_parameter<std::string>("session_id", "");
     const auto topics = declare_parameter<std::vector<std::string>>("topics", std::vector<std::string>{});
     for (const auto &name : topics) {
@@ -190,6 +214,8 @@ public:
     timer_ = create_wall_timer(500ms, [this]{ tick(); });
   }
   bool done() const { return done_; }
+  bool failed() const { return sink_ && sink_->failed(); }
+  void stop() { finish(); }
 };
 
 int main(int argc, char **argv) {
@@ -200,6 +226,8 @@ int main(int argc, char **argv) {
     rclcpp::executors::SingleThreadedExecutor executor;
     executor.add_node(node);
     while (rclcpp::ok() && !node->done()) executor.spin_once(100ms);
+    node->stop();
+    if (node->failed()) result = 1;
   } catch (const std::exception &e) {
     RCLCPP_ERROR(rclcpp::get_logger("raw_recorder"), "%s", e.what());
     result = 1;
