@@ -9,3 +9,15 @@ host: auto
 port: 41451
 cloud_topics: []
 algorithm_archive: "off"
+recorder:
+  mode: "off"
+  topics: []
+  triggers: [COLLISION, MANUAL_TRIGGER]
+  pre_event_sec: 10.0
+  post_event_sec: 3.0
+  queue_mb: 64
+  max_buffer_mb: 512
+  max_topic_mb: 0
+  max_buffer_messages: 65536
+  min_free_mb: 5120
+  max_payload_mb: 0

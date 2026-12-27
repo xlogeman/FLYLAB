@@ -146,13 +146,27 @@ active 表示目录锁仍被占用，interrupted 表示清单停在 recording �
 
 启动时按 configs/common.yaml、configs/profiles/<名称>.yaml、显式 launch 参数的顺序合并，同一字段以后者为准，话题列表整体替换。省略 profile 时选择 default。当前支持以下配置。
 
-| profile | 点云统计 | SUPER 配置快照 | 碰撞采集 |
-|---|---|---|---|
-| default | 关 | 关 | 关 |
-| manual | 关 | 关 | 关 |
-| super | 原始雷达和配准点云 | 开 | 开 |
+| profile | 点云统计 | SUPER 配置快照 | 碰撞采集 | 原始录制 |
+|---|---|---|---|---|
+| default | 关 | 关 | 关 | 关 |
+| manual | 关 | 关 | 关 | 关 |
+| super | 原始雷达和配准点云 | 开 | 开 | 关 |
+| super_debug | 原始雷达和配准点云 | 开 | 开 | 事件触发 |
+| lidar_record | 关 | 关 | 关 | 连续 |
 
-manual 显式固定三个开关，default 继承基础配置。super 会读取并清除 AirSim 的碰撞标志，其他程序需要该标志时请追加 collision:=false。选择配置只改变日志行为，不启动飞行算法，不保存原始点云。
+super 和 super_debug 会读取并清除 AirSim 的碰撞标志，其他程序需要该标志时请追加 collision:=false，此时仍可手动触发。选择配置不会启动飞行算法。
+
+```bash
+ros2 launch flylab_diagnostics flight_recorder.launch.py profile:=super_debug
+ros2 launch flylab_diagnostics flight_recorder.launch.py profile:=lidar_record
+ros2 launch flylab_diagnostics flight_recorder.launch.py raw_mode:=event raw_topics:=/airsim/odom pre_event_sec:=5 post_event_sec:=2
+```
+
+以上命令任选一条。启用原始录制后，launch 为两个记录器指定相同的 session_id 和 root，无需在第二个终端重复启动。等待 raw_recorder 输出 Attached 和目标话题后再开始实验，订阅建立前的事件不会补录。退出后检查 recorder/ 下各次录制的 manifest.json。
+
+super_debug 默认缓存原始雷达、配准点云、里程计和规划指令，碰撞或手动触发时保存前 10 秒和后 3 秒。缓存上限 512 MiB，高流量时可用历史会缩短。lidar_record 连续保存原始雷达和里程计。默认预留磁盘空间 5120 MiB。
+
+recorder 按子字段合并，mode 和 topics 的启动参数分别为 raw_mode 和 raw_topics，其余沿用子字段名称。多个话题或 triggers 用逗号分隔。raw_mode:=off 关闭原始录制，cloud_topics 只控制点云统计。归档开启时可在 configs/effective_config.yaml 查看生效参数。
 
 ```bash
 ros2 launch flylab_diagnostics flight_recorder.launch.py profile:=manual

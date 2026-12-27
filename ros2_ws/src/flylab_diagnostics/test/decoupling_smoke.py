@@ -36,6 +36,8 @@ odom = node.create_publisher(Odometry, '/airsim/odom', 10)
 for profile, options, selected, adapter in [
         ('default', [], [], 'off'),
         ('manual', ['profile:=manual'], [], 'off'),
+        ('super_debug', ['profile:=super_debug', 'collision:=false', 'raw_mode:=off'],
+         topics[:2], 'super'),
         ('default', ['cloud_topics:=' + topics[2] + ',' + topics[2],
                      'algorithm_archive:=super'], [topics[2]], 'super'),
         ('super', ['profile:=super', 'collision:=false'], topics[:2], 'super'),
@@ -64,6 +66,7 @@ for profile, options, selected, adapter in [
         assert meta['algorithm_archive'] == adapter
         cfg = yaml.safe_load((session/'configs/effective_config.yaml').read_text())
         assert cfg['profile'] == profile == meta['profile']
+        assert cfg['recorder']['mode'] == 'off' and not (session/'recorder').exists()
         assert cfg['cloud_topics'] == selected and cfg['algorithm_archive'] == adapter
         assert cfg['collision'] is False and cfg['settings'] == 'off'
         with (session/'data/sensors.csv').open() as f:

@@ -128,6 +128,8 @@ def run(session, project, settings, vehicle, age, collision, parent,
                      project=str(project), settings=settings, archive=True,
                      vehicle=vehicle, cmd_stale_ms=float(age), collision=collision == '1',
                      cloud_topics=meta['cloud_topics'], algorithm_archive=algorithm_archive)
+    if 'FLYLAB_RAW_CONFIG' in os.environ:
+        effective['recorder'] = json.loads(os.environ['FLYLAB_RAW_CONFIG'])
     if 'FLYLAB_LOG_HOST' in os.environ:
         effective.update(host=os.environ['FLYLAB_LOG_HOST'], port=int(os.environ['FLYLAB_LOG_PORT']))
     (session/'configs/effective_config.yaml').write_text(

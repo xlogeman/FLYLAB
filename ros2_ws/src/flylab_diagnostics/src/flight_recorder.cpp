@@ -137,7 +137,12 @@ class Recorder : public rclcpp::Node {
   void setup_session() {
     const auto origin = std::chrono::duration_cast<std::chrono::nanoseconds>(
         start_.time_since_epoch()).count();
-    const auto id = "s" + std::to_string(origin) + "_" + std::to_string(getpid());
+    const auto id = declare_parameter<std::string>("session_id",
+      "s" + std::to_string(origin) + "_" + std::to_string(getpid()));
+    if (id.empty() || id.front() != 's' || id.size() > 128 ||
+        id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+          != std::string::npos)
+      throw std::invalid_argument("Invalid session_id");
     const auto prefix = "/flylab/diagnostics/" + id;
     session_["version"] = 1;
     session_["session_id"] = id;

@@ -1,10 +1,12 @@
+import json
 import math
+import uuid
 import os
 from pathlib import Path
 
 import yaml
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction, Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -15,19 +17,63 @@ CONFIGS = Path(__file__).parent.parent / 'configs'
 INHERIT = '<profile>'
 KEYS = ('collision', 'vehicle', 'host', 'port', 'root', 'archive', 'cloud_topics',
         'algorithm_archive', 'project', 'settings', 'cmd_stale_ms')
+RAW = dict(raw_mode='mode', raw_topics='topics')
+RAW.update({k: k for k in ('triggers', 'pre_event_sec', 'post_event_sec', 'queue_mb',
+                           'max_buffer_mb', 'max_topic_mb', 'max_buffer_messages',
+                           'min_free_mb', 'max_payload_mb')})
+
+
+def validate_recorder(raw):
+    if raw['mode'] not in ('off', 'monitor', 'buffer', 'continuous', 'event'):
+        raise ValueError('Invalid raw_mode')
+    for key in ('topics', 'triggers'):
+        items = raw[key]
+        if isinstance(items, str):
+            items = items.split(',')
+        if not isinstance(items, list) or any(not isinstance(t, str) or not t.strip() for t in items):
+            raise ValueError(f'Invalid recorder {key}')
+        raw[key] = list(dict.fromkeys(t.strip() for t in items))
+    if raw['mode'] != 'off' and not raw['topics']:
+        raise ValueError('Set raw_topics when enabling the recorder')
+    for topic in raw['topics']:
+        validate_topic_name(topic)
+        if topic.lstrip('/') in ('flylab/diagnostics/session', 'flylab/diagnostics/raw_status'):
+            raise ValueError('Cannot record recorder control topics')
+    if not raw['triggers'] or 'SESSION_STOP' in raw['triggers']:
+        raise ValueError('Invalid triggers')
+    raw['pre_event_sec'] = float(str(raw['pre_event_sec']))
+    raw['post_event_sec'] = float(str(raw['post_event_sec']))
+    if not 1e-9 <= raw['pre_event_sec'] < 9e9 or not 0 <= raw['post_event_sec'] <= 86400:
+        raise ValueError('Invalid recorder window')
+    for key in ('queue_mb', 'max_buffer_mb', 'max_topic_mb', 'max_buffer_messages',
+                'min_free_mb', 'max_payload_mb'):
+        raw[key] = int(str(raw[key]))
+        minimum = 1 if key in ('queue_mb', 'max_buffer_mb', 'max_buffer_messages') else 0
+        if not minimum <= raw[key] <= 2147483647:
+            raise ValueError(f'Invalid {key}')
 
 
 def load_yaml(path):
     cfg = yaml.safe_load(path.read_text(encoding='utf-8'))
-    if not isinstance(cfg, dict) or set(cfg).difference(KEYS):
+    if not isinstance(cfg, dict) or set(cfg).difference(KEYS + ('recorder',)):
         raise ValueError(f'Invalid or unknown settings in {path}')
+    raw = cfg.get('recorder', {})
+    if not isinstance(raw, dict) or set(raw).difference(RAW.values()):
+        raise ValueError(f'Invalid recorder settings in {path}')
     return cfg
 
 
 def resolve(profile, overrides):
     cfg = load_yaml(CONFIGS / 'common.yaml')
-    cfg.update(load_yaml(CONFIGS / 'profiles' / (profile + '.yaml')))
-    cfg.update(overrides)
+    selected = load_yaml(CONFIGS / 'profiles' / (profile + '.yaml'))
+    cfg['recorder'].update(selected.pop('recorder', {}))
+    cfg.update(selected)
+    for key, value in overrides.items():
+        if key in RAW:
+            cfg['recorder'][RAW[key]] = value
+        else:
+            cfg[key] = value
+    validate_recorder(cfg['recorder'])
     for key in ('archive', 'collision'):
         value = str(cfg[key]).lower()
         if value not in ('true', 'false', '1', '0'):
@@ -62,7 +108,7 @@ def resolve(profile, overrides):
 
 def start(context):
     profile = LaunchConfiguration('profile').perform(context)
-    values = {key: LaunchConfiguration(key).perform(context) for key in KEYS}
+    values = {key: LaunchConfiguration(key).perform(context) for key in (*KEYS, *RAW)}
     cfg = resolve(profile, {k: v for k, v in values.items() if v != INHERIT})
     topic = '/flylab/diagnostics/collision_' + str(os.getpid())
     host, port = cfg.pop('host'), str(cfg.pop('port'))
@@ -70,12 +116,23 @@ def start(context):
     if cfg['collision']:
         actions.append(Node(package='flylab_diagnostics', executable='collision_reader.py',
                             output='screen', arguments=[topic, host, port, cfg['vehicle']]))
+    raw = cfg.pop('recorder')
     params = {k: ParameterValue(v, value_type=str) if isinstance(v, str) else v
               for k, v in cfg.items()}
     params['collision_topic'] = topic
+    if raw['mode'] != 'off':
+        params['session_id'] = 's' + uuid.uuid4().hex
+        raw_params = {k: v for k, v in raw.items() if k not in ('topics', 'triggers')}
+        raw_params.update(root=params['root'], session_id=params['session_id'])
+        actions.append(Node(package='flylab_diagnostics', executable='raw_recorder',
+                            output='screen', parameters=[raw_params], sigterm_timeout='15',
+                            ros_arguments=['-p', 'topics:=' + json.dumps(raw['topics']),
+                                           '-p', 'triggers:=' + json.dumps(raw['triggers'])]))
     actions.append(Node(package='flylab_diagnostics', executable='flight_recorder',
                         output='screen', parameters=[params],
+                        on_exit=[Shutdown(reason='flight_recorder exited')],
                         additional_env={'FLYLAB_LOG_PROFILE': profile,
+                                        'FLYLAB_RAW_CONFIG': json.dumps(raw),
                                         'FLYLAB_LOG_HOST': host, 'FLYLAB_LOG_PORT': port}))
     return actions
 
@@ -84,8 +141,8 @@ def generate_launch_description():
     profiles = sorted(p.stem for p in (CONFIGS/'profiles').glob('*.yaml'))
     return LaunchDescription([
         DeclareLaunchArgument('profile', default_value='default', choices=profiles,
-                              description='super enables collision polling unless overridden'),
+                              description='super and super_debug enable collision polling'),
         *[DeclareLaunchArgument(key, default_value=INHERIT,
-                                description='Override profile setting ' + key) for key in KEYS],
+                                description='Override profile setting ' + key) for key in (*KEYS, *RAW)],
         OpaqueFunction(function=start),
     ])
