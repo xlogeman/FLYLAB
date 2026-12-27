@@ -40,7 +40,7 @@ ros2 topic echo /flylab/diagnostics/events
 ros2 service call /flylab/diagnostics/<session_id>/trigger std_srvs/srv/Trigger '{}'
 ```
 
-服务返回 MANUAL_TRIGGER 的事件编号，表示收到触发请求，当前不保存原始数据。events.jsonl 为完整结构化历史，events.csv 保留原三列。实时事件流采用 reliable、volatile，晚订阅者需要从文件补读历史。event_id 在单次会话内从 1 递增。每行含 session_id、event_id、elapsed_ns、ros_ns、source、type、topic、severity 和 data。COLLISION 的 data.collision_csv 是 collisions.csv 中从 sim_ns 起的 CSV 字段。PX4 的 FAILSAFE 与 FAILSAFE_CLEAR 来自 VehicleStatus.failsafe。传感器首次收到后，按秒检查静默是否达到 1 秒，连续静默只发一次 SENSOR_TIMEOUT，恢复时发 SENSOR_RECOVERED。规划指令不使用这一规则。
+服务返回 MANUAL_TRIGGER 的事件编号，表示主记录器收到触发请求。原始消息保存结果请检查 event 模式的 manifest.json。events.jsonl 为结构化历史，events.csv 保留原三列。实时事件流采用 reliable、volatile，晚订阅者需要从文件补读历史。event_id 在单次会话内从 1 递增。每行含 session_id、event_id、elapsed_ns、ros_ns、source、type、topic、severity 和 data。COLLISION 的 data.collision_csv 是 collisions.csv 中从 sim_ns 起的 CSV 字段。PX4 的 FAILSAFE 与 FAILSAFE_CLEAR 来自 VehicleStatus.failsafe。传感器首次收到后，按秒检查静默是否达到 1 秒，连续静默只发一次 SENSOR_TIMEOUT，恢复时发 SENSOR_RECOVERED。规划指令不使用这一规则。
 
 外部算法可向会话的 event_input 发送 std_msgs/msg/String，内容如下。最大 16 KiB，类型限定 ALGO_ 前缀和大写字母、数字、下划线，severity 取 info、warning 或 error。错误会话及非法消息丢弃。
 
@@ -82,6 +82,26 @@ ros2 run flylab_diagnostics raw_recorder --ros-args \
 查看 /flylab/diagnostics/raw_status 的 buffer 与 topics 下各话题的 buffer。messages 和 bytes 为当前缓存量，peak_bytes 为全局峰值，span_s 为保留消息的首尾时间差，空缓存不提供该值。expired 为正常时间过期数，evicted 为容量或条数淘汰数，oversized 为超限单条拒收数，均不统计订阅前已经丢失的消息。窗口包含所有话题，包括低频静态消息，超时后没有特殊保留。
 
 测试可在 ros2_ws 目录运行 ctest --test-dir build/flylab_diagnostics -R ring_buffer --output-on-failure 和 python3 src/flylab_diagnostics/test/buffer_smoke.py。
+
+### 事件触发录制
+
+先启动主记录器，碰撞采集需要 collision:=true 或 profile:=super。第二个终端加载相同工作空间。主记录器使用自定义 root 时，给下面命令追加相同的 -p root:=路径。
+
+```bash
+ros2 run flylab_diagnostics raw_recorder --ros-args \
+  -p mode:=event -p pre_event_sec:=10.0 -p post_event_sec:=3.0 \
+  -p max_buffer_mb:=512 -p queue_mb:=64 \
+  -p 'triggers:=[COLLISION,MANUAL_TRIGGER]' \
+  -p 'topics:=[/airsim/lidar/points_raw,/cloud_registered,/airsim/odom,/planning/pos_cmd]'
+```
+
+默认触发类型为 COLLISION 和 MANUAL_TRIGGER，可替换为 FAILSAFE、SENSOR_TIMEOUT 或选定的 ALGO_* 事件。只接收绑定会话之后的实时事件，按事件编号去重。窗口基于主记录器收到事件时的 elapsed_ns，原始消息按 raw_recorder 的接收时刻筛选。碰撞报告可能晚于物理接触，原始仿真时间见 collisions.csv。等待 raw_status 中 state 为 active 且目标话题有消息，再执行主记录器打印的手动触发命令。
+
+平时只保留环形缓存。触发后将已有历史按时间顺序写入 recorder/event_1/bag，继续采集到窗口截止。采集期间的新触发沿用同一包并延长截止时间；上一采集结束后重新编号，即使两个前置窗口有交集也会分别保存。raw_status 的 captures 表示已启动的采集次数，capturing 表示是否正在采集。
+
+每个 event_N/manifest.json 保存事件编号列表 capture.events、请求区间 from_ns 和 until_ns、触发时缓存统计及快照条数。first_elapsed_ns 和 last_elapsed_ns 是实际写入边界。post_truncated 表示提前退出，history_limited 表示预热时间不足或历史窗口内发生过缓存淘汰。上述情况、空包或实时队列丢弃都会标记 partial。closed 不能证明每个话题都持续有数据，仍需检查 metadata.yaml 和通用时序日志。历史快照共享消息内存，写入滞后时快照仍持有已从环形缓存淘汰的消息，规划内存时应为额外一份历史窗口和实时队列预留空间。
+
+在 ros2_ws 运行 python3 src/flylab_diagnostics/test/event_smoke.py 可验证事件过滤、扩展窗口、提前停止与 ROSBag2 读回。
 
 ### 连续写入
 

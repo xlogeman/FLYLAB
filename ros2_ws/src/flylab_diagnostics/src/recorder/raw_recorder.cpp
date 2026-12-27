@@ -38,6 +38,13 @@ class RawRecorder : public rclcpp::Node {
   int queue_mb_;
   std::unique_ptr<BagSink> sink_;
   std::unique_ptr<RingBuffer> buffer_;
+  rclcpp::Subscription<Text>::SharedPtr events_;
+  rclcpp::TimerBase::SharedPtr deadline_timer_;
+  std::set<std::string> triggers_;
+  Json::Value bound_session_, capture_;
+  int64_t pre_ns_ = 0, post_ns_ = 0, end_ns_ = 0, armed_ns_ = 0;
+  uint64_t last_event_ = 0, captures_ = 0;
+  bool writer_failed_ = false;
   rclcpp::Subscription<Text>::SharedPtr session_sub_;
   rclcpp::Publisher<Text>::SharedPtr status_;
   rclcpp::TimerBase::SharedPtr timer_;
@@ -45,6 +52,73 @@ class RawRecorder : public rclcpp::Node {
   static int64_t steady_ns() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
       Clock::now().time_since_epoch()).count();
+  }
+
+  void seal(int64_t now) {
+    if (!sink_ || mode_ != "event") return;
+    capture_["post_truncated"] = now < end_ns_;
+    capture_["closed_elapsed_ns"] = Json::Int64(now);
+    sink_->close(capture_);
+    writer_failed_ = sink_->failed();
+    sink_.reset();
+    capture_.clear();
+  }
+
+  void trigger(const Text &msg) {
+    if (done_ || id_.empty() || msg.data.size() > 131072 || failed()) return;
+    Json::Value e;
+    Json::CharReaderBuilder options;
+    options["stackLimit"] = 32;
+    options["failIfExtra"] = true;
+    std::istringstream in(msg.data);
+    std::string error;
+    try {
+      if (!Json::parseFromStream(options, in, &e, &error) || !e.isObject() ||
+          e["version"] != 1 || e["session_id"] != id_ || !e["type"].isString() ||
+          !triggers_.count(e["type"].asString()) || !e["event_id"].isUInt64() ||
+          !e["elapsed_ns"].isInt64()) return;
+    } catch (const Json::Exception &) { return; }
+    const auto t = e["elapsed_ns"].asInt64();
+    const auto now = steady_ns()-origin_;
+    const auto number = e["event_id"].asUInt64();
+    if (number <= last_event_ || t < armed_ns_ || t > now) return;
+    last_event_ = number;
+    if (sink_ && t > end_ns_) seal(now);
+    if (failed()) return;
+    const auto from = std::max<int64_t>(0, t-pre_ns_);
+    const int64_t until = t + post_ns_;
+    if (!sink_) {
+      capture_ = Json::Value(Json::objectValue);
+      capture_["from_ns"] = Json::Int64(from);
+      capture_["pre_ns"] = Json::Int64(pre_ns_);
+      capture_["post_ns"] = Json::Int64(post_ns_);
+      capture_["history_limited"] = t-pre_ns_ < armed_ns_ || buffer_->last_loss() >= from;
+      buffer_->status(capture_);
+      end_ns_ = until;
+    } else {
+      // Messages received between the old deadline and delivery of a second
+      // trigger were buffered but were not sent to the open bag.
+      if (until > end_ns_) {
+        if (buffer_->last_loss() > end_ns_) capture_["history_limited"] = true;
+        buffer_->visit(end_ns_+1, until, [this](const auto &x) {
+          sink_->enqueue(x.meta, x.message, x.elapsed);
+        });
+        end_ns_ = until;
+      }
+    }
+    capture_["until_ns"] = Json::Int64(end_ns_);
+    auto &entry = capture_["events"].append(Json::Value(Json::objectValue));
+    for (const char *field : {"event_id", "type", "source", "elapsed_ns"}) entry[field] = e[field];
+    if (!sink_) {
+      std::deque<BagSink::Pending> history;
+      buffer_->visit(from, until, [&](const auto &x) {
+        history.push_back({x.meta, x.message, x.elapsed});
+      });
+      capture_["snapshot_messages"] = Json::UInt64(history.size());
+      sink_ = std::make_unique<BagSink>(bound_session_, root_, size_t(queue_mb_)*1024*1024,
+                                        capture_, std::move(history));
+      ++captures_;
+    }
   }
 
   void session(const Text &msg, const rclcpp::MessageInfo &info) {
@@ -114,8 +188,9 @@ class RawRecorder : public rclcpp::Node {
         ++s.count;
         s.bytes += message->size();
         s.state = "receiving";
-        if (buffer_) buffer_->push(meta, std::move(message), s.last_ns);
-        else if (sink_) sink_->enqueue(meta, std::move(message), s.last_ns);
+        if (buffer_) buffer_->push(meta, message, s.last_ns);
+        if (sink_ && (mode_ == "continuous" || s.last_ns <= end_ns_))
+          sink_->enqueue(meta, std::move(message), s.last_ns);
       });
     if (!s.type.empty()) ++s.reconnects;
     s.type = type;
@@ -132,6 +207,11 @@ class RawRecorder : public rclcpp::Node {
     root["session_id"] = id_;
     root["state"] = state;
     root["mode"] = mode_;
+    if (mode_ == "event") {
+      root["captures"] = Json::UInt64(captures_);
+      root["capturing"] = bool(sink_);
+      if (sink_) root["until_ns"] = Json::Int64(end_ns_);
+    }
     if (sink_) sink_->status(root);
     if (!id_.empty()) root["elapsed_ns"] = Json::Int64(steady_ns()-origin_);
     for (const auto &[topic, s] : streams_) {
@@ -161,6 +241,7 @@ class RawRecorder : public rclcpp::Node {
   void finish() {
     if (done_) return;
     done_ = true;
+    seal(steady_ns()-origin_);
     for (auto &[topic,s] : streams_) disconnect(s, "stopped");
     if (sink_) sink_->close();
     if (rclcpp::ok()) report(failed() ? "failed" : "stopped");
@@ -181,6 +262,8 @@ class RawRecorder : public rclcpp::Node {
         if (origin_ <= 0 || origin_ > steady_ns()) continue;
         id_ = id;
         owner_ = gid;
+        bound_session_ = value;
+        armed_ns_ = steady_ns()-origin_;
         if (mode_ == "continuous")
           sink_ = std::make_unique<BagSink>(value, root_, size_t(queue_mb_) * 1024 * 1024);
         RCLCPP_INFO(get_logger(), "Attached to %s", id_.c_str());
@@ -205,9 +288,9 @@ public:
     mode_ = declare_parameter<std::string>("mode", "monitor");
     root_ = declare_parameter<std::string>("root", "/root/flylab/flight_logs");
     queue_mb_ = declare_parameter<int>("queue_mb", 64);
-    if ((mode_ != "monitor" && mode_ != "continuous" && mode_ != "buffer") || queue_mb_ <= 0)
-      throw std::invalid_argument("Use mode:=monitor, buffer or continuous, queue_mb > 0");
-    if (mode_ == "buffer") {
+    if ((mode_ != "monitor" && mode_ != "continuous" && mode_ != "buffer" && mode_ != "event") || queue_mb_ <= 0)
+      throw std::invalid_argument("Use mode:=monitor, buffer, event or continuous, queue_mb > 0");
+    if (mode_ == "buffer" || mode_ == "event") {
       const auto seconds = declare_parameter<double>("pre_event_sec", 10.0);
       const auto total = declare_parameter<int>("max_buffer_mb", 512);
       const auto per_topic = declare_parameter<int>("max_topic_mb", 0);
@@ -216,7 +299,25 @@ public:
           total <= 0 || per_topic < 0 || count <= 0)
         throw std::invalid_argument("Invalid buffer duration, capacity or count");
       constexpr size_t mib = 1024 * 1024;
-      buffer_ = std::make_unique<RingBuffer>(int64_t(seconds*1e9), total*mib, per_topic*mib, count);
+      pre_ns_ = int64_t(seconds*1e9);
+      buffer_ = std::make_unique<RingBuffer>(pre_ns_, total*mib, per_topic*mib, count);
+    }
+    if (mode_ == "event") {
+      const auto post = declare_parameter<double>("post_event_sec", 3.0);
+      if (!std::isfinite(post) || post < 0 || post > 86400)
+        throw std::invalid_argument("post_event_sec must be between 0 and 86400");
+      post_ns_ = int64_t(post*1e9);
+      const auto types = declare_parameter<std::vector<std::string>>(
+          "triggers", std::vector<std::string>{"COLLISION","MANUAL_TRIGGER"});
+      triggers_.insert(types.begin(), types.end());
+      if (triggers_.empty() || triggers_.count("") || triggers_.count("SESSION_STOP"))
+        throw std::invalid_argument("Choose at least one valid trigger, excluding SESSION_STOP");
+      events_ = create_subscription<Text>("/flylab/diagnostics/events", 100,
+          [this](const Text &msg){ trigger(msg); });
+      deadline_timer_ = create_wall_timer(50ms, [this] {
+        const auto now = steady_ns()-origin_;
+        if (sink_ && now >= end_ns_) seal(now);
+      });
     }
     requested_ = declare_parameter<std::string>("session_id", "");
     const auto topics = declare_parameter<std::vector<std::string>>("topics", std::vector<std::string>{});
@@ -233,7 +334,7 @@ public:
     timer_ = create_wall_timer(500ms, [this]{ tick(); });
   }
   bool done() const { return done_; }
-  bool failed() const { return sink_ && sink_->failed(); }
+  bool failed() const { return writer_failed_ || (sink_ && sink_->failed()); }
   void stop() { finish(); }
 };
 

@@ -15,12 +15,15 @@
 // A single worker owns all writer operations. Keep the DDS buffer alive by aliasing
 // its shared_ptr rather than copying or deserializing the payload.
 class BagSink {
+public:
   using Metadata = rosbag2_storage::TopicMetadata;
   struct Pending {
     std::shared_ptr<const Metadata> meta;
     std::shared_ptr<rclcpp::SerializedMessage> message;
     int64_t elapsed;
   };
+private:
+  std::deque<Pending> history_;
   std::mutex mutex_;
   std::condition_variable wake_;
   std::deque<Pending> queue_;
@@ -43,7 +46,10 @@ class BagSink {
       std::set<std::string> registered;
       while (true) {
         Pending item;
-        {
+        if (!history_.empty()) {
+          item = std::move(history_.front());
+          history_.pop_front();
+        } else {
           std::unique_lock<std::mutex> lock(mutex_);
           wake_.wait(lock, [&]{return stopping_ || !queue_.empty();});
           if (queue_.empty()) break;
@@ -59,6 +65,8 @@ class BagSink {
         bag_msg->serialized_data = std::shared_ptr<rcutils_uint8_array_t>(
             item.message, &item.message->get_rcl_serialized_message());
         writer.write(bag_msg);
+        if (!written_) manifest_["first_elapsed_ns"] = Json::Int64(item.elapsed);
+        manifest_["last_elapsed_ns"] = Json::Int64(item.elapsed);
         ++written_;
       }
       writer.close();
@@ -70,7 +78,9 @@ class BagSink {
   }
 
 public:
-  BagSink(const Json::Value &session, const std::string &root, size_t limit) : limit_(limit) {
+  BagSink(const Json::Value &session, const std::string &root, size_t limit,
+          Json::Value capture = {}, std::deque<Pending> history = {})
+      : history_(std::move(history)), limit_(limit) {
     namespace fs = std::filesystem;
     const auto base = fs::canonical(root);
     const auto dir = fs::canonical(session["directory"].asString());
@@ -87,18 +97,19 @@ public:
     if (fs::canonical(parent).parent_path() != dir || fs::is_symlink(parent))
       throw std::runtime_error("Invalid recorder directory");
     for (unsigned i=1; ; ++i) {
-      run_ = parent/("continuous_" + std::to_string(i));
+      run_ = parent/((capture.isNull() ? "continuous_" : "event_") + std::to_string(i));
       if (fs::create_directory(run_)) break;
     }
     manifest_["session_id"] = session["session_id"];
     manifest_["bag_epoch_ns"] = Json::Int64(epoch_);
     manifest_["queue_limit_bytes"] = Json::UInt64(limit_);
     manifest_["state"] = "recording";
+    if (!capture.isNull()) manifest_["capture"] = capture;
     std::ofstream initial(run_/"manifest.json");
     initial.exceptions(std::ios::badbit | std::ios::failbit);
     initial << manifest_;
     initial.close();
-    RCLCPP_INFO(rclcpp::get_logger("raw_recorder"), "Continuous bag: %s/bag", run_.c_str());
+    RCLCPP_INFO(rclcpp::get_logger("raw_recorder"), "Recording: %s/bag", run_.c_str());
     worker_ = std::thread(&BagSink::loop, this);
   }
 
@@ -121,7 +132,7 @@ public:
     out["run_directory"] = run_.string();
   }
 
-  void close() {
+  void close(Json::Value capture = {}) {
     if (!worker_.joinable()) return;
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -129,8 +140,11 @@ public:
     }
     wake_.notify_one();
     worker_.join();
+    if (!capture.isNull()) manifest_["capture"] = capture;
     status(manifest_);
-    manifest_["state"] = failed_ ? "failed" : (dropped_ ? "partial" : "closed");
+    const bool partial = dropped_ || (!capture.isNull() &&
+        (capture["post_truncated"].asBool() || capture["history_limited"].asBool() || !written_));
+    manifest_["state"] = failed_ ? "failed" : (partial ? "partial" : "closed");
     std::ofstream out(run_/"manifest.tmp");
     out.exceptions(std::ios::badbit | std::ios::failbit);
     out << manifest_;

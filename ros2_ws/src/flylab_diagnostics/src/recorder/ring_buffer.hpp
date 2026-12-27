@@ -32,10 +32,12 @@ private:
   const size_t limit_, topic_limit_, max_messages_;
   size_t bytes_ = 0, peak_ = 0;
   uint64_t expired_ = 0, evicted_ = 0, oversized_ = 0;
+  int64_t last_loss_ = -1;
 
   // Every eviction removes the oldest entry for its topic, even for global limits.
   void remove(History::iterator it, bool expired) {
     auto &c = channels_.at(it->meta->name);
+    last_loss_ = std::max(last_loss_, it->elapsed);
     c.index.pop_front();
     c.bytes -= it->bytes;
     bytes_ -= it->bytes;
@@ -64,6 +66,7 @@ public:
     auto &c = channels_[meta->name];
     const auto bytes = message->capacity();
     if (bytes > topic_limit_) {
+      last_loss_ = elapsed;
       ++oversized_;
       ++c.oversized;
       return;
@@ -78,7 +81,9 @@ public:
     peak_ = std::max(peak_, bytes_);
   }
 
-  // Inclusive session-time interval, suitable for forwarding to a future event sink.
+  int64_t last_loss() const { return last_loss_; }
+
+  // Inclusive session-time interval.
   template<class Visit>
   void visit(int64_t from, int64_t until, Visit consume) const {
     for (const auto &entry : history_) {
