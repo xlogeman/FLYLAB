@@ -1,0 +1,15 @@
+{
+  "summary.csv": "channel,written,queue_dropped",
+  "data/px4.csv": "elapsed_ns,receive_ros_ns,topic,source_stamp,stamp_unit,connected,armed,mode,system_status,arming_state,nav_state,failsafe",
+  "data/estimates.csv": "elapsed_ns,receive_ros_ns,topic,source_stamp,stamp_unit,frame,x,y,z,vx,vy,vz,qx,qy,qz,qw,xy_valid,z_valid,v_xy_valid,v_z_valid",
+  "data/setpoints.csv": "elapsed_ns,receive_ros_ns,topic,source_stamp,stamp_unit,frame,coordinate_frame,type_mask,x,y,z,vx,vy,vz,ax,ay,az,yaw,yaw_rate,last_cmd_seq,cmd_age_ms",
+  "data/tracking.csv": "elapsed_ns,cmd_elapsed_ns,cmd_seq,trajectory_id,cmd_age_ms,stale,cmd_x,cmd_y,cmd_z,x,y,z,cmd_vx,cmd_vy,cmd_vz,vx,vy,vz,position_error_m,horizontal_error_m,vertical_error_m,velocity_error_mps,along_m,lateral_m,yaw_error_rad",
+  "data/vehicle_state.csv": "elapsed_ns,receive_ros_ns,source_ns,interval_ns,topic,frame_id,child_frame,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz",
+  "data/commands.csv": "elapsed_ns,receive_ros_ns,source_ns,interval_ns,topic,frame_id,trajectory_id,x,y,z,vx,vy,vz,ax,ay,az,yaw,yaw_dot,cmd_seq",
+  "data/sensors.csv": "elapsed_ns,receive_ros_ns,source_ns,interval_ns,topic,frame_id,points,bytes",
+  "events.csv": "elapsed_ns,event,topic",
+  "data/clocks.csv": "elapsed_ns,wall_ns,ros_ns",
+  "data/collisions.csv": "elapsed_ns,receive_ros_ns,latest_speed_mps,odom_receive_age_ms,sim_ns,vehicle,object_name,object_id,impact_n,impact_e,impact_d,position_n,position_e,position_d,normal_n,normal_e,normal_d,depth_m,rpc_ms",
+  "data/timing.csv": "elapsed_ns,topic,window_ns,count,hz,silence_ms,max_interval_ms,backwards,missing_stamp,offset_p50_ms,offset_p95_ms,offset_p99_ms",
+  "data/system.csv": "elapsed_ns,window_ns,cpu_pct,recorder_cpu_pct,mem_available_kib,recorder_rss_kib,queue_size,queue_dropped_total"
+}

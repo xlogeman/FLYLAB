@@ -1,5 +1,6 @@
 """Run after sourcing the workspace. Publishers use test-only topics."""
 import csv
+import json
 import os
 import signal
 import subprocess
@@ -44,6 +45,11 @@ with tempfile.TemporaryDirectory() as root:
         proc.send_signal(signal.SIGINT)
         assert proc.wait(timeout=6) == 0
     session = next(Path(root).glob('*/*/CLOSED')).parent
+    expected = json.loads(Path(__file__).with_name('csv_headers.json').read_text())
+    for filename, header in expected.items():
+        with (session/filename).open() as stream:
+            assert stream.readline().rstrip() == header, filename
+
     def rows(name):
         with (session / name).open() as f:
             return list(csv.DictReader(f))
