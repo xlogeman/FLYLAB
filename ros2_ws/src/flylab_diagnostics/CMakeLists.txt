@@ -6,11 +6,22 @@ set(deps rclcpp nav_msgs sensor_msgs quadrotor_msgs std_msgs std_srvs mavros_msg
 foreach(dep IN LISTS deps)
   find_package(${dep} REQUIRED)
 endforeach()
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(defaults_header ${CMAKE_CURRENT_BINARY_DIR}/diagnostic_defaults.hpp)
+add_custom_command(OUTPUT ${defaults_header}
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate_defaults.py
+          ${CMAKE_CURRENT_SOURCE_DIR}/configs/common.yaml ${defaults_header}
+  DEPENDS configs/common.yaml scripts/generate_defaults.py VERBATIM)
+add_custom_target(diagnostic_defaults DEPENDS ${defaults_header})
 add_executable(flight_recorder src/flight_recorder.cpp)
 target_compile_features(flight_recorder PRIVATE cxx_std_17)
 ament_target_dependencies(flight_recorder ${deps})
 target_link_libraries(flight_recorder jsoncpp_lib)
 add_executable(raw_recorder src/recorder/raw_recorder.cpp)
+foreach(node flight_recorder raw_recorder)
+  add_dependencies(${node} diagnostic_defaults)
+  target_include_directories(${node} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+endforeach()
 find_package(rosbag2_cpp REQUIRED)
 find_package(rosbag2_storage REQUIRED)
 find_package(rosbag2_transport REQUIRED)

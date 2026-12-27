@@ -1,3 +1,4 @@
+#include "diagnostic_defaults.hpp"
 // Session-bound discovery and optional continuous recording.
 #include "bag_sink.hpp"
 #include "ring_buffer.hpp"
@@ -287,19 +288,19 @@ class RawRecorder : public rclcpp::Node {
 public:
   RawRecorder() : Node("raw_recorder") {
     mode_ = declare_parameter<std::string>("mode", "monitor");
-    root_ = declare_parameter<std::string>("root", "/root/flylab/flight_logs");
-    queue_mb_ = declare_parameter<int>("queue_mb", 64);
-    const int reserve = declare_parameter<int>("min_free_mb", 5120);
-    const int payload = declare_parameter<int>("max_payload_mb", 5120);
+    root_ = declare_parameter<std::string>("root", defaults::root);
+    queue_mb_ = declare_parameter<int>("queue_mb", defaults::queue_mb);
+    const int reserve = declare_parameter<int>("min_free_mb", defaults::min_free_mb);
+    const int payload = declare_parameter<int>("max_payload_mb", defaults::max_payload_mb);
     if (reserve < 0 || payload < 0) throw std::invalid_argument("Negative storage limit");
     budget_ = {uint64_t(reserve) << 20, uint64_t(payload) << 20};
     if ((mode_ != "monitor" && mode_ != "continuous" && mode_ != "buffer" && mode_ != "event") || queue_mb_ <= 0)
       throw std::invalid_argument("Use mode:=monitor, buffer, event or continuous, queue_mb > 0");
     if (mode_ == "buffer" || mode_ == "event") {
-      const auto seconds = declare_parameter<double>("pre_event_sec", 10.0);
-      const auto total = declare_parameter<int>("max_buffer_mb", 512);
-      const auto per_topic = declare_parameter<int>("max_topic_mb", 0);
-      const auto count = declare_parameter<int>("max_buffer_messages", 65536);
+      const auto seconds = declare_parameter<double>("pre_event_sec", defaults::pre_event_sec);
+      const auto total = declare_parameter<int>("max_buffer_mb", defaults::max_buffer_mb);
+      const auto per_topic = declare_parameter<int>("max_topic_mb", defaults::max_topic_mb);
+      const auto count = declare_parameter<int>("max_buffer_messages", defaults::max_buffer_messages);
       if (!std::isfinite(seconds) || seconds < 1e-9 || seconds >= 9e9 ||
           total <= 0 || per_topic < 0 || count <= 0)
         throw std::invalid_argument("Invalid buffer duration, capacity or count");
@@ -308,12 +309,12 @@ public:
       buffer_ = std::make_unique<RingBuffer>(pre_ns_, total*mib, per_topic*mib, count);
     }
     if (mode_ == "event") {
-      const auto post = declare_parameter<double>("post_event_sec", 3.0);
+      const auto post = declare_parameter<double>("post_event_sec", defaults::post_event_sec);
       if (!std::isfinite(post) || post < 0 || post > 86400)
         throw std::invalid_argument("post_event_sec must be between 0 and 86400");
       post_ns_ = int64_t(post*1e9);
       const auto types = declare_parameter<std::vector<std::string>>(
-          "triggers", std::vector<std::string>{"COLLISION","MANUAL_TRIGGER"});
+          "triggers", defaults::triggers);
       triggers_.insert(types.begin(), types.end());
       if (triggers_.empty() || triggers_.count("") || triggers_.count("SESSION_STOP"))
         throw std::invalid_argument("Choose at least one valid trigger, excluding SESSION_STOP");
