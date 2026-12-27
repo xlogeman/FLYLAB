@@ -1,5 +1,7 @@
 // Session-bound discovery and optional continuous recording.
 #include "bag_sink.hpp"
+#include "ring_buffer.hpp"
+#include <cmath>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <json/json.h>
@@ -35,6 +37,7 @@ class RawRecorder : public rclcpp::Node {
   std::string mode_, root_;
   int queue_mb_;
   std::unique_ptr<BagSink> sink_;
+  std::unique_ptr<RingBuffer> buffer_;
   rclcpp::Subscription<Text>::SharedPtr session_sub_;
   rclcpp::Publisher<Text>::SharedPtr status_;
   rclcpp::TimerBase::SharedPtr timer_;
@@ -111,7 +114,8 @@ class RawRecorder : public rclcpp::Node {
         ++s.count;
         s.bytes += message->size();
         s.state = "receiving";
-        if (sink_) sink_->enqueue(meta, std::move(message), s.last_ns);
+        if (buffer_) buffer_->push(meta, std::move(message), s.last_ns);
+        else if (sink_) sink_->enqueue(meta, std::move(message), s.last_ns);
       });
     if (!s.type.empty()) ++s.reconnects;
     s.type = type;
@@ -142,6 +146,10 @@ class RawRecorder : public rclcpp::Node {
         item["reliability"] = s.reliable ? "reliable" : "best_effort";
         item["durability"] = s.transient ? "transient_local" : "volatile";
       }
+    }
+    if (buffer_) {
+      if (!id_.empty()) buffer_->expire(steady_ns() - origin_);
+      buffer_->status(root);
     }
     Json::StreamWriterBuilder builder;
     builder["indentation"] = "";
@@ -197,8 +205,19 @@ public:
     mode_ = declare_parameter<std::string>("mode", "monitor");
     root_ = declare_parameter<std::string>("root", "/root/flylab/flight_logs");
     queue_mb_ = declare_parameter<int>("queue_mb", 64);
-    if ((mode_ != "monitor" && mode_ != "continuous") || queue_mb_ <= 0)
-      throw std::invalid_argument("Use mode:=monitor or continuous, queue_mb > 0");
+    if ((mode_ != "monitor" && mode_ != "continuous" && mode_ != "buffer") || queue_mb_ <= 0)
+      throw std::invalid_argument("Use mode:=monitor, buffer or continuous, queue_mb > 0");
+    if (mode_ == "buffer") {
+      const auto seconds = declare_parameter<double>("pre_event_sec", 10.0);
+      const auto total = declare_parameter<int>("max_buffer_mb", 512);
+      const auto per_topic = declare_parameter<int>("max_topic_mb", 0);
+      const auto count = declare_parameter<int>("max_buffer_messages", 65536);
+      if (!std::isfinite(seconds) || seconds < 1e-9 || seconds >= 9e9 ||
+          total <= 0 || per_topic < 0 || count <= 0)
+        throw std::invalid_argument("Invalid buffer duration, capacity or count");
+      constexpr size_t mib = 1024 * 1024;
+      buffer_ = std::make_unique<RingBuffer>(int64_t(seconds*1e9), total*mib, per_topic*mib, count);
+    }
     requested_ = declare_parameter<std::string>("session_id", "");
     const auto topics = declare_parameter<std::vector<std::string>>("topics", std::vector<std::string>{});
     for (const auto &name : topics) {

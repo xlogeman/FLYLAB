@@ -66,6 +66,25 @@ ros2 topic echo /flylab/diagnostics/raw_status --once
 
 topics 为非空字符串数组，允许重复项并自动去重。只接收列出的消息，订阅本身会增加 DDS 负载。默认 mode:=monitor 仅监测，不落盘。未收到会话前只等待；发现多个主记录器时，建议启动时追加 -p session_id:=实际会话编号 选择目标。绑定后不切换会话，主记录器停止或从 ROS 图消失时退出。
 
+### 环形缓存（仅内存）
+
+在第二个终端使用以下命令替代监测命令。buffer 模式不写原始消息文件，也不会响应碰撞或手动触发。关闭后历史释放，需要留存数据请使用 continuous。
+
+```bash
+ros2 run flylab_diagnostics raw_recorder --ros-args \
+  -p mode:=buffer -p pre_event_sec:=10.0 \
+  -p max_buffer_mb:=512 -p max_topic_mb:=0 -p max_buffer_messages:=65536 \
+  -p 'topics:=[/airsim/lidar/points_raw,/airsim/odom]'
+```
+
+以上为缓存参数默认值。pre_event_sec 是浮点秒数，按接收时的会话单调时间计算。新消息到达和每次状态更新（约 0.5 秒）都清理超时消息。单话题容量 max_topic_mb 为 0 表示共用总预算，正数表示每个话题各自的上限。先淘汰该话题最旧的消息，再按全局接收顺序淘汰，直到总容量和消息数均满足限制。超大单条消息直接拒收，不清空有效历史。容量按序列化缓冲区 capacity 以 MiB 计，不包含 DDS、索引和元数据等开销，进程实际内存可能更大。
+
+查看 /flylab/diagnostics/raw_status 的 buffer 与 topics 下各话题的 buffer。messages 和 bytes 为当前缓存量，peak_bytes 为全局峰值，span_s 为保留消息的首尾时间差，空缓存不提供该值。expired 为正常时间过期数，evicted 为容量或条数淘汰数，oversized 为超限单条拒收数，均不统计订阅前已经丢失的消息。窗口包含所有话题，包括低频静态消息，超时后没有特殊保留。
+
+测试可在 ros2_ws 目录运行 ctest --test-dir build/flylab_diagnostics -R ring_buffer --output-on-failure 和 python3 src/flylab_diagnostics/test/buffer_smoke.py。
+
+### 连续写入
+
 需要保存原始消息时，在第二个终端使用以下命令代替监测命令。
 
 ```bash
