@@ -19,6 +19,10 @@
 #include <map>
 #include <numeric>
 #include "metrics.hpp"
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <cerrno>
 #include <mavros_msgs/msg/state.hpp>
 #include <mavros_msgs/msg/position_target.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
@@ -73,6 +77,31 @@ class Recorder : public rclcpp::Node {
   std::thread writer_;
   std::vector<rclcpp::SubscriptionBase::SharedPtr> subs_;
   fs::path dir_;
+  pid_t archive_pid_ = -1;
+
+  void start_archive() {
+    if (!declare_parameter<bool>("archive", true)) return;
+    std::error_code ec;
+    auto script = fs::read_symlink("/proc/self/exe", ec).parent_path() / "session_archive.py";
+    if (ec || !fs::exists(script, ec)) {
+      RCLCPP_WARN(get_logger(), "Session archive helper unavailable");
+      return;
+    }
+    std::vector<std::string> args = {
+      "python3", script.string(), dir_.string(),
+      declare_parameter<std::string>("project", "/root/flylab"),
+      declare_parameter<std::string>("settings", "auto"),
+      declare_parameter<std::string>("vehicle", "PX4"),
+      std::to_string(max_age_ms_), get_parameter("collision").as_bool() ? "1" : "0",
+      std::to_string(getpid())};
+    std::vector<char*> argv;
+    for (auto &arg : args) argv.push_back(arg.data());
+    argv.push_back(nullptr);
+    if (posix_spawnp(&archive_pid_, "python3", nullptr, nullptr, argv.data(), environ)) {
+      archive_pid_ = -1;
+      RCLCPP_WARN(get_logger(), "Could not start session archive");
+    }
+  }
 
   int64_t elapsed() const {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start_).count();
@@ -367,6 +396,7 @@ public:
         s << ',' << uint64_t(m.width)*m.height << ',' << m.data.size();
       });
     RCLCPP_INFO(get_logger(), "Recording to %s", dir_.c_str());
+    start_archive();
     baseline_ = SystemSample();
     window_start_ = elapsed();
     timer_ = create_wall_timer(1s, [this]{ sample(); });
@@ -383,6 +413,22 @@ public:
     }
     wake_.notify_one();
     writer_.join();
+    if (archive_pid_ > 0) {
+      int status = 0;
+      std::ofstream(dir_ / "STOP") << "stop\n";
+      for (int i=0; ; ++i) {
+        auto result = waitpid(archive_pid_, &status, WNOHANG);
+        if (result > 0 || (result < 0 && errno != EINTR)) break;
+        if (i >= 120) {
+          kill(archive_pid_, SIGKILL);
+          waitpid(archive_pid_, &status, 0);
+          break;
+        }
+        std::this_thread::sleep_for(25ms);
+      }
+      if (status != 0)
+        std::cerr << "Session archive did not finish, check session.json\n";
+    }
   }
 };
 

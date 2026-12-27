@@ -21,10 +21,19 @@ def generate_launch_description():
              arguments=[topic, LaunchConfiguration('host'), LaunchConfiguration('port'),
                         LaunchConfiguration('vehicle')]),
         DeclareLaunchArgument('root', default_value='/root/flylab/flight_logs'),
+        DeclareLaunchArgument('archive', default_value='true'),
+        DeclareLaunchArgument('project', default_value='/root/flylab'),
+        DeclareLaunchArgument('settings', default_value='auto'),
+        DeclareLaunchArgument('cmd_stale_ms', default_value='200.0'),
         Node(package='flylab_diagnostics', executable='flight_recorder',
              output='screen', parameters=[{
                  'root': ParameterValue(LaunchConfiguration('root'), value_type=str),
                  'collision': ParameterValue(enabled, value_type=bool),
-                 'collision_topic': topic
+                 'collision_topic': topic,
+                 'archive': ParameterValue(LaunchConfiguration('archive'), value_type=bool),
+                 'project': ParameterValue(LaunchConfiguration('project'), value_type=str),
+                 'settings': ParameterValue(LaunchConfiguration('settings'), value_type=str),
+                 'vehicle': ParameterValue(LaunchConfiguration('vehicle'), value_type=str),
+                 'cmd_stale_ms': ParameterValue(LaunchConfiguration('cmd_stale_ms'), value_type=float)
              }]),
     ])

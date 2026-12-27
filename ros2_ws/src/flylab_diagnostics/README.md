@@ -25,6 +25,14 @@ elapsed_ns 为节点启动后的单调时间，interval_ns 为同一订阅两次
 
 ## 时序和负载
 
+### 实验归档
+
+默认 archive:=true。独立助手保存 session.json 和 configs/，不修改运行参数。project 默认 /root/flylab。settings:=auto 在 /mnt/c/Users/*/Documents/AirSim 下只有一个 settings.json 时复制，支持指定绝对路径或 settings:=off。快照可能含本机网络信息，分享前检查。
+
+session.json 含起止系统时间（纳秒）、Git 提交及工作区修改标记、ROS 环境、记录器参数和本机观测到的进程。仅在进程可读时采集 PX4_SIM_MODEL、PX4_SYS_AUTOSTART 和 fsm_node 参数文件指向的规划 YAML。进程可能属于其他实验。AirSim 文件和 PX4 的起止 parameters.bson 是磁盘快照，不保证等于全部内存参数。缺失项检查 errors。CLOSED 仅指 CSV 收尾，归档完成应检查 end_ns。
+
+ulogs 按路径列出 SITL rootfs/log 下符合 ULog 文件头的候选。px4_fd 表示会话中曾观测到 PX4 打开该文件，mtime_only 仅表示修改时间落在会话内。open_at_check 反映结束检查时是否仍被 PX4 打开。短时打开可能未采到，多机并行时需核对。仅保存索引，不复制或移动 ULog，删除原文件前自行保留所需日志。可在 ros2_ws 运行 python3 src/flylab_diagnostics/test/archive_smoke.py 验证。
+
 ### 通用飞控与跟踪数据
 
 记录器自动监听 MAVROS 和 uXRCE-DDS，按 topic 区分来源。空字段表示消息没有提供相应值。elapsed_ns 为记录器本地单调时间，receive_ros_ns 为接收时 ROS 时间。source_stamp 原样保留 MAVROS 消息头时间（ns）或 PX4 消息 timestamp（us），不能跨时钟直接相减。无发布者时对应文件仅有表头。
