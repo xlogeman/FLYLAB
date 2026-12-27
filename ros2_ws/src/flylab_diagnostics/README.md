@@ -25,6 +25,20 @@ elapsed_ns 为节点启动后的单调时间，interval_ns 为同一订阅两次
 
 ## 时序和负载
 
+### 通用飞控与跟踪数据
+
+记录器自动监听 MAVROS 和 uXRCE-DDS，按 topic 区分来源。空字段表示消息没有提供相应值。elapsed_ns 为记录器本地单调时间，receive_ros_ns 为接收时 ROS 时间。source_stamp 原样保留 MAVROS 消息头时间（ns）或 PX4 消息 timestamp（us），不能跨时钟直接相减。无发布者时对应文件仅有表头。
+
+- data/px4.csv 保存 /mavros/state 的连接、解锁、模式和系统状态，以及 /fmu/out/vehicle_status 的解锁状态、导航模式编号和 failsafe。events.csv 首次接收和状态改变时标记 PX4_STATE_CHANGE。uXRCE 无连接字段，不能把无消息理解为已上锁。
+- data/estimates.csv 分行保存 MAVROS 本地位姿和速度（ENU），以及 PX4 本地位置、速度、有效位和姿态（NED）。四元数按 x,y,z,w 排列。不同来源的原点可能不同。
+- data/setpoints.csv 保留 MAVROS setpoint_raw/local 和 target_local（有回传时）、/fmu/in/trajectory_setpoint。按 coordinate_frame、type_mask 和 NaN 识别生效分量。last_cmd_seq 是接收时最近的规划指令编号，连续相同表示期间未见新规划指令，不能证明跟踪器复用了缓存。输入话题也不能证明飞控已执行。
+- data/tracking.csv 从第一条 /planning/pos_cmd 开始，每条 /airsim/odom 对应一行，以最近收到的指令做零阶保持，按本项目 world ENU 比较。cmd_seq 对应 commands.csv 的本地序号。cmd_age_ms 按接收时间计算，超过节点参数 cmd_stale_ms（默认 200）标记 stale=1，仅作分析提示。未按飞行模式过滤，分析时应选择实际规划接管时段，排除陈旧指令。没有做延迟补偿或源时间插值。
+- 误差为实际减期望。along_m 与 lateral_m 分别沿期望水平速度方向和左侧投影，水平速度不超过 0.001 m/s 时留空。vertical_error_m 向上为正，yaw_error_rad 包裹至 ±π。位置和速度总误差为三维模长。
+
+在 ros2_ws 目录运行 python3 src/flylab_diagnostics/test/flight_smoke.py 可在域 96 的测试话题上验证两条链路。
+
+### 每秒统计
+
 每秒记录一个窗口，正常退出时追加最后一个短窗口。elapsed_ns 为窗口结束时刻，window_ns 为实测时长。分析频率和 CPU 峰值时留意过短的尾窗。
 
 - data/timing.csv 每个订阅每窗一行。count 和 hz 表示收到的消息数和接收频率。silence_ms 为距上次回调的时间，从未收到时留空。max_interval_ms 为本窗内结束的最大回调间隔，可跨窗。停发时仍写零频率，持续断流看 silence_ms。

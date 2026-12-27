@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.8)
 project(flylab_diagnostics)
 find_package(ament_cmake REQUIRED)
-set(deps rclcpp nav_msgs sensor_msgs quadrotor_msgs std_msgs)
+set(deps rclcpp nav_msgs sensor_msgs quadrotor_msgs std_msgs mavros_msgs px4_msgs geometry_msgs)
 foreach(dep IN LISTS deps)
   find_package(${dep} REQUIRED)
 endforeach()

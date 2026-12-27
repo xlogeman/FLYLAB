@@ -19,6 +19,14 @@
 #include <map>
 #include <numeric>
 #include "metrics.hpp"
+#include <mavros_msgs/msg/state.hpp>
+#include <mavros_msgs/msg/position_target.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/twist_stamped.hpp>
+#include <px4_msgs/msg/vehicle_status.hpp>
+#include <px4_msgs/msg/vehicle_local_position.hpp>
+#include <px4_msgs/msg/vehicle_attitude.hpp>
+#include <px4_msgs/msg/trajectory_setpoint.hpp>
 
 namespace fs = std::filesystem;
 using namespace std::chrono_literals;
@@ -42,7 +50,13 @@ void xyz(std::ostream &s, const V &v) {
 }
 
 class Recorder : public rclcpp::Node {
-  enum Channel { STATE, COMMAND, CLOUD, EVENT, TIMING, SYSTEM, HIT, COUNT };
+  enum Channel { STATE, COMMAND, CLOUD, EVENT, TIMING, SYSTEM, HIT,
+                 STATUS, ESTIMATE, SETPOINT, TRACKING, COUNT };
+  Cmd command_;
+  int64_t command_time_ = -1;
+  double max_age_ms_ = 200;
+  uint64_t command_seq_ = 0;
+  std::map<std::string, std::string> previous_status_;
   int64_t odom_time_ = -1;
   double speed_ = 0;
   std::map<std::string, TopicWindow> windows_;
@@ -124,7 +138,9 @@ class Recorder : public rclcpp::Node {
       summary.exceptions(std::ios::failbit | std::ios::badbit);
       summary.open(dir_ / "summary.csv");
       summary << "channel,written,queue_dropped\n";
-      const char *names[] = {"vehicle_state", "commands", "sensors", "events", "timing", "system", "collisions"};
+      const char *names[] = {"vehicle_state", "commands", "sensors", "events", "timing", "system", "collisions",
+                             "px4", "estimates", "setpoints", "tracking"};
+      static_assert(std::size(names) == COUNT);
       for (int i=0; i<COUNT; ++i)
         summary << names[i] << ',' << written_[i] + (i == EVENT ? 2 : 0)
                 << ',' << dropped_[i] << '\n';
@@ -153,10 +169,124 @@ class Recorder : public rclcpp::Node {
         std::ostringstream row;
         row << std::setprecision(17) << t << ',' << ros << ',' << stamp << ','
             << (last < 0 ? -1 : t-last) << ',' << topic << ',' << csv(h.frame_id);
+        if constexpr (std::is_same_v<T, Odom>) odom_time_ = t;
+        if constexpr (std::is_same_v<T, Cmd>) command_time_ = t;
         format(row, *msg);
         push(ch, row.str());
         window.add(t, ros, stamp);
       }));
+  }
+
+  void track(const Odom &m) {
+    if (command_time_ < 0) return;
+    const auto &p = m.pose.pose.position;
+    const auto &v = m.twist.twist.linear;
+    const auto &c = command_;
+    const double age = (odom_time_ - command_time_) / 1e6;
+    std::ostringstream row;
+    row << std::setprecision(16) << odom_time_ << ',' << command_time_ << ','
+        << command_seq_ << ',' << c.trajectory_id << ',' << age << ',' << (age > max_age_ms_);
+    xyz(row, c.position); xyz(row, p);
+    xyz(row, c.velocity); xyz(row, v);
+    const double x = p.x-c.position.x, y = p.y-c.position.y, z = p.z-c.position.z;
+    const double speed = std::hypot(c.velocity.x, c.velocity.y);
+    row << ',' << std::hypot(x,y,z) << ',' << std::hypot(x,y) << ',' << z
+        << ',' << std::hypot(v.x-c.velocity.x,v.y-c.velocity.y,v.z-c.velocity.z);
+    if (speed > 1e-3)
+      row << ',' << (x*c.velocity.x+y*c.velocity.y)/speed
+          << ',' << (y*c.velocity.x-x*c.velocity.y)/speed;
+    else row << ",,";
+    const auto &q = m.pose.pose.orientation;
+    row << ',';
+    if (std::abs(q.w*q.w+q.x*q.x+q.y*q.y+q.z*q.z-1) < .01) {
+      const auto yaw = std::atan2(2*(q.w*q.z+q.x*q.y),1-2*(q.y*q.y+q.z*q.z));
+      row << std::remainder(yaw-c.yaw, 2*M_PI);
+    }
+    push(TRACKING, row.str());
+  }
+
+  template<class Msg, class Format>
+  void observe(const std::string &topic, Channel channel, Format format) {
+    subs_.push_back(create_subscription<Msg>(topic, rclcpp::SensorDataQoS().keep_last(20),
+      [this, topic, channel, format](std::shared_ptr<const Msg> msg) {
+        const auto t = elapsed();
+        std::ostringstream row;
+        row << std::setprecision(16) << t << ',' << now().nanoseconds() << ',' << topic << ',';
+        if constexpr (std::is_same_v<Msg, px4_msgs::msg::VehicleStatus> ||
+                      std::is_same_v<Msg, px4_msgs::msg::VehicleLocalPosition> ||
+                      std::is_same_v<Msg, px4_msgs::msg::VehicleAttitude> ||
+                      std::is_same_v<Msg, px4_msgs::msg::TrajectorySetpoint>)
+          row << msg->timestamp << ",us,";
+        else row << rclcpp::Time(msg->header.stamp).nanoseconds() << ",ns,";
+        std::ostringstream payload;
+        payload << std::setprecision(16);
+        format(payload, *msg);
+        row << payload.str();
+        if (channel == STATUS && previous_status_[topic] != payload.str()) {
+          previous_status_[topic] = payload.str();
+          push(EVENT, std::to_string(t) + ",PX4_STATE_CHANGE," + topic);
+        }
+        if (channel == SETPOINT) {
+          if (command_time_ >= 0)
+            row << ',' << command_seq_ << ',' << (t-command_time_)/1e6;
+          else row << ",,";
+        }
+        push(channel, row.str());
+      }));
+  }
+
+  void setup_flight_logs() {
+    max_age_ms_ = declare_parameter<double>("cmd_stale_ms", 200.0);
+    const char *prefix = "elapsed_ns,receive_ros_ns,topic,source_stamp,stamp_unit,";
+    files_[STATUS].open(dir_ / "data/px4.csv");
+    files_[STATUS] << prefix << "connected,armed,mode,system_status,arming_state,nav_state,failsafe\n";
+    files_[ESTIMATE].open(dir_ / "data/estimates.csv");
+    files_[ESTIMATE] << prefix << "frame,x,y,z,vx,vy,vz,qx,qy,qz,qw,xy_valid,z_valid,v_xy_valid,v_z_valid\n";
+    files_[SETPOINT].open(dir_ / "data/setpoints.csv");
+    files_[SETPOINT] << prefix << "frame,coordinate_frame,type_mask,x,y,z,vx,vy,vz,ax,ay,az,yaw,yaw_rate,last_cmd_seq,cmd_age_ms\n";
+    files_[TRACKING].open(dir_ / "data/tracking.csv");
+    files_[TRACKING] << "elapsed_ns,cmd_elapsed_ns,cmd_seq,trajectory_id,cmd_age_ms,stale,"
+      "cmd_x,cmd_y,cmd_z,x,y,z,cmd_vx,cmd_vy,cmd_vz,vx,vy,vz,position_error_m,"
+      "horizontal_error_m,vertical_error_m,velocity_error_mps,along_m,lateral_m,yaw_error_rad\n";
+    observe<mavros_msgs::msg::State>("/mavros/state", STATUS, [](auto &s, const auto &m) {
+      s << m.connected << ',' << m.armed << ',' << csv(m.mode) << ',' << +m.system_status << ",,,";
+    });
+    using Status = px4_msgs::msg::VehicleStatus;
+    observe<Status>("/fmu/out/vehicle_status", STATUS, [](auto &s, const auto &m) {
+      s << ',' << (m.arming_state == Status::ARMING_STATE_ARMED) << ",,,"
+        << +m.arming_state << ',' << +m.nav_state << ',' << m.failsafe;
+    });
+    observe<geometry_msgs::msg::PoseStamped>("/mavros/local_position/pose", ESTIMATE,
+      [](auto &s, const auto &m) {
+        s << "ENU"; xyz(s,m.pose.position); s << ",,,";
+        xyz(s,m.pose.orientation); s << ',' << m.pose.orientation.w << ",,,,";
+      });
+    observe<geometry_msgs::msg::TwistStamped>("/mavros/local_position/velocity_local", ESTIMATE,
+      [](auto &s, const auto &m) {
+        s << "ENU,,,"; xyz(s,m.twist.linear); s << ",,,,,,,,";
+      });
+    observe<px4_msgs::msg::VehicleLocalPosition>("/fmu/out/vehicle_local_position", ESTIMATE,
+      [](auto &s, const auto &m) {
+        s << "NED," << m.x << ',' << m.y << ',' << m.z << ',' << m.vx << ',' << m.vy << ',' << m.vz
+          << ",,,,," << m.xy_valid << ',' << m.z_valid << ',' << m.v_xy_valid << ',' << m.v_z_valid;
+      });
+    observe<px4_msgs::msg::VehicleAttitude>("/fmu/out/vehicle_attitude", ESTIMATE,
+      [](auto &s, const auto &m) {
+        s << "NED,,,,,,," << m.q[1] << ',' << m.q[2] << ',' << m.q[3] << ',' << m.q[0] << ",,,,";
+      });
+    for (auto topic : {"/mavros/setpoint_raw/local", "/mavros/setpoint_raw/target_local"})
+      observe<mavros_msgs::msg::PositionTarget>(topic, SETPOINT, [](auto &s, const auto &m) {
+        s << (m.coordinate_frame == 1 ? "ENU" : "RAW") << ',' << +m.coordinate_frame << ',' << m.type_mask;
+        xyz(s,m.position); xyz(s,m.velocity); xyz(s,m.acceleration_or_force);
+        s << ',' << m.yaw << ',' << m.yaw_rate;
+      });
+    observe<px4_msgs::msg::TrajectorySetpoint>("/fmu/in/trajectory_setpoint", SETPOINT,
+      [](auto &s, const auto &m) {
+        s << "NED,,";
+        for (const auto &v : {m.position,m.velocity,m.acceleration})
+          for (auto x : v) s << ',' << x;
+        s << ',' << m.yaw << ',' << m.yawspeed;
+      });
   }
 
 public:
@@ -176,6 +306,7 @@ public:
     marker.close();
     fs::create_directory(dir_ / "data");
     for (auto &f : files_) f.exceptions(std::ios::failbit | std::ios::badbit);
+    setup_flight_logs();
     files_[STATE].open(dir_ / "data/vehicle_state.csv");
     files_[COMMAND].open(dir_ / "data/commands.csv");
     files_[CLOUD].open(dir_ / "data/sensors.csv");
@@ -207,13 +338,13 @@ public:
     files_[SYSTEM] << "elapsed_ns,window_ns,cpu_pct,recorder_cpu_pct,mem_available_kib,recorder_rss_kib,queue_size,queue_dropped_total\n";
     const char *prefix = "elapsed_ns,receive_ros_ns,source_ns,interval_ns,topic,frame_id,";
     files_[STATE] << prefix << "child_frame,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz\n";
-    files_[COMMAND] << prefix << "trajectory_id,x,y,z,vx,vy,vz,ax,ay,az,yaw,yaw_dot\n";
+    files_[COMMAND] << prefix << "trajectory_id,x,y,z,vx,vy,vz,ax,ay,az,yaw,yaw_dot,cmd_seq\n";
     files_[CLOUD] << prefix << "points,bytes\n";
     files_[EVENT] << "elapsed_ns,event,topic\n0,SESSION_START,all\n";
 
     watch<Odom>("/airsim/odom", STATE, [this](auto &s, const Odom &m) {
       const auto &v = m.twist.twist.linear;
-      odom_time_ = elapsed();
+      track(m);
       speed_ = std::hypot(v.x, v.y, v.z);
       s << ',' << csv(m.child_frame_id);
       xyz(s, m.pose.pose.position);
@@ -223,12 +354,13 @@ public:
       xyz(s, m.twist.twist.linear);
       xyz(s, m.twist.twist.angular);
     });
-    watch<Cmd>("/planning/pos_cmd", COMMAND, [](auto &s, const Cmd &m) {
+    watch<Cmd>("/planning/pos_cmd", COMMAND, [this](auto &s, const Cmd &m) {
+      command_ = m;
       s << ',' << m.trajectory_id;
       xyz(s, m.position);
       xyz(s, m.velocity);
       xyz(s, m.acceleration);
-      s << ',' << m.yaw << ',' << m.yaw_dot;
+      s << ',' << m.yaw << ',' << m.yaw_dot << ',' << ++command_seq_;
     });
     for (auto topic : {"/airsim/lidar/points_raw", "/cloud_registered"})
       watch<Cloud>(topic, CLOUD, [](auto &s, const Cloud &m) {
