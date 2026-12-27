@@ -31,12 +31,14 @@ with tempfile.TemporaryDirectory() as root:
         while not all(p.get_subscription_count() for p, _ in pubs):
             assert time.monotonic() < deadline and proc.poll() is None
             time.sleep(.05)
+        time.sleep(.2)  # Best-effort can drop the first sample right after discovery.
         for sec in [5, 6, 1]:
             for pub, msg in pubs:
                 msg.header.stamp.sec = sec
                 msg.header.frame_id = 'a,"b'
                 pub.publish(msg)
             time.sleep(.15)
+        time.sleep(2.2)  # Include a complete window with no messages.
     finally:
         proc.send_signal(signal.SIGINT)
         assert proc.wait(timeout=6) == 0
@@ -50,6 +52,21 @@ with tempfile.TemporaryDirectory() as root:
         assert data[-1]['source_ns'] == '1000000000'
     assert sum(r['event'] == 'STAMP_BACKWARD' for r in rows('events.csv')) == 4
     assert all(r['queue_dropped'] == '0' for r in rows('summary.csv'))
-    print('PASS: four inputs, timestamp rollback, CSV, SIGINT drain')
+    timing = rows('data/timing.csv')
+    system = rows('data/system.csv')
+    assert len(system) >= 3 and len(timing) == 4 * len(system)
+    for topic in topics:
+        samples = [r for r in timing if r['topic'] == topic]
+        assert sum(int(r['count']) for r in samples) == 3
+        assert sum(int(r['backwards']) for r in samples) == 1
+        assert any(float(r['hz']) > 0 and r['offset_p99_ms'] for r in samples)
+        assert float(samples[-1]['hz']) == 0 and not samples[-1]['offset_p95_ms']
+        assert float(samples[-1]['silence_ms']) > 1900
+        assert float(samples[-2]['silence_ms']) < float(samples[-1]['silence_ms'])
+    for r in system[:-1]:
+        assert 0 <= float(r['cpu_pct']) <= 100
+        assert float(r['recorder_cpu_pct']) >= 0
+        assert int(r['mem_available_kib']) > 0 and int(r['recorder_rss_kib']) > 0
+    print('PASS: four inputs, rollback, silence, timing, system, CSV, SIGINT drain')
 node.destroy_node()
 rclpy.shutdown()

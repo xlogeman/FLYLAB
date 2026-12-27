@@ -14,6 +14,9 @@
 #include <mutex>
 #include <sstream>
 #include <thread>
+#include <map>
+#include <numeric>
+#include "metrics.hpp"
 
 namespace fs = std::filesystem;
 using namespace std::chrono_literals;
@@ -37,7 +40,11 @@ void xyz(std::ostream &s, const V &v) {
 }
 
 class Recorder : public rclcpp::Node {
-  enum Channel { STATE, COMMAND, CLOUD, EVENT, COUNT };
+  enum Channel { STATE, COMMAND, CLOUD, EVENT, TIMING, SYSTEM, COUNT };
+  std::map<std::string, TopicWindow> windows_;
+  rclcpp::TimerBase::SharedPtr timer_;
+  int64_t window_start_ = 0;
+  SystemSample baseline_;
   std::array<std::ofstream, COUNT> files_;
   std::array<uint64_t, COUNT> dropped_{}, written_{};
   const Clock::time_point start_ = Clock::now();
@@ -61,6 +68,27 @@ class Recorder : public rclcpp::Node {
     }
     queue_.emplace_back(ch, std::move(row));
     wake_.notify_one();
+  }
+
+  // Same single-threaded executor as subscriptions. Preserve the final partial window.
+  void sample() {
+    const auto t = elapsed();
+    const auto dt = t - window_start_;
+    if (dt <= 0) return;
+    SystemSample current;
+    std::ostringstream row;
+    row << t << ',' << dt << ',';
+    current.append(row, baseline_, dt);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      row << ',' << queue_.size() << ','
+          << std::accumulate(dropped_.begin(), dropped_.end(), uint64_t{0});
+    }
+    push(SYSTEM, row.str());
+    for (auto &[topic, window] : windows_)
+      push(TIMING, window.finish(t, dt, topic));
+    window_start_ = t;
+    baseline_ = current;
   }
 
   // Only the writer thread touches files after startup.
@@ -92,7 +120,7 @@ class Recorder : public rclcpp::Node {
       summary.exceptions(std::ios::failbit | std::ios::badbit);
       summary.open(dir_ / "summary.csv");
       summary << "channel,written,queue_dropped\n";
-      const char *names[] = {"vehicle_state", "commands", "sensors", "events"};
+      const char *names[] = {"vehicle_state", "commands", "sensors", "events", "timing", "system"};
       for (int i=0; i<COUNT; ++i)
         summary << names[i] << ',' << written_[i] + (i == EVENT ? 2 : 0)
                 << ',' << dropped_[i] << '\n';
@@ -107,10 +135,11 @@ class Recorder : public rclcpp::Node {
 
   template<class T, class Format>
   void watch(const std::string &topic, Channel ch, Format format) {
+    auto &window = windows_[topic];
     subs_.push_back(create_subscription<T>(topic, rclcpp::SensorDataQoS().keep_last(20),
-      [this, topic, ch, format, state = std::make_shared<std::pair<int64_t,int64_t>>(-1,0)]
+      [this, topic, ch, format, &window]
       (std::shared_ptr<const T> msg) {
-        auto &[last, prev] = *state;
+        const auto last = window.last, prev = window.prev;
         const auto t = elapsed();
         const auto ros = now().nanoseconds();
         const auto &h = msg->header;
@@ -122,8 +151,7 @@ class Recorder : public rclcpp::Node {
             << (last < 0 ? -1 : t-last) << ',' << topic << ',' << csv(h.frame_id);
         format(row, *msg);
         push(ch, row.str());
-        last = t;
-        prev = stamp;
+        window.add(t, ros, stamp);
       }));
   }
 
@@ -148,6 +176,10 @@ public:
     files_[COMMAND].open(dir_ / "data/commands.csv");
     files_[CLOUD].open(dir_ / "data/sensors.csv");
     files_[EVENT].open(dir_ / "events.csv");
+    files_[TIMING].open(dir_ / "data/timing.csv");
+    files_[SYSTEM].open(dir_ / "data/system.csv");
+    files_[TIMING] << "elapsed_ns,topic,window_ns,count,hz,silence_ms,max_interval_ms,backwards,missing_stamp,offset_p50_ms,offset_p95_ms,offset_p99_ms\n";
+    files_[SYSTEM] << "elapsed_ns,window_ns,cpu_pct,recorder_cpu_pct,mem_available_kib,recorder_rss_kib,queue_size,queue_dropped_total\n";
     const char *prefix = "elapsed_ns,receive_ros_ns,source_ns,interval_ns,topic,frame_id,";
     files_[STATE] << prefix << "child_frame,x,y,z,qx,qy,qz,qw,vx,vy,vz,wx,wy,wz\n";
     files_[COMMAND] << prefix << "trajectory_id,x,y,z,vx,vy,vz,ax,ay,az,yaw,yaw_dot\n";
@@ -175,12 +207,16 @@ public:
         s << ',' << uint64_t(m.width)*m.height << ',' << m.data.size();
       });
     RCLCPP_INFO(get_logger(), "Recording to %s", dir_.c_str());
+    baseline_ = SystemSample();
+    window_start_ = elapsed();
+    timer_ = create_wall_timer(1s, [this]{ sample(); });
     writer_ = std::thread(&Recorder::write_loop, this);
   }
 
   ~Recorder() override { stop(); }
   void stop() {
     if (!writer_.joinable()) return;
+    sample();
     {
       std::lock_guard<std::mutex> lock(mutex_);
       stopping_ = true;
