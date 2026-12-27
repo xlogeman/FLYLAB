@@ -25,6 +25,16 @@ elapsed_ns 为节点启动后的单调时间，interval_ns 为同一订阅两次
 
 ## 时序和负载
 
+### 飞行摘要
+
+默认归档开启时，正常关闭后自动生成中文 summary.txt 和机器可读的 summary.json。原 summary.csv 继续记录写入行数和队列丢弃数。长会话可能在记录器退出后继续后台生成，出错可检查 summary.stderr。关闭归档或需要重算时，加载工作空间后指定含 CLOSED 标记的单次会话目录运行
+
+```bash
+ros2 run flylab_diagnostics summarize.py /root/flylab/flight_logs/YYYY-MM-DD/HHMMSS
+```
+
+重算只替换两份摘要。记录时长包括地面等待，速度按有效样本平均。航程累计 ENU 三维相邻点距离，排除源时间无效、回退、重复、接收或源间隔超过 0.5 秒的区间，仍可能受定位跳变影响。接收频率以总接收数除以窗口总时长，P95/P99 取所有有效原始样本的最近秩。跟踪统计排除 stale=1，未按 Offboard 时段过滤。CPU 统计排除不足半秒的窗口。飞控状态按话题保留首条及变化。碰撞数量是收到的报告数，未启用、离线或漏采时不能据此判断未碰撞。空指标以 — 或 null 表示。
+
 ### 实验归档
 
 默认 archive:=true。独立助手保存 session.json 和 configs/，不修改运行参数。project 默认 /root/flylab。settings:=auto 在 /mnt/c/Users/*/Documents/AirSim 下只有一个 settings.json 时复制，支持指定绝对路径或 settings:=off。快照可能含本机网络信息，分享前检查。

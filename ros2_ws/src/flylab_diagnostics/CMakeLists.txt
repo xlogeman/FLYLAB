@@ -10,5 +10,6 @@ target_compile_features(flight_recorder PRIVATE cxx_std_17)
 ament_target_dependencies(flight_recorder ${deps})
 install(TARGETS flight_recorder DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
-install(PROGRAMS scripts/collision_reader.py scripts/session_archive.py DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS scripts/collision_reader.py scripts/session_archive.py scripts/summarize.py
+        DESTINATION lib/${PROJECT_NAME})
 ament_package()

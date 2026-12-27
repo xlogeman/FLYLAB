@@ -1,5 +1,6 @@
 """Synthetic telemetry only. Remap all setpoints away from live endpoints."""
 import csv
+import json
 import os
 import signal
 import subprocess
@@ -80,6 +81,12 @@ with tempfile.TemporaryDirectory() as root:
     assert a['position_error_m'] == '5' and a['velocity_error_mps'] == '2'
     assert a['along_m'] == '3' and a['lateral_m'] == '4'
     assert a['cmd_elapsed_ns'] == rows('commands', 1)[0]['elapsed_ns']
+    report = json.loads((session/'summary.json').read_text())
+    assert report['tracking']['position_error_m']['rms'] == 5.
+    assert report['tracking']['fresh'] == report['tracking']['stale'] == 1
+    assert report['tracking']['abs_lateral_m']['max'] == 4.
+    assert len(report['px4_transitions']) == 2
+    assert any('failsafe=1' in w for w in report['warnings'])
     print('PASS: flight states, frames, setpoints, tracking errors and stale commands')
 node.destroy_node()
 rclpy.shutdown()

@@ -1,5 +1,6 @@
 """Launch a recorder against a loopback MessagePack-RPC fixture only."""
 import csv
+import json
 import os
 import signal
 import socket
@@ -48,6 +49,10 @@ with tempfile.TemporaryDirectory() as root, socket.socket() as server:
     assert [r['object_name'] for r in rows] == ['wall,"a"', 'pole'], rows
     assert rows[0]['impact_d'] == '-3' and rows[0]['sim_ns'] == '1000000000'
     assert rows[0]['latest_speed_mps'] == ''
+    report = json.loads((session/'summary.json').read_text())
+    assert [r['object'] for r in report['collisions']] == ['wall,"a"', 'pole']
+    assert report['collisions'][0]['latest_speed_mps'] is None
+    assert report['warnings']
     events = (session/'events.csv').read_text()
     assert events.count('COLLISION_RPC_CONNECTED') == 2 and 'COLLISION_RPC_OFFLINE' in events
     print('PASS: RPC, CSV, deduplication, reconnect, shutdown')

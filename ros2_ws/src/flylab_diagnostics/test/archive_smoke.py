@@ -45,6 +45,9 @@ with tempfile.TemporaryDirectory() as tmp:
     session = next(out.glob('*/*/CLOSED')).parent
     info = json.loads((session/'session.json').read_text())
     assert info['closed'] and info['start_ns'] < info['end_ns']
+    summary = json.loads((session/'summary.json').read_text())
+    assert summary['distance_m'] is None and summary['speed_mps']['mean'] is None
+    assert '未启用' in (session/'summary.txt').read_text()
     assert [Path(e['path']).name for e in info['ulogs']] == ['a.ulg','b.ulg']
     assert all(e['evidence']=='mtime_only' for e in info['ulogs'])
     with (logs/'old.ulg').open('ab'):

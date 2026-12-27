@@ -150,6 +150,17 @@ def run(session, project, settings, vehicle, age, collision, parent):
     save(session, meta)
     if stop.exists():
         stop.unlink()
+    if meta['closed']:
+        # The recorder limits helper shutdown time. Large sessions can finish independently.
+        with (session/'summary.stderr').open('w') as errors:
+            worker = subprocess.Popen([sys.executable, str(Path(__file__).with_name('summarize.py')),
+                                       str(session)], start_new_session=True,
+                                      stdout=subprocess.DEVNULL, stderr=errors)
+            try:
+                if worker.wait(timeout=1) != 0:
+                    print('Summary failed, see summary.stderr', file=sys.stderr)
+            except subprocess.TimeoutExpired:
+                print('Summary continuing in background', file=sys.stderr)
 
 
 if __name__ == '__main__':
