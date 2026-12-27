@@ -16,7 +16,7 @@ from rclpy.validate_topic_name import validate_topic_name
 CONFIGS = Path(__file__).parent.parent / 'configs'
 INHERIT = '<profile>'
 KEYS = ('collision', 'vehicle', 'host', 'port', 'root', 'archive', 'cloud_topics',
-        'algorithm_archive', 'project', 'settings', 'cmd_stale_ms', 'max_logs_mb',
+        'odom_topic', 'pos_cmd_topic', 'algorithm_archive', 'project', 'settings', 'cmd_stale_ms', 'max_logs_mb',
         'host_mount', 'host_free_mb', 'keep_days', 'raw_keep_days')
 RAW = dict(raw_mode='mode', raw_topics='topics')
 RAW.update({k: k for k in ('triggers', 'pre_event_sec', 'post_event_sec', 'queue_mb',
@@ -74,7 +74,19 @@ def resolve(profile, overrides):
             cfg['recorder'][RAW[key]] = value
         else:
             cfg[key] = value
-    validate_recorder(cfg['recorder'])
+    inputs = {}
+    for key in ('odom_topic', 'pos_cmd_topic'):
+        topic = cfg[key]
+        if not isinstance(topic, str) or not topic.strip():
+            raise ValueError(f'Invalid {key}')
+        validate_topic_name(topic)
+        inputs['@' + key] = topic
+    if cfg['odom_topic'] == cfg['pos_cmd_topic']:
+        raise ValueError('odom_topic and pos_cmd_topic must differ')
+    raw = cfg['recorder']
+    if isinstance(raw['topics'], list):
+        raw['topics'] = [inputs.get(t, t) if isinstance(t, str) else t for t in raw['topics']]
+    validate_recorder(raw)
     for key in ('max_logs_mb', 'host_free_mb', 'keep_days', 'raw_keep_days'):
         cfg[key] = int(str(cfg[key]))
         if not (1 if key == 'max_logs_mb' else 0) <= cfg[key] <= 2147483647:

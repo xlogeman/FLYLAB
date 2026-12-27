@@ -3,4 +3,4 @@ cloud_topics: [/airsim/lidar/points_raw, /cloud_registered]
 algorithm_archive: super
 recorder:
   mode: event
-  topics: [/airsim/lidar/points_raw, /cloud_registered, /airsim/odom, /planning/pos_cmd]
+  topics: [/airsim/lidar/points_raw, /cloud_registered, '@odom_topic', '@pos_cmd_topic']

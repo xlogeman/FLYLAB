@@ -1,3 +1,3 @@
 recorder:
   mode: continuous
-  topics: [/airsim/lidar/points_raw, /airsim/odom]
+  topics: [/airsim/lidar/points_raw, '@odom_topic']

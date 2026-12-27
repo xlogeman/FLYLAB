@@ -16,13 +16,19 @@ public:
 
   Recorder() : Node("flight_recorder") {
     auto root = declare_parameter<std::string>("root", defaults::root);
+    const auto odom = declare_parameter<std::string>("odom_topic", defaults::odom_topic);
+    const auto cmd = declare_parameter<std::string>("pos_cmd_topic", defaults::pos_cmd_topic);
+    const auto topics = get_node_topics_interface();
+    if (odom.empty() || cmd.empty() ||
+        topics->resolve_topic_name(odom) == topics->resolve_topic_name(cmd))
+      throw std::invalid_argument("odom_topic and pos_cmd_topic must be nonempty and distinct");
     storage_.start(root, declare_parameter<int>("max_logs_mb", defaults::max_logs_mb),
       declare_parameter<int>("min_free_mb", defaults::min_free_mb), declare_parameter<int>("host_free_mb", defaults::host_free_mb),
       declare_parameter<std::string>("host_mount", defaults::host_mount),
       declare_parameter<int>("keep_days", defaults::keep_days), declare_parameter<int>("raw_keep_days", defaults::raw_keep_days));
-    session_.open(root);
+    session_.open(root, odom, cmd);
     RCLCPP_INFO(get_logger(), "Recording to %s", session_.directory().c_str());
-    telemetry_.start();
+    telemetry_.start(odom, cmd);
     timer_ = create_wall_timer(1s, [this]{
       if (!storage_.check()) {
         RCLCPP_ERROR(get_logger(), "Storage guard stopped recording");

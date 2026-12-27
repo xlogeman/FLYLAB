@@ -96,7 +96,9 @@ class FlightSession {
 public:
   FlightSession(rclcpp::Node &node, CsvWriter &writer) : node_(node), writer_(writer) {}
 
-  void open(const std::string &root) {
+  void open(const std::string &root, const std::string &odom, const std::string &cmd) {
+    session_["odom_topic"] = odom;
+    session_["pos_cmd_topic"] = cmd;
     auto wall = std::time(nullptr);
     std::ostringstream path;
     path << std::put_time(std::localtime(&wall), "%Y-%m-%d/%H%M%S");

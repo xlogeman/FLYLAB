@@ -3,6 +3,8 @@ project: /root/flylab
 archive: true
 settings: auto
 vehicle: PX4
+odom_topic: /airsim/odom
+pos_cmd_topic: /planning/pos_cmd
 cmd_stale_ms: 200.0
 collision: false
 host: auto

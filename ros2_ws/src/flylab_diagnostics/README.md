@@ -34,7 +34,7 @@ ros2 launch flylab_diagnostics flight_recorder.launch.py
 后续只需加载 /root/flylab/scripts/env.sh 并执行最后一行。可追加 root:=/tmp/flight_logs 改目录。按 Ctrl+C 收尾。默认每次在 /root/flylab/flight_logs/YYYY-MM-DD/HHMMSS 创建新会话，同秒启动追加编号。
 
 - data/vehicle_state.csv 保存 /airsim/odom 的原始位姿和 twist，保留 frame_id 与 child_frame，未变换坐标。
-- data/commands.csv 保存 /planning/pos_cmd 的位置、速度、加速度、偏航、偏航率和消息原有轨迹编号。指令是否被 PX4 执行需要其他证据。
+- data/commands.csv 保存 pos_cmd_topic 的位置、速度、加速度、偏航、偏航率和消息原有轨迹编号。指令是否被 PX4 执行需要其他证据。
 - data/sensors.csv 保留原有表头，按启用的 PointCloud2 话题记录宽×高及字节数，包含无效点，不保存点内容。
 - events.csv 记录会话起止、各话题首次接收和源时间戳倒退。
 - summary.csv 记录写入行数和写队列溢出数。CLOSED 表示正常关闭，INCOMPLETE 表示尚未完成。
@@ -176,6 +176,20 @@ active 表示目录锁仍被占用，interrupted 表示清单停在 recording �
 
 ## 实验配置
 
+### 里程计与规划指令话题
+
+`odom_topic` 默认订阅 `/airsim/odom`（nav_msgs/msg/Odometry），`pos_cmd_topic` 默认订阅 `/planning/pos_cmd`（quadrotor_msgs/msg/PositionCommand）。可在 profile 顶层设置，也可用 launch 参数或直接运行节点时的 ROS 参数覆盖。两个话题必须不同。跟踪误差要求位置、速度和偏航使用一致的世界坐标约定，切换话题不会自动变换坐标系或转换消息类型。
+
+EGO-Planner 默认 drone_id 为 0，记录器可单独启动如下。
+
+```bash
+ros2 launch flylab_diagnostics flight_recorder.launch.py pos_cmd_topic:=/drone_0_planning/pos_cmd
+```
+
+在 YAML 的 recorder.topics 列表中，`'@odom_topic'` 和 `'@pos_cmd_topic'` 分别引用以上配置。super_debug 同步两者，lidar_record 同步里程计。显式传入 raw_topics 时以指定列表为准。会话身份和归档记录配置的话题名，额外使用 ROS 重映射时保留重映射前的配置名。规划指令允许间歇发布，不触发传感器静默告警。
+
+### 预设配置
+
 启动时按 configs/common.yaml、configs/profiles/<名称>.yaml、显式 launch 参数的顺序合并，同一字段以后者为准，话题列表整体替换。省略 profile 时选择 default。当前支持以下配置。
 
 | profile | 点云统计 | SUPER 配置快照 | 碰撞采集 | 原始录制 |
@@ -252,7 +266,7 @@ ulogs 按路径列出 SITL rootfs/log 下符合 ULog 文件头的候选。px4_fd
 - data/px4.csv 保存 /mavros/state 的连接、解锁、模式和系统状态，以及 /fmu/out/vehicle_status 的解锁状态、导航模式编号和 failsafe。events.csv 首次接收和状态改变时标记 PX4_STATE_CHANGE。uXRCE 无连接字段，不能把无消息理解为已上锁。
 - data/estimates.csv 分行保存 MAVROS 本地位姿和速度（ENU），以及 PX4 本地位置、速度、有效位和姿态（NED）。四元数按 x,y,z,w 排列。不同来源的原点可能不同。
 - data/setpoints.csv 保留 MAVROS setpoint_raw/local 和 target_local（有回传时）、/fmu/in/trajectory_setpoint。按 coordinate_frame、type_mask 和 NaN 识别生效分量。last_cmd_seq 是接收时最近的规划指令编号，连续相同表示期间未见新规划指令，不能证明跟踪器复用了缓存。输入话题也不能证明飞控已执行。
-- data/tracking.csv 从第一条 /planning/pos_cmd 开始，每条 /airsim/odom 对应一行，以最近收到的指令做零阶保持，按本项目 world ENU 比较。cmd_seq 对应 commands.csv 的本地序号。cmd_age_ms 按接收时间计算，超过节点参数 cmd_stale_ms（默认 200）标记 stale=1，仅作分析提示。未按飞行模式过滤，分析时应选择实际规划接管时段，排除陈旧指令。没有做延迟补偿或源时间插值。
+- data/tracking.csv 从第一条 pos_cmd_topic 指令开始，每条 odom_topic 消息 对应一行，以最近收到的指令做零阶保持，按本项目 world ENU 比较。cmd_seq 对应 commands.csv 的本地序号。cmd_age_ms 按接收时间计算，超过节点参数 cmd_stale_ms（默认 200）标记 stale=1，仅作分析提示。未按飞行模式过滤，分析时应选择实际规划接管时段，排除陈旧指令。没有做延迟补偿或源时间插值。
 - 误差为实际减期望。along_m 与 lateral_m 分别沿期望水平速度方向和左侧投影，水平速度不超过 0.001 m/s 时留空。vertical_error_m 向上为正，yaw_error_rad 包裹至 ±π。位置和速度总误差为三维模长。
 
 在 ros2_ws 目录运行 python3 src/flylab_diagnostics/test/flight_smoke.py 可在域 96 的测试话题上验证两条链路。

@@ -28,7 +28,7 @@ class FlightTelemetry {
   int64_t window_start_ = 0;
   SystemSample baseline_;
   std::vector<rclcpp::SubscriptionBase::SharedPtr> subs_;
-  std::string cloud_topics_;
+  std::string cloud_topics_, pos_cmd_topic_;
   bool failsafe_ = false;
   std::set<std::string> silent_;
 
@@ -179,11 +179,12 @@ public:
   FlightTelemetry(rclcpp::Node &node, FlightSession &session, CsvWriter &writer)
       : node_(node), session_(session), writer_(writer) {}
 
-  void start() {
+  void start(const std::string &odom_topic, const std::string &pos_cmd_topic) {
+    pos_cmd_topic_ = pos_cmd_topic;
     max_age_ms_ = node_.declare_parameter<double>("cmd_stale_ms", defaults::cmd_stale_ms);
     setup_flight_logs();
     setup_collision();
-    watch<Odom>("/airsim/odom", STATE, [this](auto &s, const Odom &m) {
+    watch<Odom>(odom_topic, STATE, [this](auto &s, const Odom &m) {
       const auto &v = m.twist.twist.linear;
       if (command_time_ >= 0)
         writer_.push(TRACKING, tracking_row(m, command_, odom_time_, command_time_,
@@ -197,7 +198,7 @@ public:
       xyz(s, m.twist.twist.linear);
       xyz(s, m.twist.twist.angular);
     });
-    watch<Cmd>("/planning/pos_cmd", COMMAND, [this](auto &s, const Cmd &m) {
+    watch<Cmd>(pos_cmd_topic_, COMMAND, [this](auto &s, const Cmd &m) {
       command_ = m;
       s << ',' << m.trajectory_id;
       xyz(s, m.position);
@@ -225,7 +226,7 @@ public:
     writer_.append_stats(row);
     writer_.push(SYSTEM, row.str());
     for (auto &[topic, window] : windows_) {
-      if (topic != "/planning/pos_cmd" && window.last >= 0 && t-window.last >= 1000000000LL &&
+      if (topic != pos_cmd_topic_ && window.last >= 0 && t-window.last >= 1000000000LL &&
           silent_.insert(topic).second)
         session_.emit(t, "SENSOR_TIMEOUT", topic, "sensor", "warning");
       writer_.push(TIMING, window.finish(t, dt, topic));

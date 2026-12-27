@@ -128,6 +128,9 @@ def run(session, project, settings, vehicle, age, collision, parent,
                      project=str(project), settings=settings, archive=True,
                      vehicle=vehicle, cmd_stale_ms=float(age), collision=collision == '1',
                      cloud_topics=meta['cloud_topics'], algorithm_archive=algorithm_archive)
+    for key in ('odom_topic', 'pos_cmd_topic'):
+        if key in meta:
+            effective[key] = meta[key]
     if 'FLYLAB_STORAGE_CONFIG' in os.environ:
         effective.update(json.loads(os.environ['FLYLAB_STORAGE_CONFIG']))
     if 'FLYLAB_RAW_CONFIG' in os.environ:
