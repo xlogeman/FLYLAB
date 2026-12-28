@@ -13,14 +13,14 @@
 
 #include <geometry_msgs/msg/quaternion.hpp>
 #include <rclcpp/rclcpp.hpp>
-#include "gcs_topics.hpp"
+#include <flylab_control/common/gcs_topics.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/string.hpp>
 
-#include "common/gimbal_follow.hpp"
-#include "cbf_offboard_client.hpp"
-#include "px4_offboard_client.hpp"
+#include <flylab_control/common/gimbal_follow.hpp>
+#include <flylab_control/safety/cbf_offboard_client.hpp>
+#include <flylab_control/offboard/px4_offboard_client.hpp>
 #include <sensor_msgs/msg/nav_sat_fix.hpp>
 
 namespace flylab_control

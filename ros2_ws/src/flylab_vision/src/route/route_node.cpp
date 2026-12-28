@@ -46,9 +46,9 @@
 #include <std_msgs/msg/string.hpp>
 
 #include "composite_cbf/CbfSafetyFilter.hpp"
-#include "cbf_offboard_client.hpp"
-#include "px4_offboard_client.hpp"
-#include "common/gcs_topics.hpp"
+#include <flylab_control/safety/cbf_offboard_client.hpp>
+#include <flylab_control/offboard/px4_offboard_client.hpp>
+#include <flylab_control/common/gcs_topics.hpp>
 
 namespace flylab_vision
 {
@@ -72,11 +72,11 @@ public:
   RouteNode()
   : Node("route_node")
   {
-    const auto cmd_topic = declare_parameter<std::string>("cmd_topic", topics::CMD_TOPIC);
+    const auto cmd_topic = declare_parameter<std::string>("cmd_topic", flylab_control::topics::CMD_TOPIC);
     const auto wp_topic =
-      declare_parameter<std::string>("waypoints_topic", topics::ROUTE_WAYPOINTS_TOPIC);
+      declare_parameter<std::string>("waypoints_topic", flylab_control::topics::ROUTE_WAYPOINTS_TOPIC);
     const auto status_topic =
-      declare_parameter<std::string>("status_topic", topics::ROUTE_STATUS_TOPIC);
+      declare_parameter<std::string>("status_topic", flylab_control::topics::ROUTE_STATUS_TOPIC);
     link_ = declare_parameter<std::string>("link", "mavros");
     kp_ = declare_parameter<double>("kp", 0.8);        // 位置 P 律增益 (1/s)
     v_xy_ = declare_parameter<double>("v_xy", 8.0);    // 平移速度上限 (m/s)
@@ -117,7 +117,7 @@ public:
     }
     client_ = std::make_unique<CbfOffboardClient>(
       *this, std::move(inner), ccfg,
-      topics::CBF_ENABLE_TOPIC, topics::CBF_OBSTACLE_TOPIC);
+      flylab_control::topics::CBF_ENABLE_TOPIC, flylab_control::topics::CBF_OBSTACLE_TOPIC);
     // 航线限速即作为 CBF 修正后指令的二次夹紧
     client_->setVelClamp(v_xy_, v_z_);
 

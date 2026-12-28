@@ -21,8 +21,8 @@
 #include <std_msgs/msg/int32.hpp>
 #include <std_msgs/msg/string.hpp>
 
-#include "marker/marker_observation.hpp"
-#include "gcs_topics.hpp"
+#include <flylab_control/marker/marker_observation.hpp>
+#include <flylab_control/common/gcs_topics.hpp>
 
 namespace flylab_control
 {

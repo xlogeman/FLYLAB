@@ -40,9 +40,9 @@
 #include <std_msgs/msg/string.hpp>
 
 #include "composite_cbf/CbfSafetyFilter.hpp"
-#include "cbf_offboard_client.hpp"
-#include "px4_offboard_client.hpp"
-#include "common/gcs_topics.hpp"
+#include <flylab_control/safety/cbf_offboard_client.hpp>
+#include <flylab_control/offboard/px4_offboard_client.hpp>
+#include <flylab_control/common/gcs_topics.hpp>
 
 namespace flylab_vision
 {
@@ -67,13 +67,13 @@ public:
   TeleopNode()
   : Node("teleop_node")
   {
-    const auto cmd_topic = declare_parameter<std::string>("cmd_topic", topics::CMD_TOPIC);
+    const auto cmd_topic = declare_parameter<std::string>("cmd_topic", flylab_control::topics::CMD_TOPIC);
     const auto twist_topic =
-      declare_parameter<std::string>("teleop_cmd_topic", topics::TELEOP_CMD_TOPIC);
+      declare_parameter<std::string>("teleop_cmd_topic", flylab_control::topics::TELEOP_CMD_TOPIC);
     const auto status_topic =
-      declare_parameter<std::string>("status_topic", topics::TELEOP_STATUS_TOPIC);
+      declare_parameter<std::string>("status_topic", flylab_control::topics::TELEOP_STATUS_TOPIC);
     const auto v_limit_topic =
-      declare_parameter<std::string>("v_limit_topic", topics::TELEOP_V_LIMIT_TOPIC);
+      declare_parameter<std::string>("v_limit_topic", flylab_control::topics::TELEOP_V_LIMIT_TOPIC);
     link_ = declare_parameter<std::string>("link", "mavros");
     v_xy_ = declare_parameter<double>("v_xy", 10.0);                  // 平移速度上限 (m/s)
     v_z_ = declare_parameter<double>("v_z", 2.0);                     // 升降速度上限 (m/s)
@@ -114,7 +114,7 @@ public:
     }
     client_ = std::make_unique<CbfOffboardClient>(
       *this, std::move(inner), ccfg,
-      topics::CBF_ENABLE_TOPIC, topics::CBF_OBSTACLE_TOPIC);
+      flylab_control::topics::CBF_ENABLE_TOPIC, flylab_control::topics::CBF_OBSTACLE_TOPIC);
     // 初始限速即作为 CBF 修正后指令的二次夹紧 (地面站滑杆值后续覆盖)
     client_->setVelClamp(v_xy_, v_z_);
 

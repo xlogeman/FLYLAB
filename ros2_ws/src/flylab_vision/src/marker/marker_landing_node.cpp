@@ -70,17 +70,17 @@
 
 #include "marker/aruco_detector.hpp"
 #include "marker/fractal_detector.hpp"
-#include "marker/landing_control_law.hpp"
-#include "marker/landing_detector.hpp"
-#include "marker/landing_math.hpp"
-#include "marker/marker_link.hpp"
-#include "marker/target_selector.hpp"
-#include "marker/yaw_aligner.hpp"
+#include <flylab_control/marker/landing_control_law.hpp>
+#include <flylab_control/marker/landing_detector.hpp>
+#include <flylab_control/marker/landing_math.hpp>
+#include <flylab_control/marker/marker_link.hpp>
+#include <flylab_control/marker/target_selector.hpp>
+#include <flylab_control/marker/yaw_aligner.hpp>
 #include "common/image_utils.hpp"
-#include "common/gcs_topics.hpp"
-#include "common/gimbal_follow.hpp"
-#include "cbf_offboard_client.hpp"
-#include "px4_offboard_client.hpp"
+#include <flylab_control/common/gcs_topics.hpp>
+#include <flylab_control/common/gimbal_follow.hpp>
+#include <flylab_control/safety/cbf_offboard_client.hpp>
+#include <flylab_control/offboard/px4_offboard_client.hpp>
 
 namespace flylab_vision
 {
@@ -181,12 +181,12 @@ public:
   {
     // ---------- 参数: 话题 ----------
     const auto image_topic = declare_parameter<std::string>(
-      "image_topic", topics::DISPLAY_IMAGE_TOPIC);
-    const auto cmd_topic = declare_parameter<std::string>("cmd_topic", topics::CMD_TOPIC);
+      "image_topic", flylab_control::topics::DISPLAY_IMAGE_TOPIC);
+    const auto cmd_topic = declare_parameter<std::string>("cmd_topic", flylab_control::topics::CMD_TOPIC);
     const auto anno_topic =
-      declare_parameter<std::string>("annotation_topic", topics::ANNOTATION_TOPIC);
+      declare_parameter<std::string>("annotation_topic", flylab_control::topics::ANNOTATION_TOPIC);
     const auto status_topic =
-      declare_parameter<std::string>("status_topic", topics::LANDING_STATUS_TOPIC);
+      declare_parameter<std::string>("status_topic", flylab_control::topics::LANDING_STATUS_TOPIC);
     const auto dict_name = declare_parameter<std::string>("dict_name", "DICT_4X4_1000");
     const auto marker_length = declare_parameter<double>("marker_length", 0.2);
     const auto fov_deg = declare_parameter<double>("fov_deg", 60.0);
@@ -211,7 +211,7 @@ public:
     // 云台姿态话题 (相机 NED 体约定: x 视轴 y 图右 z 图下, 相对机体 FRD)。
     // 水平控制用它把图像误差旋到机体系; 无数据/断流则悬停等待。
     const auto gimbal_topic =
-      declare_parameter<std::string>("gimbal_topic", topics::GIMBAL_STATE_TOPIC);
+      declare_parameter<std::string>("gimbal_topic", flylab_control::topics::GIMBAL_STATE_TOPIC);
     gimbal_timeout_sec_ = declare_parameter<double>("gimbal_timeout_sec", 0.5);
 
     // ---------- 参数: 状态机层 (伺服参数装配进控制律) ----------
@@ -259,12 +259,12 @@ public:
       declare_parameter<double>("yaw_gate_width", 15.0);  // 航向门控斜坡宽度 (度):
                                                           // 云台/跟随偏差超出 yaw_tol 后下降线性衰减到 0
     const auto yaw_offset_topic = declare_parameter<std::string>(
-      "yaw_offset_topic", topics::LANDING_YAW_OFFSET_TOPIC);
+      "yaw_offset_topic", flylab_control::topics::LANDING_YAW_OFFSET_TOPIC);
 
     // 算法云台通道 (地面站软云台): 朝向对齐经 [yaw_rate, pitch_rate] (°/s)
     // 速率指令驱动, 复用摇杆速率通道与限位; 正偏航 = 视线方位右转
     const auto gimbal_cmd_topic = declare_parameter<std::string>(
-      "gimbal_cmd_topic", topics::GIMBAL_CMD_TOPIC);
+      "gimbal_cmd_topic", flylab_control::topics::GIMBAL_CMD_TOPIC);
 
     // 机头跟随云台 (offboard 单写者原则: 偏航指令由本节点注入, 地面站只做
     // 相机侧反卷与误差广播): 对齐中请求 /flylab/gimbal_follow 开反卷
@@ -277,9 +277,9 @@ public:
       declare_parameter<double>("follow_rate_max_deg", 30.0);
     follow_fresh_sec_ = declare_parameter<double>("follow_fresh_sec", 1.5);
     const auto follow_req_topic = declare_parameter<std::string>(
-      "follow_req_topic", topics::GIMBAL_FOLLOW_REQ_TOPIC);
+      "follow_req_topic", flylab_control::topics::GIMBAL_FOLLOW_REQ_TOPIC);
     const auto follow_err_topic = declare_parameter<std::string>(
-      "follow_err_topic", topics::GIMBAL_YAW_ERR_TOPIC);
+      "follow_err_topic", flylab_control::topics::GIMBAL_YAW_ERR_TOPIC);
 
     // ---------- 降落伺服控制律 (逻辑拆分, 参数在此装配) ----------
     // 两模式输出同一组量 (landing_control_law.hpp), 触发条件/门控合成/面板
@@ -478,7 +478,7 @@ public:
     // 据此让位 —— 跟踪码恰为画面最大码时不再叠画洋红 MAX, 由本节点橙色
     // TRACK 独占该码的可视化; 广播停发后检测节点超时自行恢复 MAX
     const auto tracked_id_topic = declare_parameter<std::string>(
-      "tracked_id_topic", topics::LANDING_TRACKED_ID_TOPIC);
+      "tracked_id_topic", flylab_control::topics::LANDING_TRACKED_ID_TOPIC);
     tracked_id_pub_ = create_publisher<std_msgs::msg::Int32>(
       tracked_id_topic, 10);
 
@@ -504,7 +504,7 @@ public:
     // ---------- 右栏"算法输出"面板数据 ----------
     // 降落状态结构化摘要 (10Hz 限频), 地面站右栏面板显示
     const auto info_topic =
-      declare_parameter<std::string>("info_topic", topics::ALGO_INFO_TOPIC);
+      declare_parameter<std::string>("info_topic", flylab_control::topics::ALGO_INFO_TOPIC);
     info_pub_ = create_publisher<std_msgs::msg::String>(info_topic, 10);
 
     // ---------- 控制主循环 (固定频率, 不随图像帧率波动) ----------

@@ -40,8 +40,8 @@
 #include <std_msgs/msg/bool.hpp>
 
 #include "composite_cbf/CbfSafetyFilter.hpp"
-#include "cbf_topics.hpp"
-#include "px4_offboard_client_base.hpp"
+#include <flylab_control/safety/cbf_topics.hpp>
+#include <flylab_control/offboard/px4_offboard_client_base.hpp>
 
 namespace flylab_control
 {

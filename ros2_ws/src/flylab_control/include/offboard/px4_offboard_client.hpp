@@ -33,8 +33,8 @@
 ///
 /// 注意: 不要与避障 tracker_uxrce/tracker_mavros 同时运行 (会争抢 setpoint 流)。
 
-#include "px4_offboard_client_base.hpp"
-#include "px4_offboard_client_mavros.hpp"
-#include "px4_offboard_client_uxrce.hpp"
+#include <flylab_control/offboard/px4_offboard_client_base.hpp>
+#include <flylab_control/offboard/px4_offboard_client_mavros.hpp>
+#include <flylab_control/offboard/px4_offboard_client_uxrce.hpp>
 
 #endif  // PX4_OFFBOARD_CLIENT_HPP_

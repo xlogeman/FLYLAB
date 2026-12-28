@@ -12,7 +12,7 @@
 
 #include <opencv2/core.hpp>
 #include <rclcpp/rclcpp.hpp>
-#include "gcs_topics.hpp"
+#include <flylab_control/common/gcs_topics.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
 

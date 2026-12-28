@@ -29,8 +29,17 @@ find_package(composite_cbf REQUIRED)
 # - 编译源仅 src/ 下的大体量实现 (track_takeover 反控接管层), 头文件
 #   只留声明 —— 跨包复用时不再让每个 TU 重编 900 行内联实现
 add_library(flylab_control STATIC src/track/track_takeover.cpp)
+# Keep the same package-qualified includes in the build and install trees.
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/include")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -E create_symlink "${CMAKE_CURRENT_SOURCE_DIR}/include"
+          "${CMAKE_CURRENT_BINARY_DIR}/include/${PROJECT_NAME}"
+  RESULT_VARIABLE link_result)
+if(NOT link_result EQUAL 0)
+  message(FATAL_ERROR "Could not create the flylab_control build include link")
+endif()
 target_include_directories(flylab_control PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
   $<INSTALL_INTERFACE:include>
   ${EIGEN3_INCLUDE_DIR})
 target_link_libraries(flylab_control PUBLIC
@@ -42,7 +51,7 @@ ament_target_dependencies(
 install(TARGETS flylab_control EXPORT export_flylab_control
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib)
-install(DIRECTORY include/ DESTINATION include)
+install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
 
 ament_export_targets(export_flylab_control HAS_LIBRARY_TARGET)
 ament_export_dependencies(

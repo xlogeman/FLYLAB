@@ -36,7 +36,7 @@
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <quadrotor_msgs/msg/position_command.hpp>
 
-#include "px4_offboard_client.hpp"
+#include <flylab_control/offboard/px4_offboard_client.hpp>
 
 namespace flylab_control
 {

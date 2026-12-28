@@ -26,9 +26,9 @@
 #include <std_msgs/msg/string.hpp>
 
 #include "common/display_vision_node.hpp"
-#include "common/gcs_topics.hpp"
+#include <flylab_control/common/gcs_topics.hpp>
 #include "marker/fractal_detector.hpp"
-#include "marker/marker_link.hpp"
+#include <flylab_control/marker/marker_link.hpp>
 
 namespace flylab_vision
 {
@@ -54,7 +54,7 @@ public:
     const auto fov_deg = declare_parameter<double>("fov_deg", 60.0);
     const auto calib_path = declare_parameter<std::string>("calib", "");
     const auto info_topic =
-      declare_parameter<std::string>("info_topic", topics::ALGO_INFO_TOPIC);
+      declare_parameter<std::string>("info_topic", flylab_control::topics::ALGO_INFO_TOPIC);
 
     // ---------- 模型 (启动即加载, 失败抛异常直接终止暴露配置问题) ----------
     FractalDetectorConfig cfg;

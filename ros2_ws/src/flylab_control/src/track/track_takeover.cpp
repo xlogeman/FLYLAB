@@ -1,16 +1,16 @@
 // Copyright 2026 flylab
 /// TrackTakeover 方法实现 (声明与制导律设计注释见 track/track_takeover.hpp)。
-#include "track/track_takeover.hpp"
+#include <flylab_control/track/track_takeover.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <utility>
 
-#include "cbf_offboard_client.hpp"
-#include "common/gimbal_follow.hpp"
-#include "px4_offboard_client.hpp"
-#include "track/guidance_math.hpp"
+#include <flylab_control/safety/cbf_offboard_client.hpp>
+#include <flylab_control/common/gimbal_follow.hpp>
+#include <flylab_control/offboard/px4_offboard_client.hpp>
+#include <flylab_control/track/guidance_math.hpp>
 
 namespace flylab_control
 {

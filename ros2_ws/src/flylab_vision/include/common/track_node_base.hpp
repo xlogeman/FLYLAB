@@ -12,9 +12,9 @@
 #include <opencv2/core.hpp>
 
 #include "common/display_vision_node.hpp"
-#include "common/gcs_topics.hpp"
-#include "track/gimbal_servo.hpp"
-#include "track/track_takeover.hpp"
+#include <flylab_control/common/gcs_topics.hpp>
+#include <flylab_control/track/gimbal_servo.hpp>
+#include <flylab_control/track/track_takeover.hpp>
 
 namespace flylab_vision
 {
@@ -26,14 +26,14 @@ using flylab_control::TrackTakeover;
 /// 单目标追踪展示节点公共层 —— yolo_track_node / ortrack_node 的共用脚手架。
 ///
 /// 在 DisplayVisionNode (图像输入/启停/标注) 之上, 封装两条追踪链路完全
-/// 一致的地面站接口 (话题名可用参数覆盖, 契约见 common/gcs_topics.hpp):
-///   1. ROI 框选: topics::TRACK_ROI_TOPIC (latched) 收 {"roi":[x,y,w,h]} /
+/// 一致的地面站接口 (话题名可用参数覆盖, 契约见 flylab_control/common/gcs_topics.hpp):
+///   1. ROI 框选: flylab_control::topics::TRACK_ROI_TOPIC (latched) 收 {"roi":[x,y,w,h]} /
 ///      {"reset":true}; 松开框选即请求锁定, begin 落到帧上下文处理
 ///      (锁定需要当前帧), 追踪中重新框选即换目标
-///   2. 指令: topics::CMD_TOPIC 收 track_begin / track_takeover_start[模式] /
+///   2. 指令: flylab_control::topics::CMD_TOPIC 收 track_begin / track_takeover_start[模式] /
 ///      track_takeover_stop; 反控同时驱动云台伺服 (GimbalServo) 与
 ///      接管层 (TrackTakeover), 停止反控两者一并复位
-///   3. 面板数据: {"src":"track", ...} 发 topics::ALGO_INFO_TOPIC, ~30Hz
+///   3. 面板数据: {"src":"track", ...} 发 flylab_control::topics::ALGO_INFO_TOPIC, ~30Hz
 ///      限频 (对齐地面站 33ms 轮询, 值不变时面板端自动去重); state/宽高/
 ///      跟随/俯角/距离公共字段在此组装, cls/conf/sim 等差异字段由子类
 ///      append_info_fields 注入 (基类在 "state", 与 ,"w" 之间留空位)
@@ -55,11 +55,11 @@ public:
   : DisplayVisionNode(node_name, hooks)
   {
     const auto roi_topic =
-      declare_parameter<std::string>("roi_topic", topics::TRACK_ROI_TOPIC);
+      declare_parameter<std::string>("roi_topic", flylab_control::topics::TRACK_ROI_TOPIC);
     const auto ctl_topic =
-      declare_parameter<std::string>("ctl_topic", topics::CMD_TOPIC);
+      declare_parameter<std::string>("ctl_topic", flylab_control::topics::CMD_TOPIC);
     const auto info_topic =
-      declare_parameter<std::string>("info_topic", topics::ALGO_INFO_TOPIC);
+      declare_parameter<std::string>("info_topic", flylab_control::topics::ALGO_INFO_TOPIC);
 
     // ---------- 通信 (基类之外: ROI 框选 / 开始取消指令 / 面板数据) ----------
     // latched: 地面站先框选后启动节点也能拿到当前框选区域

@@ -15,7 +15,7 @@
 #include <std_msgs/msg/string.hpp>
 
 #include "common/image_utils.hpp"
-#include "common/gcs_topics.hpp"
+#include <flylab_control/common/gcs_topics.hpp>
 
 namespace flylab_vision
 {
@@ -58,11 +58,11 @@ public:
   {
     // ---------- 通用参数 ----------
     image_topic_ = declare_parameter<std::string>(
-      "image_topic", topics::DISPLAY_IMAGE_TOPIC);
+      "image_topic", flylab_control::topics::DISPLAY_IMAGE_TOPIC);
     const auto cmd_topic =
-      declare_parameter<std::string>("cmd_topic", topics::CMD_TOPIC);
+      declare_parameter<std::string>("cmd_topic", flylab_control::topics::CMD_TOPIC);
     const auto anno_topic =
-      declare_parameter<std::string>("annotation_topic", topics::ANNOTATION_TOPIC);
+      declare_parameter<std::string>("annotation_topic", flylab_control::topics::ANNOTATION_TOPIC);
 
     // ---------- 通信 ----------
     // base64 大图标注体积大 (几十 KB), 队列限深防积压旧标注

@@ -7,8 +7,8 @@
 
 #include <rclcpp/rclcpp.hpp>
 
-#include "px4_offboard_client.hpp"
-#include "trajectory_tracker.hpp"
+#include <flylab_control/offboard/px4_offboard_client.hpp>
+#include <flylab_control/trajectory/trajectory_tracker.hpp>
 
 int main(int argc, char * argv[])
 {

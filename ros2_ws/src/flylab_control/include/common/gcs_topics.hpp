@@ -11,7 +11,7 @@
 /// (例外: CBF 话题字面量在 flylab_control 的 cbf_topics.hpp ——
 /// 执行层与视觉节点共用的单一来源, 此处仅别名引用)
 
-#include "cbf_topics.hpp"
+#include <flylab_control/safety/cbf_topics.hpp>
 
 namespace flylab_control
 {

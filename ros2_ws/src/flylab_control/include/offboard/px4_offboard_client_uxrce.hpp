@@ -22,7 +22,7 @@
 #include <px4_msgs/msg/vehicle_local_position.hpp>
 #include <px4_msgs/msg/vehicle_status.hpp>
 
-#include "px4_offboard_client_base.hpp"
+#include <flylab_control/offboard/px4_offboard_client_base.hpp>
 
 namespace flylab_control
 {

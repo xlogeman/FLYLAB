@@ -21,7 +21,7 @@
 #include <mavros_msgs/msg/state.hpp>
 #include <mavros_msgs/srv/set_mode.hpp>
 
-#include "px4_offboard_client_base.hpp"
+#include <flylab_control/offboard/px4_offboard_client_base.hpp>
 
 namespace flylab_control
 {

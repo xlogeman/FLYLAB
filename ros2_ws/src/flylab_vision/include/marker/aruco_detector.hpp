@@ -8,7 +8,7 @@
 #include <opencv2/aruco.hpp>
 #include <opencv2/core.hpp>
 
-#include "marker/marker_observation.hpp"
+#include <flylab_control/marker/marker_observation.hpp>
 
 namespace flylab_vision
 {
