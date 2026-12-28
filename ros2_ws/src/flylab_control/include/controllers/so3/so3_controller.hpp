@@ -6,15 +6,14 @@
 
 namespace flylab_control
 {
-/// Translational PD outer loop with acceleration feedforward and geometric
-/// attitude construction. The flight controller retains the attitude inner loop.
+/// 位置外环: PD + 加速度前馈, 几何法构造期望姿态; 姿态内环仍由飞控承担。
 class So3Controller
 {
 public:
-  /// Throws std::invalid_argument for invalid configuration.
+  /// 配置非法时抛 std::invalid_argument
   explicit So3Controller(const So3Config & config);
 
-  /// No command for invalid inputs or non-positive required vertical thrust.
+  /// 输入非法或所需垂直推力非正时返回 nullopt (不输出指令)
   [[nodiscard]] std::optional<So3Output> compute(
     const So3State & state, const So3Reference & reference) const;
 

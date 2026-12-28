@@ -116,6 +116,8 @@ Px4OffboardClientMavros::AttitudeNED Px4OffboardClientMavros::attitudeNED() cons
     return a;
   }
   const auto & q = current_pose_.pose.orientation;
+  // ENU/FLU pose -> NED/FRD 姿态: q_NED_FRD = q_NED_ENU · q_ENU_FLU · q_FLU_FRD
+  // 展开式 (√1/2 = 1/√2), 与 uXRCE 后端 vehicle_attitude 取共轭同语义
   const double s = 0.7071067811865476;   // √1/2
   a.w = -s * (q.w + q.z);
   a.x =  s * (q.x + q.y);
@@ -145,6 +147,8 @@ void Px4OffboardClientMavros::sendVelocityFRD(double fwd, double right, double d
   const double bz = -down;        // FRD z 下 = FLU -z
   const double yaw = currentYaw();
   const double c = std::cos(yaw), s = std::sin(yaw);
+  // FRD→FLU 符号翻转后按 ENU yaw 旋到世界系; setpoint_raw 插件再做
+  // ENU→NED 转换 (uXRCE 链路无此自动转换, 需手动换算)
 
   mavros_msgs::msg::PositionTarget sp;
   sp.header.stamp = node_.now();
@@ -215,6 +219,7 @@ void Px4OffboardClientMavros::sendHover()
 
 void Px4OffboardClientMavros::sendPlannerSetpointENU(const PlannerSetpointENU & s)
 {
+  // ENU 原样透传: setpoint_raw 插件负责 ENU→NED (uXRCE 后端需手动 x/y 互换)
   mavros_msgs::msg::PositionTarget sp;
   sp.header.stamp = node_.now();
   sp.coordinate_frame = mavros_msgs::msg::PositionTarget::FRAME_LOCAL_NED;

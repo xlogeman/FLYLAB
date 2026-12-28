@@ -8,6 +8,8 @@ Px4OffboardClientUxrce::Px4OffboardClientUxrce(rclcpp::Node & node)
 : node_(node)
 {
   rclcpp::QoS fmu_qos(rclcpp::KeepLast(1));
+  // 与 PX4 发布端 QoS 对齐: best_effort 抗高频遥测背压, transient_local
+  // 后接入即补最近一帧 (status/position 冷启动即有值)
   fmu_qos.best_effort().transient_local();
 
   offboard_control_mode_pub_ = node_.create_publisher<px4_msgs::msg::OffboardControlMode>(
@@ -148,6 +150,8 @@ double Px4OffboardClientUxrce::controlHeadingNED() const
 void Px4OffboardClientUxrce::sendVelocityFRD(double fwd, double right, double down)
 {
   heartbeatVelocity();
+  // FRD→NED 手动换算 (uXRCE 无 mavros 的自动 ENU/NED 转换): 按 EKF heading
+  // 旋转; 位置/加速度置 NaN 走纯速度控制, yaw 锁当前机头
   const float heading = position_.heading_good_for_control ? position_.heading : 0.0f;
   const float c = std::cos(heading), s = std::sin(heading);
   px4_msgs::msg::TrajectorySetpoint sp;

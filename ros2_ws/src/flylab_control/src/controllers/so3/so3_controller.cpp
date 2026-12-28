@@ -24,7 +24,7 @@ std::optional<So3Output> So3Controller::compute(
   const So3State & state, const So3Reference & ref) const
 {
   const auto & c = config_;
-  // Work in specific force (N/kg). The hover calibration absorbs vehicle mass.
+  // 按比力 (N/kg) 计算, 悬停油门标定吸收了整机质量
   Eigen::Vector3d force = ref.acceleration +
     c.kp.cwiseProduct(ref.position - state.position) +
     c.kv.cwiseProduct(ref.velocity - state.velocity);
@@ -34,8 +34,8 @@ std::optional<So3Output> So3Controller::compute(
     return std::nullopt;
   }
 
-  // Match YOPO's scaling of all non-gravity acceleration components.
-  // At the cone boundary: s * horizontal = (g + s * az) * tan(max_tilt).
+  // 与 YOPO 相同的非重力加速度缩放 (锥约束保持水平/垂直配比):
+  // 锥边界处 s·水平 = (g + s·az)·tan(max_tilt)
   const double horizontal = std::hypot(force.x(), force.y());
   const double slope = std::tan(c.max_tilt_rad);
   const double limit = force.z() * slope;

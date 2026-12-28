@@ -40,7 +40,7 @@ public:
     float z = 0.0f;
   };
 
-  // Freshness of the transport's own attitude subscription (steady wall clock).
+  // 姿态数据新鲜度: 链路自持姿态订阅最近一次收到的时刻 (steady 墙钟)
   bool attitudeFresh() const
   {
     return std::chrono::steady_clock::now() - attitude_rx_ < std::chrono::milliseconds(500);
