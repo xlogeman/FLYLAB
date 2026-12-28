@@ -75,16 +75,7 @@ public:
   /// 姿态四元数自算 —— 两处航向来源不一致时旋转不闭合, 指令方向会偏转
   /// 二者之差 (EKF 航向未就绪时典型偏差即整机朝向, 表现为起步绕弯)。
   /// 默认实现从姿态四元数解出; uXRCE 实现覆盖为与内部一致的 heading。
-  virtual double controlHeadingNED() const
-  {
-    const auto a = attitudeNED();
-    if (!a.valid) {
-      return 0.0;
-    }
-    return std::atan2(
-      2.0 * (a.w * a.z + a.x * a.y),
-      1.0 - 2.0 * (a.y * a.y + a.z * a.z));
-  }
+  virtual double controlHeadingNED() const;
 
   // ---------------- offboard 接管状态机 ----------------
   virtual void takeoverReset(const rclcpp::Time & now) = 0;

@@ -18,7 +18,7 @@ find_package(Eigen3 REQUIRED)
 find_package(OpenCV REQUIRED)
 find_package(composite_cbf REQUIRED)
 
-# PX4 控制执行层 (头文件组件为主 + 少量编译源)
+# PX4 控制执行层
 # - offboard 执行抽象 (MAVROS / uXRCE-DDS 双链路), 供 flylab_vision
 #   (teleop / 视觉降落 / 追踪接管) 等控制飞机的节点复用;
 #   CBF 安全滤波装饰器 (cbf_offboard_client.hpp) 经 composite_cbf::cbf_filter
@@ -26,9 +26,13 @@ find_package(composite_cbf REQUIRED)
 # - 控制原语 (track/ marker/ common/) 与规划轨迹跟踪组件
 #   (trajectory_tracker.hpp), 从 flylab_vision / flylab_flight 迁入,
 #   不依赖任何视觉检测实现, 视觉侧经 gcs_topics.hpp 契约头对接
-# - 编译源仅 src/ 下的大体量实现 (track_takeover 反控接管层), 头文件
-#   只留声明 —— 跨包复用时不再让每个 TU 重编 900 行内联实现
-add_library(flylab_control STATIC src/track/track_takeover.cpp)
+add_library(flylab_control STATIC
+  src/offboard/px4_offboard_client_base.cpp
+  src/offboard/px4_offboard_client_mavros.cpp
+  src/offboard/px4_offboard_client_uxrce.cpp
+  src/safety/cbf_offboard_client.cpp
+  src/trajectory/trajectory_tracker.cpp
+  src/track/track_takeover.cpp)
 # Keep the same package-qualified includes in the build and install trees.
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/include")
 execute_process(
