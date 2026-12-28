@@ -42,17 +42,20 @@ execute_process(
 if(NOT link_result EQUAL 0)
   message(FATAL_ERROR "Could not create the flylab_control build include link")
 endif()
-target_include_directories(flylab_control PUBLIC
+# Standalone numerical component. No ROS, PX4 or transport dependencies.
+add_library(flylab_control_math STATIC src/controllers/so3/so3_controller.cpp)
+target_compile_features(flylab_control_math PUBLIC cxx_std_17)
+target_include_directories(flylab_control_math PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
-  $<INSTALL_INTERFACE:include>
-  ${EIGEN3_INCLUDE_DIR})
+  $<INSTALL_INTERFACE:include>)
+target_link_libraries(flylab_control_math PUBLIC Eigen3::Eigen)
 target_link_libraries(flylab_control PUBLIC
-  composite_cbf::cbf_filter ${OpenCV_LIBS})
+  flylab_control_math composite_cbf::cbf_filter ${OpenCV_LIBS})
 ament_target_dependencies(
   flylab_control PUBLIC
   rclcpp px4_msgs geometry_msgs mavros_msgs sensor_msgs std_msgs quadrotor_msgs OpenCV)
 
-install(TARGETS flylab_control EXPORT export_flylab_control
+install(TARGETS flylab_control flylab_control_math EXPORT export_flylab_control
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib)
 install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
@@ -60,10 +63,12 @@ install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
 ament_export_targets(export_flylab_control HAS_LIBRARY_TARGET)
 ament_export_dependencies(
   rclcpp px4_msgs geometry_msgs mavros_msgs sensor_msgs std_msgs
-  quadrotor_msgs OpenCV composite_cbf)
+  quadrotor_msgs OpenCV composite_cbf Eigen3)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_so3_controller test/test_so3_controller.cpp)
+  target_link_libraries(test_so3_controller flylab_control_math)
   ament_add_gtest(test_attitude_thrust test/test_attitude_thrust.cpp)
   target_link_libraries(test_attitude_thrust flylab_control)
 endif()
