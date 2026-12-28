@@ -12,6 +12,8 @@ Px4OffboardClientUxrce::Px4OffboardClientUxrce(rclcpp::Node & node)
 
   offboard_control_mode_pub_ = node_.create_publisher<px4_msgs::msg::OffboardControlMode>(
     "/fmu/in/offboard_control_mode", fmu_qos);
+  attitude_pub_ = node_.create_publisher<px4_msgs::msg::VehicleAttitudeSetpoint>(
+    "/fmu/in/vehicle_attitude_setpoint", fmu_qos);
   trajectory_setpoint_pub_ = node_.create_publisher<px4_msgs::msg::TrajectorySetpoint>(
     "/fmu/in/trajectory_setpoint", fmu_qos);
   vehicle_command_pub_ = node_.create_publisher<px4_msgs::msg::VehicleCommand>(
@@ -175,6 +177,24 @@ void Px4OffboardClientUxrce::sendVelocityFRDYawRate(
   sp.yawspeed = static_cast<float>(yaw_rate);
   sp.timestamp = timestamp_now();
   trajectory_setpoint_pub_->publish(sp);
+}
+
+bool Px4OffboardClientUxrce::publishAttitudeThrust(const AttitudeThrustENU & t)
+{
+  px4_msgs::msg::OffboardControlMode mode{};
+  mode.timestamp = timestamp_now();
+  mode.attitude = true;
+
+  px4_msgs::msg::VehicleAttitudeSetpoint msg{};
+  msg.timestamp = mode.timestamp;
+  // q_NED_FRD = q_NED_ENU * q_ENU_FLU * q_FLU_FRD，按 PX4 的 wxyz 顺序。
+  constexpr double s = 0.7071067811865475244;
+  msg.q_d = {static_cast<float>(s * (t.w + t.z)), static_cast<float>(s * (t.x + t.y)),
+    static_cast<float>(s * (t.x - t.y)), static_cast<float>(s * (t.w - t.z))};
+  msg.thrust_body[2] = -static_cast<float>(t.thrust);
+  offboard_control_mode_pub_->publish(mode);
+  attitude_pub_->publish(msg);
+  return true;
 }
 
 void Px4OffboardClientUxrce::plannerHeartbeat()

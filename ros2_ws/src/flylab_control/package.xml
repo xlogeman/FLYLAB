@@ -3,7 +3,7 @@
 <package format="3">
   <name>flylab_control</name>
   <version>0.1.0</version>
-  <description>PX4 控制执行层公共抽象 (MAVROS / uXRCE-DDS 双链路 + CBF 安全滤波) 与控制原语 (降落/追踪/云台), header-only</description>
+  <description>PX4 控制执行层公共抽象 (MAVROS / uXRCE-DDS 双链路 + CBF 安全滤波) 与控制原语 (降落/追踪/云台)</description>
   <maintainer email="flylab@todo.todo">flylab</maintainer>
   <license>MIT</license>
 
@@ -19,6 +19,8 @@
   <depend>eigen</depend>
   <depend>composite_cbf</depend>
   <depend>libopencv-dev</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

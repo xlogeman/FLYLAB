@@ -56,6 +56,17 @@ public:
     double x = 0.0, y = 0.0, z = 0.0;
   };
 
+  /// 单位四元数将机体 FLU 旋到世界 ENU，thrust 为归一化总推力，非牛顿。
+  struct AttitudeThrustENU
+  {
+    double w = 0, x = 0, y = 0, z = 0;
+    double thrust = -1;
+  };
+
+  /// 仅在接管成功后持续调用。true 表示已发布，不代表飞控已接受。
+  /// 无效输入或不支持的通道（含速度 CBF 装饰器）返回 false，不发布心跳。
+  [[nodiscard]] bool sendAttitudeThrustENU(const AttitudeThrustENU & target);
+
   virtual ~Px4OffboardClientBase() = default;
 
   // ---------------- 状态查询 ----------------
@@ -115,6 +126,9 @@ public:
   /// 规划通道悬停保护: 位置定点 (当前位置+当前机头, 两链路统一语义),
   /// 无定位时零速度兜底。等待规划器出轨迹期间持续调用
   virtual void sendPlannerHover() = 0;
+protected:
+  // 默认拒绝，防止仅支持速度的装饰器隐式透传姿态指令。
+  virtual bool publishAttitudeThrust(const AttitudeThrustENU &) {return false;}
 };
 
 }  // namespace flylab_control

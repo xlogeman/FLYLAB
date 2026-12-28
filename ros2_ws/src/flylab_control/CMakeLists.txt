@@ -62,4 +62,10 @@ ament_export_dependencies(
   rclcpp px4_msgs geometry_msgs mavros_msgs sensor_msgs std_msgs
   quadrotor_msgs OpenCV composite_cbf)
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_attitude_thrust test/test_attitude_thrust.cpp)
+  target_link_libraries(test_attitude_thrust flylab_control)
+endif()
+
 ament_package()

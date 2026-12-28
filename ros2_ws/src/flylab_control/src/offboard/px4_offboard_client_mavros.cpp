@@ -7,6 +7,8 @@ namespace flylab_control
 Px4OffboardClientMavros::Px4OffboardClientMavros(rclcpp::Node & node)
 : node_(node)
 {
+  attitude_pub_ = node_.create_publisher<mavros_msgs::msg::AttitudeTarget>(
+    "/mavros/setpoint_raw/attitude", 1);
   setpoint_pub_ = node_.create_publisher<mavros_msgs::msg::PositionTarget>(
     "/mavros/setpoint_raw/local", 10);
 
@@ -136,6 +138,22 @@ void Px4OffboardClientMavros::sendVelocityFRDYawRate(
   sp.velocity.z = bz;
   sp.yaw_rate = -yaw_rate;
   setpoint_pub_->publish(sp);
+}
+
+bool Px4OffboardClientMavros::publishAttitudeThrust(const AttitudeThrustENU & t)
+{
+  using Target = mavros_msgs::msg::AttitudeTarget;
+  Target msg{};
+  msg.header.stamp = node_.now();
+  msg.type_mask = Target::IGNORE_ROLL_RATE | Target::IGNORE_PITCH_RATE | Target::IGNORE_YAW_RATE;
+  // setpoint_raw 插件负责 ENU/FLU 转换，需配置 thrust_scaling=1.0。
+  msg.orientation.w = t.w;
+  msg.orientation.x = t.x;
+  msg.orientation.y = t.y;
+  msg.orientation.z = t.z;
+  msg.thrust = static_cast<float>(t.thrust);
+  attitude_pub_->publish(msg);
+  return true;
 }
 
 void Px4OffboardClientMavros::sendHover()

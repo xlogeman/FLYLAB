@@ -17,6 +17,7 @@
 #include <px4_msgs/msg/offboard_control_mode.hpp>
 #include <px4_msgs/msg/trajectory_setpoint.hpp>
 #include <px4_msgs/msg/vehicle_attitude.hpp>
+#include <px4_msgs/msg/vehicle_attitude_setpoint.hpp>
 #include <px4_msgs/msg/vehicle_command.hpp>
 #include <px4_msgs/msg/vehicle_command_ack.hpp>
 #include <px4_msgs/msg/vehicle_local_position.hpp>
@@ -148,6 +149,9 @@ public:
   Takeover takeoverTick(const rclcpp::Time & now, double warmup_sec, double retry_sec) override;
 
 private:
+  bool publishAttitudeThrust(const AttitudeThrustENU & target) override;
+  rclcpp::Publisher<px4_msgs::msg::VehicleAttitudeSetpoint>::SharedPtr attitude_pub_;
+
   static constexpr double kVelFreshSec = 1.0;   // 位置/速度数据新鲜度上限
   static uint64_t timestamp_now();
 

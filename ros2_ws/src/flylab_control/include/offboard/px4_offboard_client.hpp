@@ -31,6 +31,11 @@
 /// 切 OFFBOARD / AUTO.LAND / AUTO.LOITER、offboard 接管状态机
 /// takeoverTick() (心跳预热 → 周期请求 → 成功/超时, PX4 要求先收到流才接受切模式)。
 ///
+/// 姿态通道 sendAttitudeThrustENU(): 接管完成后单独使用，不能混发速度或规划心跳。
+/// 输入 FLU 到 ENU 的单位四元数 (w,x,y,z) 和 [0,1] 总推力。MAVROS 的
+/// setpoint_raw.thrust_scaling 需设为 1.0。CBF 速度装饰器不支持该通道。
+/// 返回 false 时未下发指令，调用方须处理失败。不要将零推力用作悬停。
+///
 /// 注意: 不要与避障 tracker_uxrce/tracker_mavros 同时运行 (会争抢 setpoint 流)。
 
 #include <flylab_control/offboard/px4_offboard_client_base.hpp>

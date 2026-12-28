@@ -17,6 +17,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
+#include <mavros_msgs/msg/attitude_target.hpp>
 #include <mavros_msgs/msg/position_target.hpp>
 #include <mavros_msgs/msg/state.hpp>
 #include <mavros_msgs/srv/set_mode.hpp>
@@ -92,6 +93,9 @@ public:
   Takeover takeoverTick(const rclcpp::Time & now, double warmup_sec, double retry_sec) override;
 
 private:
+  bool publishAttitudeThrust(const AttitudeThrustENU & target) override;
+  rclcpp::Publisher<mavros_msgs::msg::AttitudeTarget>::SharedPtr attitude_pub_;
+
   static constexpr double kVelFreshSec = 1.0;   // 速度数据新鲜度上限 (过期判无效)
   /// 模式切换: /mavros/set_mode 服务 (custom_mode 字符串, 与 tracker_mavros 一致)
   void requestMode(const std::string & mode);
