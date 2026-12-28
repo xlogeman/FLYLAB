@@ -38,6 +38,7 @@ Px4OffboardClientMavros::Px4OffboardClientMavros(rclcpp::Node & node)
     [this](const geometry_msgs::msg::PoseStamped::SharedPtr msg) {
       current_pose_ = *msg;
       got_pose_ = true;
+      attitude_rx_ = std::chrono::steady_clock::now();
       last_update_ = node_.now();
     });
   // 速度 (ENU local 系, m/s): CBF 安全滤波的机体速度来源; 1s 未更新视为
@@ -52,6 +53,42 @@ Px4OffboardClientMavros::Px4OffboardClientMavros(rclcpp::Node & node)
     });
 
   set_mode_client_ = node_.create_client<mavros_msgs::srv::SetMode>("/mavros/set_mode");
+
+  // setpoint_raw 插件的 thrust_scaling 默认 NaN: 姿态 setpoint 带 thrust 即被
+  // 整条丢弃 (setpoint_raw.cpp attitude_cb) → PX4 断 setpoint 流触发 offboard
+  // failsafe 离开 OFFBOARD。插件是独立子节点且 use_global_arguments(false),
+  // 命令行 -p / params-file 均传不进去, 只能运行时对插件节点设参。
+  // 服务未就绪时每秒重试, 成功后姿态指令通道才算可用 (attitudeSetpointReady)
+  setparam_client_ = node_.create_client<rcl_interfaces::srv::SetParameters>(
+    "/mavros/setpoint_raw/set_parameters");
+  thrust_param_timer_ = node_.create_wall_timer(
+    std::chrono::seconds(1), [this] {ensureThrustScaling();});
+}
+
+void Px4OffboardClientMavros::ensureThrustScaling()
+{
+  if (thrust_scaling_ready_ || !setparam_client_->service_is_ready()) {
+    return;
+  }
+  auto request = std::make_shared<rcl_interfaces::srv::SetParameters::Request>();
+  rcl_interfaces::msg::Parameter p;
+  p.name = "thrust_scaling";
+  p.value.type = rcl_interfaces::msg::ParameterType::PARAMETER_DOUBLE;
+  p.value.double_value = 1.0;
+  request->parameters.push_back(p);
+  setparam_client_->async_send_request(request,
+    [this](rclcpp::Client<rcl_interfaces::srv::SetParameters>::SharedFuture future) {
+      const auto & results = future.get()->results;
+      if (!results.empty() && results[0].successful) {
+        thrust_scaling_ready_ = true;
+        thrust_param_timer_->cancel();
+        RCLCPP_INFO(
+          node_.get_logger(),
+          "MAVROS setpoint_raw thrust_scaling=1.0 已设置, 姿态指令通道就绪");
+      } else {
+        RCLCPP_WARN(node_.get_logger(), "MAVROS setpoint_raw thrust_scaling 设置失败, 将重试");
+      }
+    });
 }
 
 bool Px4OffboardClientMavros::linkFresh(double timeout_sec) const
@@ -146,7 +183,8 @@ bool Px4OffboardClientMavros::publishAttitudeThrust(const AttitudeThrustENU & t)
   Target msg{};
   msg.header.stamp = node_.now();
   msg.type_mask = Target::IGNORE_ROLL_RATE | Target::IGNORE_PITCH_RATE | Target::IGNORE_YAW_RATE;
-  // setpoint_raw 插件负责 ENU/FLU 转换，需配置 thrust_scaling=1.0。
+  // setpoint_raw 插件负责 ENU/FLU 转换; thrust_scaling=1.0 由本类构造时
+  // 自动向插件节点设置 (见 ensureThrustScaling)。
   msg.orientation.w = t.w;
   msg.orientation.x = t.x;
   msg.orientation.y = t.y;

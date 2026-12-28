@@ -144,6 +144,20 @@ class TeleopPanelMixin:
         self._safety_detect_timer.timeout.connect(self._safety_detect_tick)
         self._safety_detect_deadline = 0.0
         gp_row.addWidget(self._safety_btn)
+        self._attitude_btn = QPushButton('姿态控制')
+        self._attitude_btn.setEnabled(False)
+        self._attitude_btn.setCheckable(True)
+        self._attitude_btn.setStyleSheet(
+            'QPushButton:checked { background-color: #bd570c; color: white; }')
+        self._attitude_btn.setToolTip(
+            '关闭安全模式，回中悬停后切换。姿态模式松杆不刹车、不定高，速度限制无效。')
+        self._attitude_btn.clicked.connect(self._request_attitude)
+        gp_row.addWidget(self._attitude_btn)
+        self._stick_groups = (g_l, g_r)
+        self._mode_pending = None
+        self._mode_since = 0.0
+        self._mode_feedback = ''
+        self._safety_allowed = False
         # 启动即发布按钮初始状态 (latched, 默认关): 覆盖开关话题上可能残留
         # 的旧 latched 值 —— 面板所见即节点所用, 与限速滑杆启动同步同理
         QTimer.singleShot(0, lambda: self.node.publish_cbf_enable(
@@ -165,6 +179,52 @@ class TeleopPanelMixin:
         self._follow_timer.start(int(round(1000.0 / config.GIMBAL_FOLLOW_HZ)))
         return box
 
+    def _request_attitude(self, on):
+        # Qt 自动翻转按钮，收到节点回报后才确认。
+        self._attitude_btn.setChecked(not on)
+        self._mode_pending = on
+        self._mode_since = time.monotonic()
+        self._attitude_btn.setEnabled(False)
+        self._safety_btn.setEnabled(False)
+        self.node.publish_cmd(config.TELEOP_ATTITUDE_CMD if on else config.TELEOP_VELOCITY_CMD)
+
+    def _show_mode(self, attitude):
+        self._attitude_btn.setChecked(attitude)
+        left, right = self._stick_groups
+        left.setTitle('推力 / 偏航' if attitude else '高度 / 偏航')
+        right.setTitle('俯仰 / 横滚' if attitude else '平移 (机头方向)')
+        for slider in (self._teleop_v_z_slider, self._teleop_v_xy_slider):
+            slider.setEnabled(not attitude)
+        self._safety_btn.setEnabled(self._safety_allowed and not attitude)
+
+    def _sync_mode(self):
+        feedback, received = self.node.teleop_mode
+        now = time.monotonic()
+        if received < self._mode_since or now - received > 1.0:
+            if now - self._mode_since > 1.0 and self._mode_pending is not False:
+                self.log.error('遥控模式反馈超时，已请求恢复速度控制')
+                self.node.publish_cmd(config.TELEOP_VELOCITY_CMD)
+                self._mode_pending = False
+            return
+        attitude = feedback == 'attitude'
+        if self._mode_pending is not None and self._mode_pending != attitude:
+            if now - self._mode_since < 0.5:
+                return
+            self.log.error('控制模式未切换，请检查摇杆和飞控状态')
+        self._mode_pending = None
+        if feedback != self._mode_feedback:
+            self._mode_feedback = feedback
+            self._show_mode(attitude)
+            reason = feedback.partition(':')[2]
+            if reason:
+                self.log.error(reason)
+            elif attitude:
+                self.log.info('姿态控制已开启，松杆不刹车、不定高')
+            else:
+                self.log.info('速度控制已开启')
+        self._safety_btn.setEnabled(self._safety_allowed and not attitude)
+        self._attitude_btn.setEnabled(not self._safety_btn.isChecked())
+
     def _follow_tick(self):
         """航向跟随外环 (GIMBAL_FOLLOW_HZ, 界面定时器): 误差 = 反卷后的
         云台偏航 (视线世界方位 − 航向, 右+), 死区外按 P 律折算偏航角速率,
@@ -185,7 +245,10 @@ class TeleopPanelMixin:
                            config.GIMBAL_FOLLOW_YAW_RATE_DEG_S)
                 cmd = -(rate / config.GIMBAL_FOLLOW_YAW_RATE_DEG_S) \
                     * (1.0 if err > 0 else -1.0)
-        if cmd != self._follow_cmd:
+        if self._teleop_live:
+            self._sync_mode()
+        # 定期重发，区分长按和地面站断连。
+        if self._teleop_live or cmd != self._follow_cmd:
             self._follow_cmd = cmd
             self._teleop_publish()
 
@@ -283,7 +346,9 @@ class TeleopPanelMixin:
         空闲置灰; 控制全部结束时自动弹起取消 (setChecked(False) 触发
         _on_safety_toggle(False) → 发布 cbf_enable=False + 回收
         cbf_pc_selector), 防止滤波开关脱离控制上下文残留生效。"""
-        self._safety_btn.setEnabled(control_active)
+        self._safety_allowed = control_active
+        self._safety_btn.setEnabled(control_active and not self._attitude_btn.isChecked()
+                                    and self._mode_pending is None)
         if not control_active and self._safety_btn.isChecked():
             self._safety_btn.setChecked(False)
 
@@ -409,6 +474,11 @@ class TeleopPanelMixin:
     def _set_teleop_controls_enabled(self, enabled):
         for w in self._teleop_widgets:
             w.setEnabled(enabled)
+        self._mode_pending = None
+        self._mode_since = time.monotonic()
+        self._mode_feedback = ''
+        self._attitude_btn.setEnabled(False)
+        self._show_mode(False)
         self._teleop_live = enabled   # 跟随外环只在接管成功 (engaged) 后工作
         if not enabled:
             # 交还/复位只退 UI 来源的跟随; 算法来源 (反控请求) 不受

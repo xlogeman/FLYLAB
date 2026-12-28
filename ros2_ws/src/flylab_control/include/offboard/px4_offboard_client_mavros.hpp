@@ -15,6 +15,7 @@
 #include <string>
 
 #include <rclcpp/rclcpp.hpp>
+#include <rcl_interfaces/srv/set_parameters.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <mavros_msgs/msg/attitude_target.hpp>
@@ -38,6 +39,8 @@ public:
   bool isOffboard() const override {return state_.mode == "OFFBOARD";}
   bool isAutoLand() const override {return state_.mode == "AUTO.LAND";}
   std::string modeName() const override {return state_.mode;}
+  /// 姿态指令通道就绪 = setpoint_raw 插件 thrust_scaling 已设置 (见构造函数)
+  bool attitudeSetpointReady() const override {return thrust_scaling_ready_;}
 
   /// 最近一次飞控数据 (state 或 pose) 距现在是否仍在 timeout_sec 内 (断链判定)
   bool linkFresh(double timeout_sec) const override;
@@ -94,6 +97,8 @@ public:
 
 private:
   bool publishAttitudeThrust(const AttitudeThrustENU & target) override;
+  /// 运行时向 setpoint_raw 插件子节点设置 thrust_scaling=1.0 (就绪前每秒重试)
+  void ensureThrustScaling();
   rclcpp::Publisher<mavros_msgs::msg::AttitudeTarget>::SharedPtr attitude_pub_;
 
   static constexpr double kVelFreshSec = 1.0;   // 速度数据新鲜度上限 (过期判无效)
@@ -118,6 +123,9 @@ private:
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
   rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr vel_sub_;
   rclcpp::Client<mavros_msgs::srv::SetMode>::SharedPtr set_mode_client_;
+  rclcpp::Client<rcl_interfaces::srv::SetParameters>::SharedPtr setparam_client_;
+  rclcpp::TimerBase::SharedPtr thrust_param_timer_;
+  bool thrust_scaling_ready_ = false;
 
   mavros_msgs::msg::State state_;
   geometry_msgs::msg::PoseStamped current_pose_;   // 当前位置 (ENU)

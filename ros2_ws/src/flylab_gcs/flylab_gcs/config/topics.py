@@ -98,6 +98,7 @@ TRACK_DIST_TOPIC = '/flylab/track_dist'
 # 界面发归一化遥控量 (-1..1, Twist): linear.x=前后 linear.y=左右
 # linear.z=升降(升+) angular.z=偏航(左转+)；teleop_node 换算成机体系 FRD 速度
 TELEOP_CMD_TOPIC = '/flylab/teleop_cmd'
+TELEOP_MODE_TOPIC = '/flylab/teleop_mode'
 TELEOP_STATUS_TOPIC = '/flylab/teleop_status'
 # 遥控速度上限同步 (latched Float64MultiArray [v_xy, v_z], m/s): teleop_panel
 # 限速滑杆下发, teleop_node 收到即改写摇杆拉满时的换算上限

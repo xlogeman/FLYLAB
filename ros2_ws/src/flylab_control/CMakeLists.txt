@@ -8,6 +8,7 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 find_package(px4_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(mavros_msgs REQUIRED)
@@ -43,7 +44,8 @@ if(NOT link_result EQUAL 0)
   message(FATAL_ERROR "Could not create the flylab_control build include link")
 endif()
 # Standalone numerical component. No ROS, PX4 or transport dependencies.
-add_library(flylab_control_math STATIC src/controllers/so3/so3_controller.cpp)
+add_library(flylab_control_math STATIC src/controllers/so3/so3_controller.cpp
+  src/controllers/teleop/attitude_mapper.cpp)
 target_compile_features(flylab_control_math PUBLIC cxx_std_17)
 target_include_directories(flylab_control_math PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
@@ -53,7 +55,7 @@ target_link_libraries(flylab_control PUBLIC
   flylab_control_math composite_cbf::cbf_filter ${OpenCV_LIBS})
 ament_target_dependencies(
   flylab_control PUBLIC
-  rclcpp px4_msgs geometry_msgs mavros_msgs sensor_msgs std_msgs quadrotor_msgs OpenCV)
+  rclcpp rcl_interfaces px4_msgs geometry_msgs mavros_msgs sensor_msgs std_msgs quadrotor_msgs OpenCV)
 
 install(TARGETS flylab_control flylab_control_math EXPORT export_flylab_control
   ARCHIVE DESTINATION lib
@@ -62,11 +64,13 @@ install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
 
 ament_export_targets(export_flylab_control HAS_LIBRARY_TARGET)
 ament_export_dependencies(
-  rclcpp px4_msgs geometry_msgs mavros_msgs sensor_msgs std_msgs
+  rclcpp rcl_interfaces px4_msgs geometry_msgs mavros_msgs sensor_msgs std_msgs
   quadrotor_msgs OpenCV composite_cbf Eigen3)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_attitude_mapper test/test_attitude_mapper.cpp)
+  target_link_libraries(test_attitude_mapper flylab_control_math)
   ament_add_gtest(test_so3_controller test/test_so3_controller.cpp)
   target_link_libraries(test_so3_controller flylab_control_math)
   ament_add_gtest(test_attitude_thrust test/test_attitude_thrust.cpp)

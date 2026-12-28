@@ -26,6 +26,7 @@
 /// 回中悬停 (sendHover) 与零指令永不过滤波 (悬停防撞是飞控定点环职责);
 /// 俯冲打击等蓄意贴近目标的模式可经装饰器 setBypass() 整体旁路。
 
+#include <flylab_control/controllers/teleop/attitude_mapper.hpp>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -112,6 +113,11 @@ public:
       RCLCPP_ERROR(get_logger(), "未知链路 '%s' (可选 mavros|uxrce)", link_.c_str());
       throw std::runtime_error("unknown link: " + link_);
     }
+    limits_ = {declare_parameter<double>("hover_thrust", 0.5),
+      declare_parameter<double>("thrust_span", 0.15),
+      declare_parameter<double>("tilt_deg", 15.0) * M_PI / 180, yaw_rate_rad_};
+    // Non-owning. Only the guarded attitude output may use the underlying transport.
+    transport_ = inner.get();
     client_ = std::make_unique<CbfOffboardClient>(
       *this, std::move(inner), ccfg,
       flylab_control::topics::CBF_ENABLE_TOPIC, flylab_control::topics::CBF_OBSTACLE_TOPIC);
@@ -125,11 +131,20 @@ public:
           requestStart();
         } else if (msg->data == kCmdStop) {
           requestStop();
+        } else if (state_ == State::ENGAGED) {
+          if (msg->data == "teleop_attitude") {
+            enter_requested_ = true;
+          } else if (msg->data == "teleop_velocity") {
+            restoreVelocity("");
+          }
         }
       });
     twist_sub_ = create_subscription<geometry_msgs::msg::Twist>(
-      twist_topic, 10,
-      [this](const geometry_msgs::msg::Twist::SharedPtr msg) {twist_ = *msg;});
+      twist_topic, 1,
+      [this](const geometry_msgs::msg::Twist::SharedPtr msg) {
+        twist_ = *msg;
+        input_rx_ = Clock::now();
+      });
     // 速度上限运行时同步 (latched Float64MultiArray [v_xy, v_z], m/s):
     // 地面站右栏限速滑杆下发, 收到即改写换算上限 (夹紧防越界; 后启动的
     // 遥控节点一接入即拿到地面站当前滑杆值)。变化时节流打印, ENGAGED 中
@@ -154,7 +169,8 @@ public:
       });
     status_pub_ = create_publisher<std_msgs::msg::String>(status_topic, 10);
 
-    timer_ = create_wall_timer(std::chrono::milliseconds(100), [this] {tick();});
+    mode_pub_ = create_publisher<std_msgs::msg::String>(topics::TELEOP_MODE_TOPIC, 1);
+    timer_ = create_wall_timer(std::chrono::milliseconds(40), [this] {tick();});
     RCLCPP_INFO(
       get_logger(), "手动遥控节点就绪 (link=%s, v_xy=%.1f v_z=%.1f yaw=%.0f°/s), 等待 teleop_start",
       link_.c_str(), v_xy_, v_z_, yaw_rate_rad_ * 180.0 / M_PI);
@@ -202,6 +218,9 @@ private:
     // 注: 允许在 AUTO.LAND 下接管 —— 飞行控制下发的自动降落可被开遥控
     // 打断 (防炸机出口); offboard 接管即切走 AUTO.LAND。接管成功后若
     // 又进入 AUTO.LAND (failsafe), ENGAGED 态的安全防御仍会退出遥控
+    restoreVelocity("");
+    brake_ = false;
+    input_rx_ = {};
     client_->takeoverReset(now());
     state_ = State::ENGAGING;
     publishStatus("engaging");
@@ -221,6 +240,7 @@ private:
     RCLCPP_INFO(get_logger(), "退出手动遥控 (%s), 交还控制权 ...", reason);
     release_deadline_ = now() + rclcpp::Duration::from_seconds(kReleaseSec);
     last_loiter_req_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
+    restoreVelocity("");
     state_ = State::RELEASE;
     publishStatus("releasing");
   }
@@ -274,7 +294,7 @@ private:
           beginRelease("link-lost");
           break;
         }
-        applyTwist();
+        drive();
         break;
       }
       case State::RELEASE: {
@@ -298,6 +318,92 @@ private:
         break;
       }
     }
+  }
+
+  using Clock = std::chrono::steady_clock;
+  Clock::time_point input_rx_{}, last_step_{};
+  Px4OffboardClientBase * transport_ = nullptr;
+  AttitudeLimits limits_{};
+  std::optional<AttitudeMapper> mapper_;
+  bool enter_requested_ = false;
+  bool brake_ = false;
+  std::string mode_reason_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr mode_pub_;
+
+  void restoreVelocity(const std::string & reason)
+  {
+    brake_ = brake_ || mapper_.has_value();
+    mapper_.reset();
+    enter_requested_ = false;
+    mode_reason_ = reason;
+  }
+
+  // Shared with a future SO(3) producer (orientation, thrust). CBF is velocity-only.
+  bool sendTarget(const Eigen::Quaterniond & q, double thrust)
+  {
+    return !client_->cbfEnabled() && transport_->sendAttitudeThrustENU(
+      {q.w(), q.x(), q.y(), q.z(), thrust});
+  }
+
+  void drive()
+  {
+    const auto t = Clock::now();
+    const bool fresh = t - input_rx_ < std::chrono::milliseconds(400);
+    auto dz = [](double v) {return std::abs(v) < kDeadzone ? 0.0 : v;};
+    StickInput a{dz(twist_.linear.x), dz(twist_.linear.y),
+      dz(twist_.linear.z), dz(twist_.angular.z)};
+    const bool centered = !a.forward && !a.right && !a.up && !a.left_yaw;
+    const bool valid = std::abs(a.forward) <= 1 && std::abs(a.right) <= 1 &&
+      std::abs(a.up) <= 1 && std::abs(a.left_yaw) <= 1;
+    if (enter_requested_ || mapper_) {
+      enter_requested_ = false;
+      const auto att = client_->attitudeNED();
+      const auto v = client_->velocityNED();
+      const Eigen::Quaterniond q(att.w, att.x, att.y, att.z);
+      if (!fresh || !valid) {
+        restoreVelocity("摇杆输入超时或无效");
+      } else if (client_->cbfEnabled() || !client_->isOffboard()) {
+        restoreVelocity("请关闭安全模式并确认 OFFBOARD 接管");
+      } else if (!transport_->attitudeSetpointReady()) {
+        restoreVelocity("MAVROS 姿态链路未就绪 (thrust_scaling 设置中)");
+      } else if (!limits_.valid()) {
+        restoreVelocity("姿态控制参数无效");
+      } else if (!transport_->attitudeFresh() || !att.valid || !(std::abs(q.norm()-1) < 0.01)) {
+        restoreVelocity("姿态数据过期或无效");
+      } else if (!mapper_) {
+        // Snapshot is NED -> FRD. Invert it to get the nose direction in NED.
+        const auto rotation = q.normalized().conjugate().toRotationMatrix();
+        if (!centered || !v.valid || !(std::hypot(v.x, v.y, v.z) < 0.5) ||
+          rotation(2, 2) < std::cos(5 * M_PI / 180)) {
+          restoreVelocity("请回中并稳定悬停后再切换");
+        } else {
+          mapper_.emplace(limits_);
+          mapper_->reset(std::atan2(rotation(0, 0), rotation(1, 0)));
+          last_step_ = t;
+          brake_ = false;
+          mode_reason_.clear();
+        }
+      }
+    }
+    if (mapper_) {
+      const auto target = mapper_->step(a, std::chrono::duration<double>(t-last_step_).count());
+      last_step_ = t;
+      if (!target || !sendTarget(target->orientation, target->thrust)) {
+        restoreVelocity("姿态指令生成或发布失败");
+      }
+    }
+    if (!mapper_) {
+      if (brake_ || !fresh || !valid) {
+        client_->sendVelocityFRDYawRate(0, 0, 0, 0);
+        brake_ = brake_ && !(fresh && centered);
+      } else {
+        applyTwist();
+      }
+    }
+    std_msgs::msg::String feedback;
+    feedback.data = mapper_ ? "attitude" : "velocity:" + mode_reason_;
+    if (brake_) {feedback.data += " 请回中恢复速度控制";}
+    mode_pub_->publish(feedback);
   }
 
   /// 归一化遥控量 → 机体系 FRD 速度 + 偏航角速率 (全部回中 = 原地悬停)。

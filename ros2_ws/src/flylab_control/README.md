@@ -31,3 +31,24 @@
 
 `test_so3_controller` 验证外环计算，`test_attitude_thrust` 使用隔离的 ROS 话题
 验证执行层消息。两者均不验证实际机型的推力曲线和 PX4 闭环稳定性。
+
+## 手动遥控的姿态模式（方案 A，SITL）
+
+地面站启动 MAVROS 时无需配置 thrust_scaling——flylab_control 的 MAVROS
+客户端启动后会自动向 setpoint_raw 插件节点运行时设置 thrust_scaling=1.0
+（插件子节点 use_global_arguments(false)，命令行/params-file 均传不进去，
+只能运行时设参；设置完成前 teleop 的姿态控制按钮会被门控拒绝）。
+外部启动时请核实 setpoint_raw 插件实际参数。起飞稳定后进入手动遥控，关闭安全模式，双杆回中，
+速度模长低于 0.5 m/s、倾角不超过 5° 时点击「姿态控制」。橙色表示遥控节点
+已下发姿态指令，不代表 PX4 已执行。再次点击恢复速度控制，回中后重新给杆。
+
+右杆向前压机头、向右右倾，合成倾角上限 tilt_deg 默认 15°。左杆水平控制
+航向积分，竖直控制归一化总推力 hover_thrust ± thrust_span，默认 0.5 ± 0.15。
+在 flylab_gcs/config/commands.py 的 TELEOP_CMD 中按仿真机型标定。
+回中仅恢复水平、保持目标航向和中位推力，不刹车、不定高、无倾角推力补偿。
+速度 CBF 与限速不作用于姿态模式。遥控输入应周期发送，400 ms 无输入即制动，
+500 ms 无姿态更新也退出姿态控制。模式回报话题为 /flylab/teleop_mode。
+
+AttitudeMapper 与 So3Controller 都输出 FLU→ENU 的 orientation 和归一化
+thrust。方案 B 可将 So3Output 的这两个字段传给 TeleopNode::sendTarget，
+复用双链路下发和 CBF 互斥。参考轨迹、状态有效性和接管初始化仍需单独实现。

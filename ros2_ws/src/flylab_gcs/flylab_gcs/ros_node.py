@@ -98,6 +98,9 @@ class GroundStationNode(Node):
         # 手动遥控: 归一化遥控量发布 (双摇杆, -1..1) + 遥控节点状态回传
         self.teleop_cmd_pub = self.create_publisher(
             Twist, config.TELEOP_CMD_TOPIC, 10)
+        self.teleop_mode = ('', 0.0)
+        self.create_subscription(
+            String, config.TELEOP_MODE_TOPIC, self._teleop_mode_cb, 1)
         self._teleop_status = ''
         self._teleop_status_seq = 0
         self.create_subscription(
@@ -188,6 +191,9 @@ class GroundStationNode(Node):
         """发布目标追踪反控机头跟随开关 (latched): True=机头跟随视线,
         False=机头保持航向仅转云台。仅目标追踪反控中由跟随按钮调用。"""
         self._latched.publish('track_follow', bool(on))
+
+    def _teleop_mode_cb(self, msg):
+        self.teleop_mode = (msg.data, time.monotonic())
 
     def _teleop_status_cb(self, msg):
         self._teleop_status = msg.data.strip()

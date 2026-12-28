@@ -9,6 +9,7 @@
 ///   - 速度指令一律机体系 FRD: x 前 y 右 z 下, "下"为正 = 下降
 ///   - localPosition() 一律返回 NED 语义 (z 下正), MAVROS 侧由 ENU pose 换算
 
+#include <chrono>
 #include <cmath>
 #include <string>
 
@@ -38,6 +39,17 @@ public:
     float y = 0.0f;
     float z = 0.0f;
   };
+
+  // Freshness of the transport's own attitude subscription (steady wall clock).
+  bool attitudeFresh() const
+  {
+    return std::chrono::steady_clock::now() - attitude_rx_ < std::chrono::milliseconds(500);
+  }
+
+  /// 姿态指令通道是否就绪 (MAVROS 侧 = thrust_scaling 已设置完成;
+  /// 其余链路恒真)。未就绪时插件会整条丢弃带 thrust 的姿态 setpoint,
+  /// 上层不得切入姿态模式 (offboard 心跳断流触发 failsafe)
+  virtual bool attitudeSetpointReady() const {return true;}
 
   /// 机体姿态快照: NED→FRD 旋转四元数 (v_body = R(q)·v_ned)。
   /// MAVROS 侧由 ENU pose (v_enu = R(q)·v_flu) 换算, uXRCE 侧取 vehicle_attitude
@@ -127,6 +139,7 @@ public:
   /// 无定位时零速度兜底。等待规划器出轨迹期间持续调用
   virtual void sendPlannerHover() = 0;
 protected:
+  std::chrono::steady_clock::time_point attitude_rx_{};
   // 默认拒绝，防止仅支持速度的装饰器隐式透传姿态指令。
   virtual bool publishAttitudeThrust(const AttitudeThrustENU &) {return false;}
 };

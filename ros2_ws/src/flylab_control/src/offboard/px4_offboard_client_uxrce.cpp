@@ -60,6 +60,7 @@ Px4OffboardClientUxrce::Px4OffboardClientUxrce(rclcpp::Node & node)
     [this](const px4_msgs::msg::VehicleAttitude::SharedPtr msg) {
       attitude_ = *msg;
       got_attitude_ = true;
+      attitude_rx_ = std::chrono::steady_clock::now();
     });
 
   // 切模式指令回执: 被拒绝时给出原因 (如 offboard 流未就绪 / 模式不可用)

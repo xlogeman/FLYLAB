@@ -46,10 +46,14 @@ TRACK_TAKEOVER_BODYFOLLOW_HORIZ = 'bodyfollow_horiz'  # 机体跟随-水平: 保
 TRACK_TAKEOVER_BODYFOLLOW_SLANT = 'bodyfollow_slant'  # 机体跟随-直线: 斜距半径 + 俯角观察角球面跟随
 
 # ---------- 手动遥控 (双摇杆 → offboard 速度, 执行节点 flylab_vision/teleop_node) ----------
+TELEOP_ATTITUDE_CMD = 'teleop_attitude'
+TELEOP_VELOCITY_CMD = 'teleop_velocity'
 TELEOP_START_CMD = 'teleop_start'
 TELEOP_STOP_CMD = 'teleop_stop'
 TELEOP_CMD = ['ros2', 'run', 'flylab_vision', 'teleop_node',
               '--ros-args',
+              '-p', 'hover_thrust:=0.5',  # SITL 初值，按机型标定
+              '-p', 'thrust_span:=0.15', '-p', 'tilt_deg:=15.0',
               '-p', 'v_xy:=10.0',          # 平移速度上限 m/s (默认5.0; 飞控按 MPC_XY_VEL_MAX 二次夹紧)
               '-p', 'v_z:=3.0',            # 升降速度上限 m/s (默认2.0; 飞控按 MPC_Z_VEL_MAX_UP/DN 二次夹紧)
               '-p', f'yaw_rate_deg:={TELEOP_YAW_RATE_DEG_S}']  # 与 gimbal.TELEOP_YAW_RATE_DEG_S 同源
@@ -80,6 +84,9 @@ UXRCE_CMD = ['MicroXRCEAgent', 'udp4', '-p', '8888']
 MAVROS_CMD = ['ros2', 'run', 'mavros', 'mavros_node', '--ros-args',
               '-p', 'fcu_url:=udp://:14542@', '-p', 'tgt_system:=1',
               '-p', 'tgt_component:=1']
+# 注: setpoint_raw 插件的 thrust_scaling 不能经命令行/params-file 下发
+# (插件子节点 use_global_arguments(false) 隔离全局参数), 由 flylab_control
+# 的 MAVROS 客户端启动时运行时自动设置 (见 ensureThrustScaling)
 
 # ---------- 飞行控制 (AirSim API 经 MAVLink 控制通道直发 PX4, 与 offboard tracker 独立) ----------
 VEHICLE_CMDS = [
