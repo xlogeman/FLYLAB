@@ -1,4 +1,5 @@
-"""Optional SUPER launch-parameter discovery. No planner imports required."""
+"""SUPER 规划器配置发现: 从 fsm_node 的 cmdline 里找 --params-file, 再挖其 ros__parameters
+.config_name 指向的规划 yaml (相对路径按进程 cwd 解析)。不 import 任何规划器代码。"""
 from pathlib import Path
 
 import yaml

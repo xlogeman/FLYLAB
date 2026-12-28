@@ -4,6 +4,9 @@
 #include <sstream>
 #include <iomanip>
 #include <cmath>
+// 跟踪误差行: odom 实测 vs 最近一条规划指令, 一条 odom 出一行 (频率随 odom)
+// cmd_age 超过 max_age_ms 记 stale=1, 生成摘要时剔除 (规划器停发后误差无意义)
+// 误差列: 位置(总/水平/垂直) / 速度差 / 沿航迹与横向分量 (按指令速度方向投影) / 偏航差
 using Odom = nav_msgs::msg::Odometry;
 using Cmd = quadrotor_msgs::msg::PositionCommand;
 template<typename V>
@@ -25,12 +28,13 @@ inline std::string tracking_row(const Odom &m, const Cmd &c, int64_t odom_time,
   const double speed = std::hypot(c.velocity.x, c.velocity.y);
   row << ',' << std::hypot(x,y,z) << ',' << std::hypot(x,y) << ',' << z
       << ',' << std::hypot(v.x-c.velocity.x,v.y-c.velocity.y,v.z-c.velocity.z);
-  if (speed > 1e-3)
+  if (speed > 1e-3)   // 指令速度近似为零时投影方向无意义, 留空
     row << ',' << (x*c.velocity.x+y*c.velocity.y)/speed
         << ',' << (y*c.velocity.x-x*c.velocity.y)/speed;
   else row << ",,";
   const auto &q = m.pose.pose.orientation;
   row << ',';
+  // 四元数未归一 (初始态常见) 则偏航差留空; remainder 归到 [-pi, pi]
   if (std::abs(q.w*q.w+q.x*q.x+q.y*q.y+q.z*q.z-1) < .01) {
     const auto yaw = std::atan2(2*(q.w*q.z+q.x*q.y),1-2*(q.y*q.y+q.z*q.z));
     row << std::remainder(yaw-c.yaw, 2*M_PI);

@@ -7,7 +7,12 @@
 #include <cerrno>
 #include <stdexcept>
 
-// Run scans outside the ROS executor. Never overlap scans for one recorder.
+// StorageGuard —— 存储门禁: 预检与周期检查都由独立 storage_guard.py 子进程执行
+//
+// 检查放在 ROS 执行器之外, 遍历/删除日志目录不阻塞订阅回调; 同一记录器的检查绝不重叠
+// (单 pid 槽位: 上一个检查还在跑就复用其结果)。
+// start(): 阻塞跑预检, 配额超限或宿主盘余量不足直接抛异常拒启动
+// check(): 1Hz 定时器轮询; 上一次检查已退出且失败 (配额触顶/低余量) → 返回 false 判停
 class StorageGuard {
   pid_t pid_ = -1;
   std::vector<std::string> args_;
@@ -20,6 +25,7 @@ class StorageGuard {
       throw std::runtime_error("Cannot start storage guard");
     pid_ = child;
   }
+  // block=false: WNOHANG 轮询, 子进程还在跑返回 true; block=true: 等其退出
   bool collect(bool block) {
     int status = 0;
     pid_t result;

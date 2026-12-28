@@ -1,30 +1,31 @@
-root: /root/flylab/flight_logs
-project: /root/flylab
-archive: true
-settings: auto
-vehicle: PX4
-odom_topic: /airsim/odom
+# flylab_diagnostics 共享默认配置 —— profile 叠加其上, launch 参数可再覆盖
+root: /root/flylab/flight_logs        # 会话根目录 (配额/保留策略作用域)
+project: /root/flylab                 # 仓库根: 归档取 git 提交与 PX4 ulog
+archive: true                         # 收尾时 spawn session_archive.py 采集现场元数据
+settings: auto                        # AirSim settings.json: auto 扫 /mnt/c/Users, off 不收, 或给路径
+vehicle: PX4                          # 记录用机型名 (仅存档标注)
+odom_topic: /airsim/odom              # 跟踪误差两路输入, 必须不同话题
 pos_cmd_topic: /planning/pos_cmd
-cmd_stale_ms: 200.0
-collision: false
-host: auto
+cmd_stale_ms: 200.0                   # 指令龄期超此值记 stale, 跟踪统计剔除
+collision: false                      # 拉起 collision_reader 轮询 UE 碰撞 (读取会清 UE 标志, 需独占)
+host: auto                            # AirSim RPC 地址: auto 取 PX4_SIM_HOST_ADDR, 否则 127.0.0.1
 port: 41451
-cloud_topics: []
-algorithm_archive: "off"
-max_logs_mb: 20480
-host_mount: /mnt/d
-host_free_mb: 30720
-keep_days: 1
-raw_keep_days: 1
-recorder:
-  mode: "off"
-  topics: []
-  triggers: [COLLISION, MANUAL_TRIGGER]
-  pre_event_sec: 10.0
-  post_event_sec: 3.0
-  queue_mb: 64
-  max_buffer_mb: 512
-  max_topic_mb: 0
-  max_buffer_messages: 65536
-  min_free_mb: 5120
-  max_payload_mb: 5120
+cloud_topics: []                      # 点云健康统计话题 (逗号分隔或列表), off 关闭; 列表随归档存档
+algorithm_archive: "off"              # 规划器配置归档适配器名 (flylab_archive_adapters 内注册)
+max_logs_mb: 20480                    # 日志总量配额, 超限按保留策略删旧, 删无可删即拒录
+host_mount: /mnt/d                    # WSL 宿主盘挂载点
+host_free_mb: 30720                   # 宿主盘最少余量, 低于此值拒录
+keep_days: 1                          # 会话保留天数 (到期整目录删)
+raw_keep_days: 1                      # 原始 bag 更短保留: 到期只删 recorder/ 子目录
+recorder:                             # raw_recorder 参数 (mode 之外仅 buffer/event 用缓存项)
+  mode: "off"                         # off / monitor / buffer / event / continuous
+  topics: []                          # 录制话题, 可用 @odom_topic / @pos_cmd_topic 引用上面两项
+  triggers: [COLLISION, MANUAL_TRIGGER]  # event 模式触发事件类型 (events.jsonl 里的 type)
+  pre_event_sec: 10.0                 # 事件前缓存回看时长
+  post_event_sec: 3.0                 # 事件后持续录制时长
+  queue_mb: 64                        # 入队缓冲上限 (MB), 满则丢弃计数
+  max_buffer_mb: 512                  # 环形缓存总字节上限 (MB)
+  max_topic_mb: 0                     # 单话题缓存上限 (MB), 0=不限 (只受总量约束)
+  max_buffer_messages: 65536          # 环形缓存总条数上限
+  min_free_mb: 5120                   # 磁盘余量硬线, 低于即停录 (stop_reason=low_disk_space)
+  max_payload_mb: 5120                # 单次录制 payload 配额, 击穿即停 (stop_reason=payload_limit)

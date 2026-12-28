@@ -13,6 +13,14 @@
 #include <px4_msgs/msg/trajectory_setpoint.hpp>
 using Cloud = sensor_msgs::msg::PointCloud2;
 
+// FlightTelemetry —— 各数据源订阅与 1Hz 汇总采样
+//
+// watch():   输入类话题 (odom/规划指令/点云): 记原始行 + TopicWindow 统计; 首帧/时间戳回退/
+//            断流 1s/恢复各发一条事件, 断流恢复由 silent_ 集合跟踪
+// observe(): 状态类话题 (mavros/px4_msgs): 全量落盘; STATUS 内容变化才发 PX4_STATE_CHANGE 事件;
+//            VehicleStatus 跟 failsafe 跳变; px4_msgs 源时间戳单位是 us, 其余按 ROS stamp ns
+// tracking:  odom 与最近一条规划指令对齐生成 tracking.csv 误差行 (见 tracking.hpp)
+// sample():  1Hz 落 clocks.csv (三钟对齐采样) / system.csv (CPU/内存/队列) / timing.csv
 class FlightTelemetry {
   rclcpp::Node &node_;
   FlightSession &session_;
@@ -41,7 +49,7 @@ class FlightTelemetry {
       name = name.substr(first, name.find_last_not_of(" \t") - first + 1);
       if (name == "off") continue;
       auto topic = node_.get_node_topics_interface()->resolve_topic_name(name);
-      if (windows_.count(topic)) continue;
+      if (windows_.count(topic)) continue;   // 去重, 允许配置里出现重叠话题
       watch<Cloud>(topic, CLOUD, [](auto &s, const Cloud &m) {
         s << ',' << uint64_t(m.width)*m.height << ',' << m.data.size();
       });
@@ -61,6 +69,7 @@ class FlightTelemetry {
         const auto ros = node_.now().nanoseconds();
         const auto &h = msg->header;
         const int64_t stamp = int64_t(h.stamp.sec)*1000000000 + h.stamp.nanosec;
+        // 首帧发 FIRST, 之后时间戳回退发 STAMP_BACKWARD (重置/时钟同步异常的信号)
         if (last < 0 || stamp < prev)
           session_.emit(t, last < 0 ? "FIRST" : "STAMP_BACKWARD", topic, "input", last < 0 ? "info" : "warning");
         if (silent_.erase(topic)) session_.emit(t, "SENSOR_RECOVERED", topic, "sensor");
@@ -103,6 +112,7 @@ class FlightTelemetry {
           }
         }
         if (channel == SETPOINT) {
+          // 附上最近一条规划指令的序号与龄期, 离线可对齐 setpoint 与规划输出
           if (command_time_ >= 0)
             row << ',' << command_seq_ << ',' << (t-command_time_)/1e6;
           else row << ",,";
@@ -186,6 +196,7 @@ public:
     setup_collision();
     watch<Odom>(odom_topic, STATE, [this](auto &s, const Odom &m) {
       const auto &v = m.twist.twist.linear;
+      // odom 到达即与最近指令对齐出跟踪误差行 (频率取两者较高者)
       if (command_time_ >= 0)
         writer_.push(TRACKING, tracking_row(m, command_, odom_time_, command_time_,
                                            command_seq_, max_age_ms_));
@@ -212,11 +223,12 @@ public:
     window_start_ = session_.elapsed();
   }
 
-  // Same single-threaded executor as subscriptions. Preserve the final partial window.
+  // 同一单线程执行器, 与订阅回调串行; 先采一次把尾部不足整窗的数据保留下来
   void sample() {
     const auto t = session_.elapsed();
     const auto dt = t - window_start_;
     if (dt <= 0) return;
+    // clocks.csv: 同一时刻的三钟读数, 离线对齐 wall/ros/steady 时间轴
     writer_.push(CLOCK_SAMPLE, std::to_string(t) + "," + std::to_string(session_.wall_ns()) + "," +
          std::to_string(node_.now().nanoseconds()));
     SystemSample current;
@@ -226,6 +238,7 @@ public:
     writer_.append_stats(row);
     writer_.push(SYSTEM, row.str());
     for (auto &[topic, window] : windows_) {
+      // 断流超 1s 发 SENSOR_TIMEOUT (只发一次); 指令话题除外——规划器不跑不算传感断流
       if (topic != pos_cmd_topic_ && window.last >= 0 && t-window.last >= 1000000000LL &&
           silent_.insert(topic).second)
         session_.emit(t, "SENSOR_TIMEOUT", topic, "sensor", "warning");

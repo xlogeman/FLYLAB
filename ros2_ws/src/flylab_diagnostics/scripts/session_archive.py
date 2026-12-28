@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Out-of-process session metadata and PX4 log association for Linux SITL."""
+"""会话归档助手 —— flight_recorder 收尾时 spawn 的独立进程, 采集现场元数据并关联 PX4 ulog。
+
+采集内容: git 提交/脏状态、起止时刻的 PX4 参数 parameters.bson、AirSim settings.json
+(settings=auto 时扫 /mnt/c/Users), 规划器配置 (经 flylab_archive_adapters 插件发现),
+会话时间窗内的 PX4 ulog —— 优先采 px4 进程 fd 里打开的 (强证据), 其余按 mtime 落窗补采。
+全部结果写 session.json (tmp+rename 原子替换); 收尾信号是主进程写的 STOP 文件或其退出,
+之后另起 summarize.py 生成摘要 (等 1s 超时就放后台独立完成, 不拖住会话关闭)。
+"""
 import hashlib
 import json
 import os
@@ -63,7 +70,7 @@ def snapshot(session, meta, path, label):
 
 
 def archive_configs(adapter, proc, session, meta):
-    """Return False for unrelated processes sharing the same executable."""
+    """无配置可挖返回 False (同执行文件的无关进程按此剔除, 不入 processes 列表)。"""
     try:
         paths = list(adapter.config_paths(proc))
         for config in paths:
@@ -75,7 +82,7 @@ def archive_configs(adapter, proc, session, meta):
             snapshot(session, meta, path, 'planner')
         return bool(paths)
     except Exception as exc:
-        # Plugin failures must not interrupt PX4 log association or session close.
+        # 插件失败只记 errors, 不影响 PX4 ulog 关联与会话关闭
         meta['errors'][str(proc)] = str(exc)
         return False
 
@@ -86,7 +93,7 @@ def observe(session, meta, seen, active):
         try:
             adapter = load_adapter(meta.get('algorithm_archive', 'off'))
         except Exception as exc:
-            # Direct node launches can bypass the launch file's validation.
+            # 直接 ros2 run 绕过 launch 校验时才会到这里
             meta['errors']['algorithm_archive'] = str(exc)
     for name, proc in processes(adapter.PROCESS if adapter else None):
         if name == 'px4':
@@ -197,7 +204,7 @@ def run(session, project, settings, vehicle, age, collision, parent,
     if stop.exists():
         stop.unlink()
     if meta['closed']:
-        # The recorder limits helper shutdown time. Large sessions can finish independently.
+        # 主记录器最多等归档 3s; 大会话的摘要让后台独立跑完
         with (session/'summary.stderr').open('w') as errors:
             worker = subprocess.Popen([sys.executable, str(Path(__file__).with_name('summarize.py')),
                                        str(session)], start_new_session=True,

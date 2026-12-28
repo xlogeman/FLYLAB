@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Generate a reproducible flight summary from a closed recorder directory."""
+"""从已关闭的会话目录 (有 CLOSED 标记) 生成飞行摘要 summary.txt / summary.json。
+
+统计: 各话题频率/最大间隔/收发时间差分位, 跟踪误差 RMS/P95/max (剔除 stale 行),
+连续里程计航程 (间隔 >0.5s 或时间戳回退的区间跳过并计数), 速度/CPU, 碰撞明细,
+PX4 状态跳变; 数据缺失或异常汇入 warnings, 不中断生成。
+"""
 import argparse
 import csv
 import json

@@ -17,6 +17,12 @@
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 
+// CsvWriter —— 多通道 CSV 异步写入器
+//
+// push() 仅入队 (容量 8192, 满则丢弃该通道并计数, 实时流不阻塞订阅回调),
+// 唯一写线程 write_loop 批量落盘、每秒 flush 一次 (断电最多丢 1s);
+// close() 排空后写 summary.csv (各通道写入/丢弃计数), 并把会话标记 INCOMPLETE→CLOSED
+// ——CLOSED 是"本次记录完整结束"的唯一标志, 归档与保留策略都以此为准。
 enum Channel { STATE, COMMAND, CLOUD, EVENT, TIMING, SYSTEM, HIT,
                STATUS, ESTIMATE, SETPOINT, TRACKING, STRUCTURED, CLOCK_SAMPLE, COUNT };
 inline std::string csv(const std::string &s) {
@@ -37,7 +43,7 @@ class CsvWriter {
   bool stopping_ = false;
   std::thread writer_;
   fs::path dir_;
-  // Only the writer thread touches files after startup.
+  // 启动后只有写线程碰文件; 任何写失败都会触发整体 shutdown (录制不完整就别硬撑)
   void write_loop() {
     try {
       auto deadline = Clock::now() + std::chrono::seconds(1);

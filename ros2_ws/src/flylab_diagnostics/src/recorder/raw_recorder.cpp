@@ -1,5 +1,15 @@
 #include "diagnostic_defaults.hpp"
-// Session-bound discovery and optional continuous recording.
+// raw_recorder —— 原始 ROSBag2 录制器, 四种模式:
+//   monitor     仅订阅统计与状态上报, 不落盘
+//   continuous  绑定会话后全量直写 bag
+//   buffer      仅维护事件前环形缓存 (RingBuffer), 不落盘
+//   event       缓存 pre_event_sec, 触发事件到达时回看 pre + 持续 post_event_sec 截取入 bag
+//
+// 会话绑定: 监听 /flylab/diagnostics/session (latched), 按 publisher GID 认主且只跟一个
+// flight_recorder (多会话未指定 session_id 则报 ambiguous); 会话消失或写失败即 finish 收尾。
+// 话题发现: tick() 周期性枚举发布端, 类型冲突即断开; 订阅 QoS 取所有发布端的交集
+// (reliable/transient_local 全真才用), 保证兼容任意发布者组合。
+// 状态经 /flylab/diagnostics/raw_status 500ms 一报 (话题/QoS/计数/缓存/磁盘)。
 #include "bag_sink.hpp"
 #include "ring_buffer.hpp"
 #include <cmath>
@@ -66,6 +76,7 @@ class RawRecorder : public rclcpp::Node {
     capture_.clear();
   }
 
+  // event 模式: 事件触发 → 建捕获 (缓存回看) 或延长进行中的捕获
   void trigger(const Text &msg) {
     if (done_ || id_.empty() || msg.data.size() > 131072 || failed()) return;
     Json::Value e;
@@ -75,6 +86,7 @@ class RawRecorder : public rclcpp::Node {
     std::istringstream in(msg.data);
     std::string error;
     try {
+      // 只认本会话、在 triggers 白名单内且字段完整的事件
       if (!Json::parseFromStream(options, in, &e, &error) || !e.isObject() ||
           e["version"] != 1 || e["session_id"] != id_ || !e["type"].isString() ||
           !triggers_.count(e["type"].asString()) || !e["event_id"].isUInt64() ||
@@ -83,8 +95,10 @@ class RawRecorder : public rclcpp::Node {
     const auto t = e["elapsed_ns"].asInt64();
     const auto now = steady_ns()-origin_;
     const auto number = e["event_id"].asUInt64();
+    // 事件编号单调去重 (重复投递忽略); 时窗外的过旧/未来事件丢弃
     if (number <= last_event_ || t < armed_ns_ || t > now) return;
     last_event_ = number;
+    // 事件落在当前捕获窗之外才封上一段; 落在窗内则视作同一事件的补触发
     if (sink_ && t > end_ns_) seal(now);
     if (failed()) return;
     const auto from = std::max<int64_t>(0, t-pre_ns_);
@@ -94,12 +108,12 @@ class RawRecorder : public rclcpp::Node {
       capture_["from_ns"] = Json::Int64(from);
       capture_["pre_ns"] = Json::Int64(pre_ns_);
       capture_["post_ns"] = Json::Int64(post_ns_);
+      // 事件前段不足 (早于布防点) 或缓存存在缺口 → 标记缓存不完整
       capture_["history_limited"] = t-pre_ns_ < armed_ns_ || buffer_->last_loss() >= from;
       buffer_->status(capture_);
       end_ns_ = until;
     } else {
-      // Messages received between the old deadline and delivery of a second
-      // trigger were buffered but were not sent to the open bag.
+      // 上次触发后到本次事件之间, 消息只进了缓存还没入 bag —— 从缓存补齐这段
       if (until > end_ns_) {
         if (buffer_->last_loss() > end_ns_) capture_["history_limited"] = true;
         buffer_->visit(end_ns_+1, until, [this](const auto &x) {
@@ -146,7 +160,7 @@ class RawRecorder : public rclcpp::Node {
 
   void disconnect(Stream &s, const std::string &state) {
     if (s.subscription) {
-      ++s.generation;
+      ++s.generation;   // 代数号失效旧回调, 防止重订阅竞态下旧消息误入
       s.subscription.reset();
     }
     s.state = state;
@@ -158,6 +172,7 @@ class RawRecorder : public rclcpp::Node {
       disconnect(s, s.type.empty() ? "waiting" : "offline");
       return;
     }
+    // 类型冲突 (同话题异类型/与上次不同) 直接断开, 不猜
     const auto type = endpoints.front().topic_type();
     bool reliable = true, transient = true;
     for (const auto &ep : endpoints) {
@@ -165,10 +180,12 @@ class RawRecorder : public rclcpp::Node {
         disconnect(s, "type_conflict");
         return;
       }
+      // QoS 取所有发布端交集, 保证与任意组合兼容
       const auto &q = ep.qos_profile().get_rmw_qos_profile();
       reliable &= q.reliability == RMW_QOS_POLICY_RELIABILITY_RELIABLE;
       transient &= q.durability == RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL;
     }
+    // QoS 组合没变就不动订阅, 避免发布端上下线抖动引起反复重连
     if (s.subscription && reliable == s.reliable && transient == s.transient) return;
     disconnect(s, "connecting");
     rclcpp::QoS qos(5);
@@ -191,6 +208,7 @@ class RawRecorder : public rclcpp::Node {
         s.bytes += message->size();
         s.state = "receiving";
         if (buffer_) buffer_->push(meta, message, s.last_ns);
+        // continuous 全量入 bag; event 只收捕获窗内的 (窗外的由缓存回看补)
         if (sink_ && (mode_ == "continuous" || s.last_ns <= end_ns_))
           sink_->enqueue(meta, std::move(message), s.last_ns);
       });
@@ -251,21 +269,23 @@ class RawRecorder : public rclcpp::Node {
 
   void tick() {
     if (failed()) return finish();
+    // 只认"当前还有发布端在线"的会话, latched 残留的旧会话不算
     const auto writers = get_publishers_info_by_topic(session_topic);
     std::set<Gid> live;
     for (const auto &writer : writers) live.insert(writer.endpoint_gid());
     if (id_.empty()) {
+      // 未指定 session_id 且多个会话在线 → 不猜, 报 ambiguous 等人工指定
       if (requested_.empty() && live.size() > 1) return report("ambiguous_session");
       for (const auto &[gid, value] : sessions_) {
         if (!live.count(gid)) continue;
         const auto id = value["session_id"].asString();
         if (!requested_.empty() && id != requested_) continue;
         origin_ = value["steady_origin_ns"].asInt64();
-        if (origin_ <= 0 || origin_ > steady_ns()) continue;
+        if (origin_ <= 0 || origin_ > steady_ns()) continue;   // 时钟锚点不合法的会话跳过
         id_ = id;
         owner_ = gid;
         bound_session_ = value;
-        armed_ns_ = steady_ns()-origin_;
+        armed_ns_ = steady_ns()-origin_;   // 布防点: 此前的事件时间一律不认
         if (mode_ == "continuous")
           sink_ = std::make_unique<BagSink>(value, root_, size_t(queue_mb_) * 1024 * 1024, budget_);
         RCLCPP_INFO(get_logger(), "Attached to %s", id_.c_str());
@@ -273,7 +293,7 @@ class RawRecorder : public rclcpp::Node {
       }
       if (id_.empty()) return report("waiting_session");
     }
-    if (!live.count(owner_)) return finish();
+    if (!live.count(owner_)) return finish();   // 主记录器下线 → 同步收尾
     for (auto &[topic, stream] : streams_) {
       try {
         discover(topic, stream);
@@ -320,6 +340,7 @@ public:
         throw std::invalid_argument("Choose at least one valid trigger, excluding SESSION_STOP");
       events_ = create_subscription<Text>("/flylab/diagnostics/events", 100,
           [this](const Text &msg){ trigger(msg); });
+      // post 段没有事件可等, 50ms 定时器到期即封窗 (防捕获无限挂着)
       deadline_timer_ = create_wall_timer(50ms, [this] {
         const auto now = steady_ns()-origin_;
         if (sink_ && now >= end_ns_) seal(now);

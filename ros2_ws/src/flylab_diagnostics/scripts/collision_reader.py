@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Isolated AirSim MessagePack-RPC reader. A read clears the UE collision flag."""
+"""独立 AirSim 碰撞采集进程 —— MessagePack-RPC 轮询 simGetCollisionInfo, HIT 行发到碰撞话题。
+
+注意: UE 端碰撞标志被一次读取即清除, 所以必须独占连接轮询; 且无订阅者时暂停
+(记录器不在线就别采, 采了标志就没了)。断线自动重连, 每次恢复发 COLLISION_RPC_CONNECTED,
+失联发 COLLISION_RPC_OFFLINE, 记录器据此落事件。
+"""
 import csv
 import io
 import socket
@@ -28,6 +33,8 @@ def read_hit(sock, vehicle, seq):
 
 
 class Contacts:
+    """同一物体连续碰撞去重: 时间戳相同的读数 (UE 标志未更新) 或 0.5s 内同物体的
+    重复报告 (0<=时间差<0.5s) 视为同一次碰撞, 只在真正的新碰撞时产出 HIT 行。"""
     def __init__(self):
         self.last = None
 

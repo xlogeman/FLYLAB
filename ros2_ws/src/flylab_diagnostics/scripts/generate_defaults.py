@@ -1,4 +1,5 @@
-"""Compile shared ROS parameter defaults from the launch configuration."""
+"""编译期脚本: 从 common.yaml 生成 diagnostic_defaults.hpp (C++ 侧 namespace defaults)。
+参数校验在 launch 侧做, 这里只做键拆分 (recorder 展开, host/port 属 launch 私有不导出)。"""
 import json
 from pathlib import Path
 import sys

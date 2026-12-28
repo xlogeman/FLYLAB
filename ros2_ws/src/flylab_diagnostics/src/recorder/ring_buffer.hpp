@@ -9,7 +9,13 @@
 #include <memory>
 #include <stdexcept>
 
-// Single executor. A chronological list and per-topic indices share the same payloads.
+// RingBuffer —— 事件前环形缓存 (纯内存, 时间用会话 elapsed_ns)
+//
+// 全局时间序 list + 每话题下标 deque 共享同一批 payload (零拷贝, 只存指针)。
+// 三重上限: 时长 duration / 全局字节 limit / 单话题字节 topic_limit 与总条数 max_messages。
+// 驱逐策略: 每次只删"对应话题"最旧的条目 (全局超限也按话题轮转), 保证单话题时间连续;
+// 任何缺口都推高 last_loss_ —— 事件回看时据此判定缓存不完整 (history_limited)。
+// 单线程使用 (与订阅回调同一执行器), 无锁。
 class RingBuffer {
 public:
   struct Entry {
@@ -34,7 +40,7 @@ private:
   uint64_t expired_ = 0, evicted_ = 0, oversized_ = 0;
   int64_t last_loss_ = -1;
 
-  // Every eviction removes the oldest entry for its topic, even for global limits.
+  // 驱逐总是删该话题最旧条目, 全局限额也一样 (保证单话题内部时间连续)
   void remove(History::iterator it, bool expired) {
     auto &c = channels_.at(it->meta->name);
     last_loss_ = std::max(last_loss_, it->elapsed);
@@ -55,6 +61,7 @@ public:
   RingBuffer(const RingBuffer &) = delete;
   RingBuffer &operator=(const RingBuffer &) = delete;
 
+  // 过期限逐: 超出滑动窗口的旧条目按时间序整体淘汰 (区别于超限驱逐, 便于统计区分)
   void expire(int64_t now) {
     while (!history_.empty() && now - history_.front().elapsed > duration_)
       remove(history_.begin(), true);
@@ -83,7 +90,7 @@ public:
 
   int64_t last_loss() const { return last_loss_; }
 
-  // Inclusive session-time interval.
+  // 会话时间闭区间回放 [from, until]; 区间外的直接跳过 (list 有序, 可提前 break)
   template<class Visit>
   void visit(int64_t from, int64_t until, Visit consume) const {
     for (const auto &entry : history_) {

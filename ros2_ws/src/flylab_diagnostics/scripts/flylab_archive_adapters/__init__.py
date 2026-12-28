@@ -1,4 +1,5 @@
-"""Discover trusted, installed archive adapters without importing inactive ones."""
+"""归档适配器注册表: 按文件名发现已安装的适配器, 加载时才 import (未启用的算法零导入)。
+适配器契约: 模块级 PROCESS (进程 comm 名) + config_paths(proc) (产出该进程的配置文件路径)。"""
 from functools import lru_cache
 from importlib import import_module
 from pathlib import Path

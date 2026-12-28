@@ -1,3 +1,9 @@
+# flight_recorder.launch.py —— 诊断链路一键启动: 配置解析校验 → collision_reader / raw_recorder / flight_recorder
+#
+# 配置叠加: configs/common.yaml ← configs/profiles/<profile>.yaml ← launch 参数 ('<profile>' 占位=继承 profile 值)。
+# 所有键在此统一类型转换与校验 (resolve/validate_recorder), C++ 节点侧不再重复; raw_recorder 参数
+# 除随节点下发给, 还经 FLYLAB_RAW_CONFIG 等环境变量转给 flight_recorder → session_archive 复写进
+# effective_config.yaml, 保证归档记录与实际运行配置一致。
 import json
 import math
 import uuid
@@ -81,7 +87,7 @@ def resolve(profile, overrides):
         if not isinstance(topic, str) or not topic.strip():
             raise ValueError(f'Invalid {key}')
         validate_topic_name(topic)
-        inputs['@' + key] = topic
+        inputs['@' + key] = topic   # recorder.topics 里可用 @odom_topic/@pos_cmd_topic 引用
     if cfg['odom_topic'] == cfg['pos_cmd_topic']:
         raise ValueError('odom_topic and pos_cmd_topic must differ')
     raw = cfg['recorder']
@@ -127,7 +133,7 @@ def start(context):
     profile = LaunchConfiguration('profile').perform(context)
     values = {key: LaunchConfiguration(key).perform(context) for key in (*KEYS, *RAW)}
     cfg = resolve(profile, {k: v for k, v in values.items() if v != INHERIT})
-    topic = '/flylab/diagnostics/collision_' + str(os.getpid())
+    topic = '/flylab/diagnostics/collision_' + str(os.getpid())   # 按进程隔离, 防多实例串扰
     host, port = cfg.pop('host'), str(cfg.pop('port'))
     actions = [LogInfo(msg=f"Profile {profile} | clouds {cfg['cloud_topics']} | collision {cfg['collision']}")]
     if cfg['collision']:
@@ -139,6 +145,7 @@ def start(context):
     params['min_free_mb'] = raw['min_free_mb']
     params['collision_topic'] = topic
     if raw['mode'] != 'off':
+        # 预生成 session_id: launch 期就定死, raw_recorder 与 flight_recorder 绑同一会话
         params['session_id'] = 's' + uuid.uuid4().hex
         raw_params = {k: v for k, v in raw.items() if k not in ('topics', 'triggers')}
         raw_params.update(root=params['root'], session_id=params['session_id'])

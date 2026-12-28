@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Inspect raw recorder runs and reindex a validated copy of an interrupted SQLite bag."""
+"""检查 raw_recorder 各 run 的状态; --recover 把中断的 bag 拷贝到别处重建索引, 原件绝不改动。
+
+状态判定靠 manifest.json + flock (与 BagSink 的 RunLock 同一把锁): 锁抢不到 = writer 还活着;
+抢得到且 state=recording = 进程中断。恢复流程: db3 连同遗留的 -wal/-journal 一起拷出 →
+wal_checkpoint + integrity_check → rosbag2 reindex → 全量回读校验, 全过才交付 recovered_copy。
+"""
 import argparse
 from contextlib import contextmanager
 import fcntl

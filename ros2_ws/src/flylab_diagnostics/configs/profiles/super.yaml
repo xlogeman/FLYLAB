@@ -1,4 +1,4 @@
-# The collision RPC consumes the AirSim collision flag.
+# SUPER profile: 碰撞采集 (RPC 读取会清 UE 碰撞标志, 须独占) + 点云健康统计 + 配置归档
 collision: true
 cloud_topics:
   - /airsim/lidar/points_raw

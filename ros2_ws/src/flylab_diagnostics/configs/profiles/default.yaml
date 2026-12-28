@@ -1,2 +1,2 @@
-# Preserve the passive recorder defaults.
+# default profile: 全部继承 common.yaml, 仅作显式命名入口
 {}

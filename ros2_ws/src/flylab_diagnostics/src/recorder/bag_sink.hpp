@@ -15,13 +15,19 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+// BagSink —— raw_recorder 的 rosbag2 写入端
+//
+// 单写线程独占全部 writer 操作, 订阅回调只入队: 序列化消息按 shared_ptr 别名传递
+// (零拷贝、不反序列化, 尽量不拖累 DDS 缓冲)。入队上限 8192 条 / queue_mb 字节, 满则丢弃计数;
+// 写线程按磁盘余量 (reserve_bytes) 与 payload 配额放行, 不够即停写并把 stop_reason 写进 manifest。
+// RunLock: flock 会话 run 目录, 崩溃由内核释放——recover_bag 靠"能否抢到锁"区分 writer 存活/中断。
+// manifest.json 先落初版 (state=recording), close() 补齐统计后经 tmp+rename 原子替换,
+// 终态 closed / partial (有丢弃或截断) / failed。
 struct StorageBudget {
   uint64_t reserve_bytes;
   uint64_t payload_limit;
 };
 
-// A single worker owns all writer operations. Keep the DDS buffer alive by aliasing
-// its shared_ptr rather than copying or deserializing the payload.
 class BagSink {
 public:
   using Metadata = rosbag2_storage::TopicMetadata;
@@ -31,7 +37,7 @@ public:
     int64_t elapsed;
   };
 private:
-  // Held until the final manifest has been published. Released by the kernel on crash.
+  // 进程存活期间一直持有, 终版 manifest 写完后析构释放; 崩溃时由内核自动释放
   struct RunLock {
     int fd = -1;
     void acquire(const std::filesystem::path &path) {
@@ -48,6 +54,7 @@ private:
     const auto free = std::filesystem::space(run_).available;
     if (free == uintmax_t(-1)) throw std::runtime_error("Cannot determine free disk space");
     available_ = free;
+    // 两条硬线: 磁盘余量低于 reserve, 或本次写入会击穿 payload 配额 → 停录并记原因
     const bool low = free <= budget_.reserve_bytes || next > free - budget_.reserve_bytes;
     if (!low && (!budget_.payload_limit || next <= budget_.payload_limit - payload_.load()))
       return true;
@@ -83,6 +90,7 @@ private:
       while (true) {
         Pending item;
         if (!history_.empty()) {
+          // event 模式: 构造时带来的事件前缓存先入 bag (保持时间序, 写线程内无竞争)
           item = std::move(history_.front());
           history_.pop_front();
         } else {
@@ -103,6 +111,7 @@ private:
         auto bag_msg = std::make_shared<rosbag2_storage::SerializedBagMessage>();
         bag_msg->topic_name = name;
         bag_msg->time_stamp = epoch_ + item.elapsed;
+        // 别名同一块序列化缓冲 (不拷贝), 零拷贝交给 rosbag2
         bag_msg->serialized_data = std::shared_ptr<rcutils_uint8_array_t>(
             item.message, &item.message->get_rcl_serialized_message());
         writer.write(bag_msg);
@@ -128,11 +137,13 @@ public:
     const auto dir = fs::canonical(session["directory"].asString());
     Json::Value local;
     std::ifstream identity(dir/"session_info.json");
+    // 校验目标会话确实属于本 root 且 INCOMPLETE 未关闭, 防止绑到陌生目录
     if (dir.parent_path().parent_path() != base || !fs::is_regular_file(dir/"INCOMPLETE") ||
         !identity || !(identity >> local) || local["session_id"] != session["session_id"] ||
         local["steady_origin_ns"] != session["steady_origin_ns"] ||
         !local["anchor_wall_ns"].isInt64() || !local["anchor_elapsed_ns"].isInt64())
       throw std::runtime_error("Active session does not match local root or session_info.json");
+    // bag 时间戳 = 会话起点墙钟 + elapsed, 与 flight_recorder 的时间轴完全一致
     epoch_ = local["anchor_wall_ns"].asInt64() - local["anchor_elapsed_ns"].asInt64();
     auto parent = dir/"recorder";
     fs::create_directory(parent);
@@ -196,6 +207,7 @@ public:
     }
     if (!capture.isNull()) manifest_["capture"] = capture;
     status(manifest_);
+    // partial = 有丢弃/限额/事件后段被截断/缓存缺口/空捕获, 与 closed 区分, 摘要端据此提示
     const bool partial = limited_ || dropped_ || (!capture.isNull() &&
         (capture["post_truncated"].asBool() || capture["history_limited"].asBool() || !written_));
     manifest_["state"] = failed_ ? "failed" : (partial ? "partial" : "closed");

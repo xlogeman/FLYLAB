@@ -12,7 +12,16 @@
 #include <unistd.h>
 #include <cerrno>
 
-// One session owns the clock, event sequence, ROS control endpoints and archive helper.
+// FlightSession —— 会话生命周期与事件总线
+//
+// open():  建日期/时分秒会话目录 (同秒重名加 _n), 写 INCOMPLETE (未完成标记) 与
+//          .flylab-managed (归属标记, 保留策略只清理带此标记的目录)
+// setup:   session_id 白名单校验 → session_info.json 落盘三钟锚点 (steady/wall/ros, raw_recorder
+//          和离线工具换算时间轴全靠它) → 发布 /flylab/diagnostics/session (latched, raw_recorder
+//          按 publisher GID 认主) → 触发服务 <prefix>/trigger 与外部事件输入 <prefix>/input
+//          (后者做严格 schema 校验: 会话匹配/ALGO_ 前缀/长度/枚举, 拒绝不合规事件)
+// emit():  事件统一编号, 同步写 events.csv + events.jsonl 并发话题; 编号依赖单线程执行器天然串行
+// 收尾:    spawn session_archive.py 采集现场, finish() 写 STOP 等其退出 (最多 3s, 超时 SIGKILL)
 class FlightSession {
   rclcpp::Node &node_;
   CsvWriter &writer_;
@@ -47,6 +56,7 @@ class FlightSession {
     session_["directory"] = fs::absolute(dir_).string();
     const auto profile = std::getenv("FLYLAB_LOG_PROFILE");
     session_["profile"] = profile ? profile : "direct";
+    // anchor_* 三钟锚点: 任意时刻 elapsed = wall - steady_origin, ros 时间轴可离线映射
     session_["steady_origin_ns"] = Json::Int64(origin);
     session_["anchor_elapsed_ns"] = Json::Int64(elapsed());
     session_["anchor_wall_ns"] = Json::Int64(wall_ns());
@@ -69,10 +79,10 @@ class FlightSession {
       });
     subs_.push_back(node_.create_subscription<Text>(prefix + "/input", 20,
       [this, id](Text::ConstSharedPtr msg) {
-        if (msg->data.size() > 16384) return;
+        if (msg->data.size() > 16384) return;  // 上限防滥用, 合规事件都远小于此
         Json::CharReaderBuilder options;
-        options["failIfExtra"] = true;
-        options["stackLimit"] = 32;
+        options["failIfExtra"] = true;         // 多余字段即拒绝, schema 演进须显式升 version
+        options["stackLimit"] = 32;            // 防深嵌套 JSON 打爆栈
         Json::Value e;
         std::string errors;
         std::istringstream input(msg->data);
@@ -105,9 +115,9 @@ public:
     fs::path base = fs::path(root) / path.str();
     fs::create_directories(base.parent_path());
     dir_ = base;
-    for (int n=1; !fs::create_directory(dir_); ++n)
+    for (int n=1; !fs::create_directory(dir_); ++n)   // 同秒重名依次加 _n
       dir_ = base.string() + "_" + std::to_string(n);
-    std::ofstream marker(dir_ / "INCOMPLETE");
+    std::ofstream marker(dir_ / "INCOMPLETE");        // 未完成标记, 收尾时才改名 CLOSED
     if (!marker) throw std::runtime_error("Cannot create session marker");
     marker.close();
     std::ofstream(dir_ / ".flylab-managed") << "v1\n";
@@ -132,7 +142,7 @@ public:
     session_pub_->publish(msg);
   }
 
-  // All events are numbered by the single executor, including external requests.
+  // 事件统一编号入口 (含外部请求), 单线程执行器保证天然串行、编号无竞争
   uint64_t emit(int64_t t, const std::string &type, const std::string &topic,
                 const std::string &source, const std::string &severity = "info",
                 Json::Value data = Json::Value(Json::objectValue)) {
@@ -187,8 +197,8 @@ public:
     if (rclcpp::ok()) publish_session(writer_.failed ? "failed" : "closed");
     if (archive_pid_ > 0) {
       int status = 0;
-      std::ofstream(dir_ / "STOP") << "stop\n";
-      for (int i=0; ; ++i) {
+      std::ofstream(dir_ / "STOP") << "stop\n";    // 归档助手轮询此文件决定收尾
+      for (int i=0; ; ++i) {                       // 最多等 3s, 大会话留给后台独立完成
         auto result = waitpid(archive_pid_, &status, WNOHANG);
         if (result > 0 || (result < 0 && errno != EINTR)) break;
         if (i >= 120) {

@@ -1,4 +1,10 @@
-"""One serialized storage check for flight_recorder, with conservative retention."""
+"""存储门禁 —— flight_recorder/raw_recorder 拉起的独立检查进程, 一次执行做齐三件事:
+日志配额 (超限按保留策略删旧)、保留期清理 (keep_days 整会话 / raw_keep_days 只删原始 bag)、
+磁盘余量硬检查 (含 WSL 宿主盘)。任一不过即退出非 0, 调用方据此停录。
+
+eligible(): 会话目录身份强校验 (命名/CLOSED/归属标记/manifest 自洽/无符号链接与挂载点),
+不合格一律返回 None —— 绝不碰外来文件; enforce() 在 flock 下串行, 并发检查互斥。
+"""
 import fcntl
 import json
 import os
@@ -69,12 +75,12 @@ def enforce(root, total, reserve, host, drive, days, raw_days):
         now = time.time()
         used = size(root)
         candidates = []
-        for day in root.iterdir():
+        for day in root.iterdir():          # 只认 YYYY-MM-DD 目录, 其他一律不动
             if (not re.fullmatch(r'\d{4}-\d\d-\d\d', day.name) or day.is_symlink()
                     or not day.is_dir() or day.is_mount()):
                 continue
             for session in day.iterdir():
-                # Avoid walking manifests and checking mounts for every recent flight.
+                # 配额未满时跳过完整校验 (省去逐目录 rglob), 只按 CLOSED 年龄粗筛
                 if used < total * MIB:
                     try:
                         age = (now - (session/'CLOSED').stat().st_mtime) / 86400
