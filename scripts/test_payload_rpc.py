@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Probe BeimingSim payload RPC without mounting, detaching or changing a device."""
 import argparse
-import json
 import os
 from pathlib import Path
 import sys
@@ -24,7 +23,7 @@ def expect_error(code, method, *args):
 
 
 def probe(client, vehicle):
-    slots = json.loads(client.simGetPayloadStatus(vehicle))['slots']
+    slots = client.simGetPayloadSlots(vehicle)
     print('slots:', slots)
     # No live ID is used for either write probe.
     missing = uuid.uuid4().hex

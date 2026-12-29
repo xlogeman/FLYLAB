@@ -65,7 +65,8 @@ class PayloadTests(unittest.TestCase):
 
     def test_old_server_and_timeout(self):
         self.call.return_value = '{"slots":[]}'
-        self.assertEqual(self.api.simGetPayloadStatus('PX4'), '{"slots":[]}')
+        self.assertEqual(self.api.simGetPayloadSlots('PX4'), [])
+        self.call.assert_called_once_with('simGetPayloadSlots', 'PX4')
         for error in (RPCError('no such method'), TimeoutError('timeout')):
             self.call.side_effect = error
             with self.assertRaises(type(error)):

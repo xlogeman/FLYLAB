@@ -199,19 +199,18 @@ wsl -d ubuntu-22.04
 ## BeimingSim 外设 SDK v1
 
 使用本仓库的 `Cosys-AirSim/PythonClient/cosysairsim`。
-- 挂架管理接口负责查询、挂载和分离。先调用 `simGetPayloadStatus(vehicle_name)`，用 `json.loads` 解析返回的 JSON 字符串，从已挂载的槽位读取 `instance_id`。
+- 挂架管理接口负责查询、挂载和分离。调用 `simGetPayloadSlots(vehicle_name)` 直接取得挂架列表。旧服务端或未初始化的挂架可能缺少实例 ID，SDK 会补为空字符串，此时跳过设备控制。
 - 设备控制接口使用 `vehicle_name` 和 `instance_id` 查询能力、读取属性、修改属性或执行动作。四个方法按 BeimingSim 的 `Docs/PayloadProtocol.md` 编解码，成功时返回 `data` 字典。换装后重新查询 `instance_id`，不要自动重放旧操作。
 
 ```python
-import json
 import os
 import cosysairsim as airsim
 
 client = airsim.MultirotorClient(ip=os.getenv('PX4_SIM_HOST_ADDR') or '127.0.0.1',
                                  port=41451, timeout_value=3)
 vehicle = 'PX4'
-for slot in json.loads(client.simGetPayloadStatus(vehicle))['slots']:
-    if slot['mounted']:
+for slot in client.simGetPayloadSlots(vehicle):
+    if slot['mounted'] and slot['instance_id']:
         instance = slot['instance_id']
         print(client.simGetPayloadCapabilities(vehicle, instance))
         print(client.simGetPayloadProperties(vehicle, instance))
