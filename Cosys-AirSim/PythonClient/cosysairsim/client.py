@@ -2,6 +2,48 @@ from .utils import *
 from .types import *
 import msgpackrpc  # install as admin: pip install rpc-msgpack
 import logging
+import json as _json
+
+
+class PayloadProtocolError(ValueError):
+    """Malformed response or incompatible BeimingSim protocol."""
+
+
+class PayloadError(RuntimeError):
+    """A valid v1 response rejected the operation."""
+
+    def __init__(self, response):
+        self.response = response
+        self.error_code = response['error_code']
+        super().__init__(response['message'] or self.error_code)
+
+
+def _payload_json(values):
+    if not isinstance(values, dict) or any(
+            not isinstance(key, str) or type(value) not in (bool, int, float, str)
+            for key, value in values.items()):
+        raise TypeError('Expected a dict of string keys and scalar payload values')
+    return _json.dumps(values, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+
+
+def _payload_response(raw):
+    try:
+        reply = _json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise PayloadProtocolError('Invalid payload response JSON') from exc
+    if (not isinstance(reply, dict)
+            or type(reply.get('protocol_version')) is not int
+            or reply['protocol_version'] != 1
+            or type(reply.get('success')) is not bool
+            or not isinstance(reply.get('error_code'), str)
+            or not reply['error_code']
+            or reply['success'] != (reply['error_code'] == 'OK')
+            or not isinstance(reply.get('message'), str)
+            or not isinstance(reply.get('data'), dict)):
+        raise PayloadProtocolError('Expected a BeimingSim payload v1 response')
+    if not reply['success']:
+        raise PayloadError(reply)
+    return reply['data']
 
 
 class VehicleClient:
@@ -1260,6 +1302,33 @@ class VehicleClient:
         instance_id identifies one installation. state: none/idle/active/fault. Older servers may omit metadata.
         mounted=false 统一涵盖"未配置"与"已抛投/卸下" (槽位恒挂接, 空挂即无网格体)。"""
         return self.client.call('simGetPayloadStatus', vehicle_name)
+
+    def _payload_call(self, method, vehicle_name, instance_id, *args):
+        # Preserve msgpackrpc transport errors. Never retry an action on a new instance.
+        if not all(isinstance(v, str) for v in (vehicle_name, instance_id, *args)):
+            raise TypeError('Payload RPC arguments must be strings')
+        return _payload_response(self.client.call(method, vehicle_name, instance_id, *args))
+
+    def simGetPayloadCapabilities(self, vehicle_name, instance_id):
+        """Return the properties and actions registered by this installation."""
+        data = self._payload_call('simGetPayloadCapabilities', vehicle_name, instance_id)
+        if not all(isinstance(data.get(k), dict) for k in ('properties', 'actions')):
+            raise PayloadProtocolError('Missing payload capability definitions')
+        return data
+
+    def simGetPayloadProperties(self, vehicle_name, instance_id):
+        """Return the current property snapshot as a dict."""
+        return self._payload_call('simGetPayloadProperties', vehicle_name, instance_id)
+
+    def simSetPayloadProperties(self, vehicle_name, instance_id, properties):
+        """Validate the entire batch on the server. Read back separately if needed."""
+        return self._payload_call('simSetPayloadProperties', vehicle_name, instance_id,
+                                  _payload_json(properties))
+
+    def simExecutePayloadAction(self, vehicle_name, instance_id, action, params=None):
+        """Execute a registered action once, sending {} for omitted parameters."""
+        return self._payload_call('simExecutePayloadAction', vehicle_name, instance_id,
+                                  action, _payload_json({} if params is None else params))
 
     def simDetachPayload(self, vehicle_name='', socket_name=''):
         """BEIMING patch: 分离单个挂载槽位 (生成独立落体实体, 继承机体速度)。

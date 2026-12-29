@@ -195,3 +195,35 @@ wsl -d ubuntu-22.04
 
 之后按 §2 快速开始起 PX4 / 通信链路 / 地面站即可复现实验。
 
+
+## BeimingSim 外设 SDK v1
+
+使用本仓库的 `Cosys-AirSim/PythonClient/cosysairsim`。
+- 挂架管理接口负责查询、挂载和分离。先调用 `simGetPayloadStatus(vehicle_name)`，用 `json.loads` 解析返回的 JSON 字符串，从已挂载的槽位读取 `instance_id`。
+- 设备控制接口使用 `vehicle_name` 和 `instance_id` 查询能力、读取属性、修改属性或执行动作。四个方法按 BeimingSim 的 `Docs/PayloadProtocol.md` 编解码，成功时返回 `data` 字典。换装后重新查询 `instance_id`，不要自动重放旧操作。
+
+```python
+import json
+import os
+import cosysairsim as airsim
+
+client = airsim.MultirotorClient(ip=os.getenv('PX4_SIM_HOST_ADDR') or '127.0.0.1',
+                                 port=41451, timeout_value=3)
+vehicle = 'PX4'
+for slot in json.loads(client.simGetPayloadStatus(vehicle))['slots']:
+    if slot['mounted']:
+        instance = slot['instance_id']
+        print(client.simGetPayloadCapabilities(vehicle, instance))
+        print(client.simGetPayloadProperties(vehicle, instance))
+```
+
+- `simSetPayloadProperties(vehicle_name, instance_id, properties)` 接受属性字典。
+- `simExecutePayloadAction(vehicle_name, instance_id, action, params=None)` 接受动作名及参数字典，省略参数时发送空对象。
+- 默认外设没有注册专属能力。服务端拒绝操作时捕获 `airsim.PayloadError` 并检查 `error_code`。协议格式或版本错误抛出 `airsim.PayloadProtocolError`。超时、断连和服务端未提供对应方法等异常沿用 msgpackrpc。超时不代表动作没有执行。
+
+在 flylab 根目录执行。离线测试无需 UE。联调脚本默认读取 `PX4_SIM_HOST_ADDR`，未设置时使用本机，可用 `--host` 指定 Windows 地址。只查询实际设备，用随机无效 ID 验证错误处理，不挂载或分离。空挂时跳过有效实例读取。
+
+```bash
+python3 scripts/test_payload_sdk.py -v
+python3 scripts/test_payload_rpc.py --vehicle PX4 --port 41451 --timeout 3
+```
