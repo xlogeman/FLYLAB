@@ -4,6 +4,14 @@
 
 namespace flylab_control
 {
+struct So3MotionLimits
+{
+  double horizontal = 2.0;
+  double vertical = 1.0;
+  double acceleration = 1.5;
+  bool valid() const;
+};
+
 // World ENU reference, body-relative stick input. One instance per takeover.
 class So3Teleop
 {
@@ -12,7 +20,8 @@ public:
   static constexpr double max_period = 0.25;
   static constexpr double max_error = 3.0;
   Failure lastFailure() const {return failure_;}
-  So3Teleop(const So3Config & config, const Eigen::Vector3d & position, double yaw);
+  So3Teleop(const So3Config & config, const Eigen::Vector3d & position, double yaw,
+    So3MotionLimits limits = {});
   std::optional<So3Output> step(
     const So3State & state, StickInput stick, double yaw_rate, double dt);
   const So3Reference & reference() const {return ref_;}
@@ -20,6 +29,7 @@ public:
 private:
   Failure failure_ = Failure::None;
   So3Controller controller_;
+  So3MotionLimits limits_;
   So3Reference ref_;
 };
 }

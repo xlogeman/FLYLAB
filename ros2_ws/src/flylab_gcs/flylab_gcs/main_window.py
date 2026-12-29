@@ -421,6 +421,9 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         机型无关且被动等待 PX4 重连 (Agent 等 PX4 来连, MAVROS 监听
         udp://:14542 等 PX4 推流), PX4 重启后自动恢复, 不参与断开。
         PX4 未运行时无事可做 (链路空转无害, 不替用户做启动决策)。"""
+        if self.teleop_act.isChecked():
+            self.teleop_act.setChecked(False)
+            self.log.info('机型变更，退出手动遥控。重新接管时将加载新机型配置')
         if not self.px4.is_running():
             self.log.info(f'机型变更 ({old} → {new}): PX4 未在运行, '
                           '通信链路不受影响, 点击 PX4 按钮可按新机型启动')

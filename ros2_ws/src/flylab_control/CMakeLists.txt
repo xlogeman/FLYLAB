@@ -61,6 +61,7 @@ ament_target_dependencies(
 install(TARGETS flylab_control flylab_control_math EXPORT export_flylab_control
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib)
+install(DIRECTORY configs DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
 
 ament_export_targets(export_flylab_control HAS_LIBRARY_TARGET)

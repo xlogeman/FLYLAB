@@ -115,6 +115,10 @@ public:
       RCLCPP_ERROR(get_logger(), "未知链路 '%s' (可选 mavros|uxrce)", link_.c_str());
       throw std::runtime_error("unknown link: " + link_);
     }
+    profile_ = declare_parameter<std::string>("vehicle_profile", "manual");
+    motion_ = {declare_parameter<double>("so3_v_xy", 2.0),
+      declare_parameter<double>("so3_v_z", 1.0),
+      declare_parameter<double>("so3_accel", 1.5)};
     limits_ = {declare_parameter<double>("hover_thrust", 0.5),
       declare_parameter<double>("thrust_span", 0.15),
       declare_parameter<double>("tilt_deg", 15.0) * M_PI / 180, yaw_rate_rad_};
@@ -124,6 +128,11 @@ public:
     so3_config_.kv = {kv, kv, declare_parameter<double>("so3_kv_z", 4.0)};
     so3_config_.hover_thrust = limits_.hover;
     so3_config_.max_tilt_rad = limits_.tilt_rad;
+    RCLCPP_INFO(get_logger(),
+      "遥控参数 %s hover=%.3f span=%.3f tilt=%.1f kp=%.2f/%.2f kv=%.2f/%.2f v=%.2f/%.2f a=%.2f",
+      profile_.c_str(), limits_.hover, limits_.span, limits_.tilt_rad * 180 / M_PI,
+      so3_config_.kp.x(), so3_config_.kp.z(), so3_config_.kv.x(), so3_config_.kv.z(),
+      motion_.horizontal, motion_.vertical, motion_.acceleration);
     // Non-owning. Only the guarded attitude output may use the underlying transport.
     transport_ = inner.get();
     client_ = std::make_unique<CbfOffboardClient>(
@@ -339,6 +348,8 @@ private:
   Mode mode_ = Mode::Velocity;
   std::optional<Mode> requested_;
   So3Config so3_config_;
+  So3MotionLimits motion_;
+  std::string profile_;
   std::optional<So3Teleop> so3_;
   bool brake_ = false;
   std::string mode_reason_;
@@ -368,7 +379,7 @@ private:
     std::ostringstream out;
     out << std::fixed << std::setprecision(3)
         << (so3_ ? "[SO3] " : "[姿态] ") << reason << "，回退速度控制"
-        << " | " << link_ << " dt=" << dt * 1000 << " ms"
+        << " | " << link_ << " " << profile_ << " hover=" << limits_.hover << " dt=" << dt * 1000 << " ms"
         << " 杆[前,右,升,左转]=[" << a.forward << "," << a.right << ","
         << a.up << "," << a.left_yaw << "]";
     if (so3_) {
@@ -430,6 +441,8 @@ private:
         restoreVelocity("请关闭安全模式并确认 OFFBOARD 接管");
       } else if (!transport_->attitudeSetpointReady()) {
         restoreVelocity("MAVROS 姿态链路未就绪 (thrust_scaling 设置中)");
+      } else if (profile_ == "velocity_only") {
+        restoreVelocity("无有效机型配置，仅支持速度控制");
       } else if (!limits_.valid()) {
         restoreVelocity("姿态控制参数无效");
       } else if (!transport_->attitudeFresh() || !att.valid || !(std::abs(q.norm()-1) < 0.01)) {
@@ -442,6 +455,8 @@ private:
         if (!centered || !v.valid || !(state.velocity.norm() < 0.5) ||
           rotation(2, 2) < std::cos(5 * M_PI / 180)) {
           mode_reason_ = "请回中并稳定悬停后再切换";
+        } else if (desired == Mode::So3 && !motion_.valid()) {
+          mode_reason_ = "SO(3) 运动限制无效";
         } else if (desired == Mode::So3 && !odom) {
           mode_reason_ = "SO(3) 位置或速度反馈无效";
         } else if (desired == Mode::So3 && (!so3_config_.kp.allFinite() ||
@@ -452,7 +467,7 @@ private:
           mapper_.reset();
           so3_.reset();
           if (desired == Mode::So3) {
-            so3_.emplace(so3_config_, state.position, yaw);
+            so3_.emplace(so3_config_, state.position, yaw, motion_);
           } else {
             mapper_.emplace(limits_);
             mapper_->reset(yaw);

@@ -1,12 +1,21 @@
 #include <flylab_control/controllers/teleop/so3_teleop.hpp>
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace flylab_control
 {
-So3Teleop::So3Teleop(const So3Config & config, const Eigen::Vector3d & position, double yaw)
-: controller_(config)
+bool So3MotionLimits::valid() const
 {
+  return horizontal > 0 && vertical > 0 && acceleration > 0 &&
+         std::isfinite(horizontal) && std::isfinite(vertical) && std::isfinite(acceleration);
+}
+
+So3Teleop::So3Teleop(const So3Config & config, const Eigen::Vector3d & position, double yaw,
+  So3MotionLimits limits)
+: controller_(config), limits_(limits)
+{
+  if (!limits_.valid()) {throw std::invalid_argument("Invalid SO(3) motion limits");}
   ref_.position = position;
   ref_.yaw = yaw;
 }
@@ -36,17 +45,16 @@ std::optional<So3Output> So3Teleop::step(
 
   ref_.yaw = std::remainder(ref_.yaw + a.left_yaw * yaw_rate * dt, 2 * M_PI);
   const double c = std::cos(ref_.yaw), s = std::sin(ref_.yaw);
-  // SITL limits: 2 m/s horizontal, 1 m/s vertical, 1.5 m/s² combined.
-  const double scale = 2.0 / std::max(1.0, std::hypot(a.forward, a.right));
+  const double scale = limits_.horizontal / std::max(1.0, std::hypot(a.forward, a.right));
   const Eigen::Vector3d desired(scale * (c*a.forward + s*a.right),
-    scale * (s*a.forward - c*a.right), a.up);
+    scale * (s*a.forward - c*a.right), limits_.vertical * a.up);
   const Eigen::Vector3d delta = desired - ref_.velocity;
   const double distance = delta.norm();
   const auto previous = ref_.velocity;
-  if (distance <= 1.5 * dt) {
+  if (distance <= limits_.acceleration * dt) {
     ref_.velocity = desired;
   } else {
-    ref_.velocity += delta * (1.5 * dt / distance);
+    ref_.velocity += delta * (limits_.acceleration * dt / distance);
   }
   ref_.acceleration.setZero();
   if (dt > 0) {ref_.acceleration = (ref_.velocity - previous) / dt;}

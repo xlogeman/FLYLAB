@@ -53,8 +53,6 @@ TELEOP_START_CMD = 'teleop_start'
 TELEOP_STOP_CMD = 'teleop_stop'
 TELEOP_CMD = ['ros2', 'run', 'flylab_vision', 'teleop_node',
               '--ros-args',
-              '-p', 'hover_thrust:=0.5',  # SITL 初值，按机型标定
-              '-p', 'thrust_span:=0.15', '-p', 'tilt_deg:=15.0',
               '-p', 'v_xy:=10.0',          # 平移速度上限 m/s (默认5.0; 飞控按 MPC_XY_VEL_MAX 二次夹紧)
               '-p', 'v_z:=3.0',            # 升降速度上限 m/s (默认2.0; 飞控按 MPC_Z_VEL_MAX_UP/DN 二次夹紧)
               '-p', f'yaw_rate_deg:={TELEOP_YAW_RATE_DEG_S}']  # 与 gimbal.TELEOP_YAW_RATE_DEG_S 同源

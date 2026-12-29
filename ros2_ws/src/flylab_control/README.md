@@ -8,7 +8,7 @@
 也传递此依赖。数学代码只依赖 Eigen 和 C++17。
 
 控制器不订阅话题、不发指令，也不改变现有节点的控制模式。姿态内环仍由 PX4 负责。
-本版本不含扰动观测器、积分项或机型参数表。
+数学库不含扰动观测器或积分项。地面站负责为遥控节点加载机型配置。
 
 ### 输入和输出
 
@@ -32,6 +32,35 @@
 `test_so3_controller` 验证外环计算，`test_attitude_thrust` 使用隔离的 ROS 话题
 验证执行层消息。两者均不验证实际机型的推力曲线和 PX4 闭环稳定性。
 
+## 遥控机型配置（SITL）
+
+地面站每次启动手动遥控时读取安装目录中的
+`share/flylab_control/configs/vehicle_profiles/<PX4 target>.yaml`。
+以地面站启动的 PX4 机型为准，外部启动时可从 AirSim 识别。
+两者冲突、无法判型、配置缺失或校验失败时只开放速度模式。
+切换 AirSim 机型后需重新接管。参数在本次接管期间固定。
+地面站显示配置摘要，teleop_node 启动时打印实际收到的参数。
+
+| PX4 机型 | hover_thrust | thrust_span（仅姿态模式） |
+|---|---:|---:|
+| Iris | 0.5 | 0.15 |
+| X050 | 0.15 | 0.03 |
+| X100 | 0.15 | 0.03 |
+| X300 | 0.275 | 0.10 |
+
+悬停值取自仓库中 PX4 的 MPC_THR_HOVER 默认值或机型脚本，未读取在线 HTE。
+推力幅度、倾角、增益和参考运动限制是仿真初值，仍需按机型验证。
+新增机型时，在地面站 PX4_MODELS 注册并复制配置，将文件名和
+vehicle_profile 改为完整 target。修改源码配置后在 ros2_ws 运行
+`colcon build --packages-select flylab_control` 以更新安装副本。
+单独启动节点时可用 ROS 参数文件，例如在已加载环境的 ros2_ws 中运行
+
+```bash
+ros2 run flylab_vision teleop_node --ros-args --params-file install/flylab_control/share/flylab_control/configs/vehicle_profiles/none_fucker_coax_x100.yaml
+```
+
+单独启动不带参数文件时沿用原有 manual 默认值，不自动识别机型。
+
 ## 手动遥控的姿态模式（方案 A，SITL）
 
 地面站启动 MAVROS 时无需配置 thrust_scaling——flylab_control 的 MAVROS
@@ -43,8 +72,7 @@
 已下发姿态指令，不代表 PX4 已执行。从菜单选择「速度控制」恢复制动，回中后重新给杆。
 
 右杆向前压机头、向右右倾，合成倾角上限 tilt_deg 默认 15°。左杆水平控制
-航向积分，竖直控制归一化总推力 hover_thrust ± thrust_span，默认 0.5 ± 0.15。
-在 flylab_gcs/config/commands.py 的 TELEOP_CMD 中按仿真机型标定。
+航向积分，竖直控制归一化总推力 hover_thrust ± thrust_span，具体值见上表。
 回中仅恢复水平、保持目标航向和中位推力，不刹车、不定高、无倾角推力补偿。
 速度 CBF 与限速不作用于姿态模式。遥控输入应周期发送，400 ms 无输入即制动，
 500 ms 无姿态更新也退出姿态控制。模式回报话题为 /flylab/teleop_mode。
@@ -53,7 +81,8 @@
 
 满足上述进入条件且位置和速度有效时，选择「SO(3) 控制」。蓝色表示遥控节点
 正在下发 SO(3) 输出。接管时锁定当前位置和航向。右杆按目标航向控制平移，
-左杆控制升降与偏航。水平限速 2 m/s，垂直限速 1 m/s，合成加速度参考上限
+左杆控制升降与偏航。so3_v_xy、so3_v_z、so3_accel 分别设置
+水平限速 2 m/s，垂直限速 1 m/s，合成加速度参考上限
 1.5 m/s²。回中后先减速，再保持预计停止点。限速滑杆和速度 CBF 仅用于速度模式。
 
 teleop_node 的 ROS 参数 so3_kp_xy、so3_kv_xy、so3_kp_z、so3_kv_z 默认分别为

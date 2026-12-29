@@ -20,6 +20,7 @@ from PyQt5.QtWidgets import QGroupBox, QHBoxLayout, QLabel, QPushButton, \
     QSlider, QVBoxLayout
 
 from .. import config
+from ..config.vehicle_profiles import load_profile, profile_args, resolve_target
 from ..gamepad import GamepadReader
 from ..teleop_pad import VirtualJoystick
 from .takeover_panel import make_action_pair
@@ -149,7 +150,8 @@ class TeleopPanelMixin:
         self._mode_btn.setEnabled(False)
         self._mode_btn.setToolTip(
             '关闭安全模式，回中悬停后切换。姿态模式松杆不刹车、不定高。'
-            'SO(3) 水平 2 m/s、升降 1 m/s。滑杆仅用于速度模式。')
+            'SO(3) 使用机型配置。滑杆仅用于速度模式。')
+        self._profile_info = ''
         menu = QMenu(self._mode_btn)
         self._mode_btn.setMenu(menu)
         group = QActionGroup(menu)
@@ -251,7 +253,7 @@ class TeleopPanelMixin:
             if reason:
                 self.log.error(reason)
             elif mode == 'so3':
-                self.log.info('SO(3) 已开启，水平限速 2 m/s，升降限速 1 m/s，回中制动定点')
+                self.log.info(f'SO(3) 已开启，回中制动定点。{self._profile_info}')
             elif attitude:
                 self.log.info('姿态控制已开启，松杆不刹车、不定高')
             else:
@@ -429,6 +431,27 @@ class TeleopPanelMixin:
 
     # ---------- 接管启停与状态联动 ----------
 
+    def _teleop_profile_args(self):
+        model = self.camera_tab.grabber.get_vehicle_model()
+        try:
+            target = resolve_target(self._px4_target(), model)
+            p = load_profile(target)
+        except (ValueError, OSError, OverflowError) as exc:
+            self._profile_info = ''
+            self.log.error(f'机型配置异常，仅开放速度控制。{exc}')
+            args = ['-p', 'vehicle_profile:=velocity_only']
+        else:
+            self._profile_info = (
+                f"{target} 悬停推力 {p['hover_thrust']}，姿态推力幅度 ±{p['thrust_span']}，"
+                f"倾角 {p['tilt_deg']}°，水平/升降 {p['so3_v_xy']}/{p['so3_v_z']} m/s，"
+                f"加速度 {p['so3_accel']} m/s²，水平/垂直 Kp {p['so3_kp_xy']}/{p['so3_kp_z']}，"
+                f"Kv {p['so3_kv_xy']}/{p['so3_kv_z']}")
+            self.log.info('遥控机型配置 ' + self._profile_info)
+            args = profile_args(p)
+        for key in ('attitude', 'so3'):
+            self._mode_actions[key].setEnabled(bool(self._profile_info))
+        return args
+
     def _on_teleop_toggle(self):
         if self.teleop_act.isChecked():
             # 遥控接管优先 (防炸机出口): 先取消反控, 节点交还 offboard
@@ -447,7 +470,7 @@ class TeleopPanelMixin:
                 self.log.info('手动遥控接管, 已自动退出避障链路')
             # 链路参数跟随工具栏所选链路 (mavros / uxrce)
             link = self._selected_link() or 'mavros'
-            cmd = list(config.TELEOP_CMD) + ['--ros-args', '-p', f'link:={link}']
+            cmd = [*config.TELEOP_CMD, '-p', f'link:={link}', *self._teleop_profile_args()]
             self.teleop_proc.start(cmd, capture_output=True)
             # 等节点完成 DDS 发现 + 收到飞控状态后再发接管指令 (重发多次, 节点幂等)
             QTimer.singleShot(1000, lambda: self._send_teleop_start(6))

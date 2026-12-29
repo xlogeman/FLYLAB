@@ -5,6 +5,19 @@ namespace flylab_control
 namespace
 {
 const So3Config cfg{{2, 2, 4}, {3, 3, 4}, 0.5, M_PI / 12};
+TEST(So3Teleop, VehicleLimits)
+{
+  So3State state;
+  So3Teleop m(cfg, state.position, 0, {0.4, 0.2, 0.5});
+  for (int i = 0; i < 30; ++i) {
+    ASSERT_TRUE(m.step(state, {1, 0, 1, 0}, 1, 0.04));
+    EXPECT_LE(m.reference().acceleration.norm(), 0.500001);
+  }
+  EXPECT_DOUBLE_EQ(m.reference().velocity.x(), 0.4);
+  EXPECT_DOUBLE_EQ(m.reference().velocity.z(), 0.2);
+  EXPECT_FALSE((So3MotionLimits{1, 1, 0}.valid()));
+  EXPECT_FALSE((So3MotionLimits{1, NAN, 1}.valid()));
+}
 TEST(So3Teleop, HoldAndCorrect)
 {
   So3State state{{5, 2, 3}, {0, 0, 0}};

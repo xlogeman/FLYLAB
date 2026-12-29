@@ -1,0 +1,14 @@
+# SITL 70004：hover_thrust 取 PX4 MPC_THR_HOVER 启动值，其余为调试初值。
+teleop_node:
+  ros__parameters:
+    vehicle_profile: none_fucker_coax_x100
+    hover_thrust: 0.15
+    thrust_span: 0.03  # 仅直接姿态模式
+    tilt_deg: 15.0
+    so3_kp_xy: 2.0
+    so3_kv_xy: 3.0
+    so3_kp_z: 4.0
+    so3_kv_z: 4.0
+    so3_v_xy: 2.0  # m/s
+    so3_v_z: 1.0   # m/s
+    so3_accel: 1.5 # m/s²
