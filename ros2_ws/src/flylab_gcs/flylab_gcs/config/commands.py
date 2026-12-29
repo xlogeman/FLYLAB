@@ -46,6 +46,7 @@ TRACK_TAKEOVER_BODYFOLLOW_HORIZ = 'bodyfollow_horiz'  # 机体跟随-水平: 保
 TRACK_TAKEOVER_BODYFOLLOW_SLANT = 'bodyfollow_slant'  # 机体跟随-直线: 斜距半径 + 俯角观察角球面跟随
 
 # ---------- 手动遥控 (双摇杆 → offboard 速度, 执行节点 flylab_vision/teleop_node) ----------
+TELEOP_SO3_CMD = 'teleop_so3'
 TELEOP_ATTITUDE_CMD = 'teleop_attitude'
 TELEOP_VELOCITY_CMD = 'teleop_velocity'
 TELEOP_START_CMD = 'teleop_start'

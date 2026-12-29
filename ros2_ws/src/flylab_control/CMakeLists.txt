@@ -45,7 +45,8 @@ if(NOT link_result EQUAL 0)
 endif()
 # Standalone numerical component. No ROS, PX4 or transport dependencies.
 add_library(flylab_control_math STATIC src/controllers/so3/so3_controller.cpp
-  src/controllers/teleop/attitude_mapper.cpp)
+  src/controllers/teleop/attitude_mapper.cpp
+  src/controllers/teleop/so3_teleop.cpp)
 target_compile_features(flylab_control_math PUBLIC cxx_std_17)
 target_include_directories(flylab_control_math PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
@@ -69,6 +70,8 @@ ament_export_dependencies(
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_so3_teleop test/test_so3_teleop.cpp)
+  target_link_libraries(test_so3_teleop flylab_control_math)
   ament_add_gtest(test_attitude_mapper test/test_attitude_mapper.cpp)
   target_link_libraries(test_attitude_mapper flylab_control_math)
   ament_add_gtest(test_so3_controller test/test_so3_controller.cpp)

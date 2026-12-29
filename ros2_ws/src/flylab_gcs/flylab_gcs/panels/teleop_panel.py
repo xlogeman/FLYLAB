@@ -148,18 +148,18 @@ class TeleopPanelMixin:
         self._mode_btn = QPushButton('速度控制')
         self._mode_btn.setEnabled(False)
         self._mode_btn.setToolTip(
-            '关闭安全模式，回中悬停后切换。姿态模式松杆不刹车、不定高，速度限制无效。')
+            '关闭安全模式，回中悬停后切换。姿态模式松杆不刹车、不定高。'
+            'SO(3) 水平 2 m/s、升降 1 m/s。滑杆仅用于速度模式。')
         menu = QMenu(self._mode_btn)
         self._mode_btn.setMenu(menu)
         group = QActionGroup(menu)
         group.setExclusive(True)
         self._mode_actions = {}
         for key, label in [('velocity', '速度控制'), ('attitude', '姿态控制'),
-                           ('so3', 'SO(3) 控制（待接入）')]:
+                           ('so3', 'SO(3) 控制')]:
             action = menu.addAction(label)
             action.setCheckable(True)
             action.setData(key)
-            action.setEnabled(key != 'so3')
             group.addAction(action)
             self._mode_actions[key] = action
         self._mode_actions['velocity'].setChecked(True)
@@ -199,7 +199,8 @@ class TeleopPanelMixin:
         if target == current or not self._mode_btn.isEnabled():
             return
         commands = {'velocity': config.TELEOP_VELOCITY_CMD,
-                    'attitude': config.TELEOP_ATTITUDE_CMD}
+                    'attitude': config.TELEOP_ATTITUDE_CMD,
+                    'so3': config.TELEOP_SO3_CMD}
         if target not in commands or self._safety_btn.isChecked():
             return
         self._mode_pending = target
@@ -213,14 +214,15 @@ class TeleopPanelMixin:
         action.setChecked(True)
         self._mode_btn.setText(action.text())
         attitude = mode == 'attitude'
+        color = {'attitude': '#bd570c', 'so3': '#176ab5'}.get(mode)
         self._mode_btn.setStyleSheet(
-            'QPushButton { background-color: #bd570c; color: white; }' if attitude else '')
+            f'QPushButton {{ background-color: {color}; color: white; }}' if color else '')
         left, right = self._stick_groups
         left.setTitle('推力 / 偏航' if attitude else '高度 / 偏航')
         right.setTitle('俯仰 / 横滚' if attitude else '平移 (机头方向)')
         for slider in (self._teleop_v_z_slider, self._teleop_v_xy_slider):
-            slider.setEnabled(not attitude)
-        self._safety_btn.setEnabled(self._safety_allowed and not attitude)
+            slider.setEnabled(mode == 'velocity')
+        self._safety_btn.setEnabled(self._safety_allowed and mode == 'velocity')
 
     def _sync_mode(self):
         feedback, received = self.node.teleop_mode
@@ -233,7 +235,7 @@ class TeleopPanelMixin:
                 self._mode_pending = 'velocity'
             return
         mode = feedback.partition(':')[0]
-        if mode not in ('velocity', 'attitude'):
+        if mode not in self._mode_actions:
             self._mode_btn.setEnabled(False)
             return
         attitude = mode == 'attitude'
@@ -248,11 +250,13 @@ class TeleopPanelMixin:
             reason = feedback.partition(':')[2]
             if reason:
                 self.log.error(reason)
+            elif mode == 'so3':
+                self.log.info('SO(3) 已开启，水平限速 2 m/s，升降限速 1 m/s，回中制动定点')
             elif attitude:
                 self.log.info('姿态控制已开启，松杆不刹车、不定高')
             else:
                 self.log.info('速度控制已开启')
-        self._safety_btn.setEnabled(self._safety_allowed and not attitude)
+        self._safety_btn.setEnabled(self._safety_allowed and mode == 'velocity')
         self._mode_btn.setEnabled(not self._safety_btn.isChecked())
 
     def _follow_tick(self):
@@ -377,7 +381,7 @@ class TeleopPanelMixin:
         _on_safety_toggle(False) → 发布 cbf_enable=False + 回收
         cbf_pc_selector), 防止滤波开关脱离控制上下文残留生效。"""
         self._safety_allowed = control_active
-        self._safety_btn.setEnabled(control_active and not self._mode_actions['attitude'].isChecked()
+        self._safety_btn.setEnabled(control_active and self._mode_actions['velocity'].isChecked()
                                     and self._mode_pending is None)
         if not control_active and self._safety_btn.isChecked():
             self._safety_btn.setChecked(False)

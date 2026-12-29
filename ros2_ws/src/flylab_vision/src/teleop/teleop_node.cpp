@@ -26,9 +26,11 @@
 /// 回中悬停 (sendHover) 与零指令永不过滤波 (悬停防撞是飞控定点环职责);
 /// 俯冲打击等蓄意贴近目标的模式可经装饰器 setBypass() 整体旁路。
 
-#include <flylab_control/controllers/teleop/attitude_mapper.hpp>
+#include <flylab_control/controllers/teleop/so3_teleop.hpp>
 #include <cmath>
 #include <cstring>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -116,6 +118,12 @@ public:
     limits_ = {declare_parameter<double>("hover_thrust", 0.5),
       declare_parameter<double>("thrust_span", 0.15),
       declare_parameter<double>("tilt_deg", 15.0) * M_PI / 180, yaw_rate_rad_};
+    const double kp = declare_parameter<double>("so3_kp_xy", 2.0);
+    const double kv = declare_parameter<double>("so3_kv_xy", 3.0);
+    so3_config_.kp = {kp, kp, declare_parameter<double>("so3_kp_z", 4.0)};
+    so3_config_.kv = {kv, kv, declare_parameter<double>("so3_kv_z", 4.0)};
+    so3_config_.hover_thrust = limits_.hover;
+    so3_config_.max_tilt_rad = limits_.tilt_rad;
     // Non-owning. Only the guarded attitude output may use the underlying transport.
     transport_ = inner.get();
     client_ = std::make_unique<CbfOffboardClient>(
@@ -133,7 +141,9 @@ public:
           requestStop();
         } else if (state_ == State::ENGAGED) {
           if (msg->data == "teleop_attitude") {
-            enter_requested_ = true;
+            requested_ = Mode::Attitude;
+          } else if (msg->data == "teleop_so3") {
+            requested_ = Mode::So3;
           } else if (msg->data == "teleop_velocity") {
             restoreVelocity("");
           }
@@ -325,24 +335,71 @@ private:
   Px4OffboardClientBase * transport_ = nullptr;
   AttitudeLimits limits_{};
   std::optional<AttitudeMapper> mapper_;
-  bool enter_requested_ = false;
+  enum class Mode {Velocity, Attitude, So3};
+  Mode mode_ = Mode::Velocity;
+  std::optional<Mode> requested_;
+  So3Config so3_config_;
+  std::optional<So3Teleop> so3_;
   bool brake_ = false;
   std::string mode_reason_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr mode_pub_;
 
   void restoreVelocity(const std::string & reason)
   {
-    brake_ = brake_ || mapper_.has_value();
+    brake_ = brake_ || mode_ != Mode::Velocity;
+    mode_ = Mode::Velocity;
+    so3_.reset();
     mapper_.reset();
-    enter_requested_ = false;
+    requested_.reset();
     mode_reason_ = reason;
   }
 
-  // Shared with a future SO(3) producer (orientation, thrust). CBF is velocity-only.
+  // Shared by direct attitude and SO(3) (orientation, thrust). CBF is velocity-only.
   bool sendTarget(const Eigen::Quaterniond & q, double thrust)
   {
     return !client_->cbfEnabled() && transport_->sendAttitudeThrustENU(
       {q.w(), q.x(), q.y(), q.z(), thrust});
+  }
+
+  // Only format a snapshot on failure, before restoreVelocity clears the reference.
+  std::string failureSnapshot(
+    const So3State & state, StickInput a, double dt, const std::string & reason) const
+  {
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(3)
+        << (so3_ ? "[SO3] " : "[姿态] ") << reason << "，回退速度控制"
+        << " | " << link_ << " dt=" << dt * 1000 << " ms"
+        << " 杆[前,右,升,左转]=[" << a.forward << "," << a.right << ","
+        << a.up << "," << a.left_yaw << "]";
+    if (so3_) {
+      const auto & ref = so3_->reference();
+      const Eigen::Vector3d dp = ref.position - state.position;
+      const Eigen::Vector3d dv = ref.velocity - state.velocity;
+      out << " | 位置误差=" << dp.norm() << " m (水平=" << dp.head<2>().norm()
+          << " 高度差=" << dp.z() << ") 速度误差=" << dv.norm() << " m/s"
+          << " | ENU 位置[m] 参考[" << ref.position.transpose()
+          << "] 实际[" << state.position.transpose() << "] 速度[m/s] 参考["
+          << ref.velocity.transpose() << "] 实际[" << state.velocity.transpose()
+          << "] 加速度前馈[m/s²]=[" << ref.acceleration.transpose() << "]";
+    }
+    return out.str();
+  }
+
+  std::string generationFailure(double dt) const
+  {
+    if (!so3_) {
+      return dt >= 0 && dt <= 0.25 ? "姿态映射无效" : "控制周期异常 (允许 0–250 ms)";
+    }
+    using Failure = So3Teleop::Failure;
+    switch (so3_->lastFailure()) {
+      case Failure::Period: return "控制周期异常 (允许 0–250 ms)";
+      case Failure::State: return "位置或速度含非有限值";
+      case Failure::Input: return "摇杆或偏航速率无效";
+      case Failure::Tracking: return "三维位置跟踪误差超过 3 m";
+      case Failure::Controller: return "SO(3) 外环计算无有效输出";
+      case Failure::None: return "未生成姿态指令";
+    }
+    return "未知计算错误";
   }
 
   void drive()
@@ -355,13 +412,20 @@ private:
     const bool centered = !a.forward && !a.right && !a.up && !a.left_yaw;
     const bool valid = std::abs(a.forward) <= 1 && std::abs(a.right) <= 1 &&
       std::abs(a.up) <= 1 && std::abs(a.left_yaw) <= 1;
-    if (enter_requested_ || mapper_) {
-      enter_requested_ = false;
+    So3State state;
+    if (requested_ || mode_ != Mode::Velocity) {
+      const Mode desired = requested_.value_or(mode_);
+      requested_.reset();
       const auto att = client_->attitudeNED();
       const auto v = client_->velocityNED();
+      const auto p = client_->localPosition();
+      state.position = Eigen::Vector3d(p.y, p.x, -p.z);
+      state.velocity = Eigen::Vector3d(v.y, v.x, -v.z);
+      const bool odom = p.xy_valid && p.z_valid && v.valid &&
+        state.position.allFinite() && state.velocity.allFinite();
       const Eigen::Quaterniond q(att.w, att.x, att.y, att.z);
       if (!fresh || !valid) {
-        restoreVelocity("摇杆输入超时或无效");
+        restoreVelocity(!fresh ? "摇杆输入超时 (≥400 ms)" : "摇杆输入非有限或超过 [-1,1]");
       } else if (client_->cbfEnabled() || !client_->isOffboard()) {
         restoreVelocity("请关闭安全模式并确认 OFFBOARD 接管");
       } else if (!transport_->attitudeSetpointReady()) {
@@ -370,29 +434,59 @@ private:
         restoreVelocity("姿态控制参数无效");
       } else if (!transport_->attitudeFresh() || !att.valid || !(std::abs(q.norm()-1) < 0.01)) {
         restoreVelocity("姿态数据过期或无效");
-      } else if (!mapper_) {
-        // Snapshot is NED -> FRD. Invert it to get the nose direction in NED.
+      } else if (mode_ == Mode::So3 && !odom) {
+        restoreVelocity("SO(3) 位置或速度反馈无效");
+      } else if (desired != mode_) {
         const auto rotation = q.normalized().conjugate().toRotationMatrix();
-        if (!centered || !v.valid || !(std::hypot(v.x, v.y, v.z) < 0.5) ||
+        const double yaw = std::atan2(rotation(0, 0), rotation(1, 0));
+        if (!centered || !v.valid || !(state.velocity.norm() < 0.5) ||
           rotation(2, 2) < std::cos(5 * M_PI / 180)) {
-          restoreVelocity("请回中并稳定悬停后再切换");
+          mode_reason_ = "请回中并稳定悬停后再切换";
+        } else if (desired == Mode::So3 && !odom) {
+          mode_reason_ = "SO(3) 位置或速度反馈无效";
+        } else if (desired == Mode::So3 && (!so3_config_.kp.allFinite() ||
+          !so3_config_.kv.allFinite() || so3_config_.kp.minCoeff() <= 0 ||
+          so3_config_.kv.minCoeff() <= 0)) {
+          mode_reason_ = "SO(3) 增益无效";
         } else {
-          mapper_.emplace(limits_);
-          mapper_->reset(std::atan2(rotation(0, 0), rotation(1, 0)));
+          mapper_.reset();
+          so3_.reset();
+          if (desired == Mode::So3) {
+            so3_.emplace(so3_config_, state.position, yaw);
+          } else {
+            mapper_.emplace(limits_);
+            mapper_->reset(yaw);
+          }
+          mode_ = desired;
           last_step_ = t;
           brake_ = false;
           mode_reason_.clear();
         }
       }
     }
-    if (mapper_) {
-      const auto target = mapper_->step(a, std::chrono::duration<double>(t-last_step_).count());
+    if (mode_ != Mode::Velocity) {
+      const double dt = std::chrono::duration<double>(t - last_step_).count();
       last_step_ = t;
-      if (!target || !sendTarget(target->orientation, target->thrust)) {
-        restoreVelocity("姿态指令生成或发布失败");
+      const auto publish = [&](const auto & target) {
+        if (target && sendTarget(target->orientation, target->thrust)) {return;}
+        std::string reason;
+        if (target) {
+          reason = "姿态下发接口拒绝指令 推力=" + std::to_string(target->thrust) +
+            " 四元数模长=" + std::to_string(target->orientation.norm());
+        } else {
+          reason = generationFailure(dt);
+        }
+        const auto message = failureSnapshot(state, a, dt, reason);
+        RCLCPP_ERROR(get_logger(), "%s", message.c_str());
+        restoreVelocity(message);
+      };
+      if (mode_ == Mode::So3) {
+        publish(so3_->step(state, a, yaw_rate_rad_, dt));
+      } else {
+        publish(mapper_->step(a, dt));
       }
     }
-    if (!mapper_) {
+    if (mode_ == Mode::Velocity) {
       if (brake_ || !fresh || !valid) {
         client_->sendVelocityFRDYawRate(0, 0, 0, 0);
         brake_ = brake_ && !(fresh && centered);
@@ -401,7 +495,9 @@ private:
       }
     }
     std_msgs::msg::String feedback;
-    feedback.data = mapper_ ? "attitude" : "velocity:" + mode_reason_;
+    feedback.data = mode_ == Mode::So3 ? "so3" :
+      (mode_ == Mode::Attitude ? "attitude" : "velocity");
+    if (!mode_reason_.empty() || brake_) {feedback.data += ":" + mode_reason_;}
     if (brake_) {feedback.data += " 请回中恢复速度控制";}
     mode_pub_->publish(feedback);
   }

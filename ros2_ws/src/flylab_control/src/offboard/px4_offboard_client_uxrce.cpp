@@ -135,7 +135,7 @@ Px4OffboardClientUxrce::VelocityNED Px4OffboardClientUxrce::velocityNED() const
   if ((node_.now() - last_pos_time_).seconds() > kVelFreshSec) {
     return v;
   }
-  v.valid = true;
+  v.valid = position_.v_xy_valid && position_.v_z_valid;
   v.x = position_.vx;
   v.y = position_.vy;
   v.z = position_.vz;
