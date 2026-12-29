@@ -1254,31 +1254,36 @@ class VehicleClient:
         self.client.call('simResetCameraToSettings', str(camera_name), vehicle_name)
 
     def simGetPayloadSlots(self, vehicle_name=''):
-        """Return normalized slot dictionaries via the existing status RPC."""
+        """BEIMING patch: 查询挂架槽位列表 (v1)。旧服务端缺字段补默认值后
+        直接返回归一化槽位字典列表, 客户端不再裸传 JSON。"""
         return _payload.parse_payload_slots(self.client.call('simGetPayloadSlots', vehicle_name))
 
     def _payload_call(self, method, vehicle_name, instance_id, *args):
-        # Preserve msgpackrpc transport errors. Never retry an action on a new instance.
+        # RPC 参数仅接受字符串 (非字符串直接 TypeError, 编解码前置校验);
+        # msgpackrpc 传输异常原样透传不重试 (动作类操作对新 instance 重试
+        # 有重复执行风险), 业务拒绝经 decode_response 抛 PayloadError
         if not all(isinstance(v, str) for v in (vehicle_name, instance_id, *args)):
             raise TypeError('Payload RPC arguments must be strings')
         return _payload.decode_response(self.client.call(method, vehicle_name, instance_id, *args))
 
     def simGetPayloadCapabilities(self, vehicle_name, instance_id):
-        """Return the properties and actions registered by this installation."""
+        """BEIMING patch: 查询该挂载设备注册的属性与动作描述 (v1),
+        经 validate_capabilities 校验描述符后返回。"""
         data = self._payload_call('simGetPayloadCapabilities', vehicle_name, instance_id)
         return _payload.validate_capabilities(data)
 
     def simGetPayloadProperties(self, vehicle_name, instance_id):
-        """Return the current property snapshot as a dict."""
+        """BEIMING patch: 查询当前属性快照, 返回 {属性名: 值} 字典 (v1)。"""
         return self._payload_call('simGetPayloadProperties', vehicle_name, instance_id)
 
     def simSetPayloadProperties(self, vehicle_name, instance_id, properties):
-        """Validate the entire batch on the server. Read back separately if needed."""
+        """BEIMING patch: 批量写属性, 服务端对整批前置校验 (任一非法则整批
+        拒绝); 需要回读确认时另行调 simGetPayloadProperties (v1)。"""
         return self._payload_call('simSetPayloadProperties', vehicle_name, instance_id,
                                   _payload.encode_values(properties))
 
     def simExecutePayloadAction(self, vehicle_name, instance_id, action, params=None):
-        """Execute a registered action once, sending {} for omitted parameters."""
+        """BEIMING patch: 执行一次已注册动作, 省略参数时发送空对象 {} (v1)。"""
         return self._payload_call('simExecutePayloadAction', vehicle_name, instance_id,
                                   action, _payload.encode_values({} if params is None else params))
 

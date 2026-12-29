@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Probe BeimingSim payload RPC without mounting, detaching or changing a device."""
+"""载荷 RPC 联调探针: 只读实际挂载设备的能力与属性快照, 不挂载/分离/
+改任何设备状态。用随机无效 instance_id 验证 STALE_INSTANCE 错误处理路径。"""
 import argparse
 import os
 from pathlib import Path
@@ -25,7 +26,7 @@ def expect_error(code, method, *args):
 def probe(client, vehicle):
     slots = client.simGetPayloadSlots(vehicle)
     print('slots:', slots)
-    # No live ID is used for either write probe.
+    # 写路径探针全部用随机无效 ID, 绝不触碰真实挂载设备
     missing = uuid.uuid4().hex
     expect_error('STALE_INSTANCE', client.simGetPayloadCapabilities, vehicle, missing)
     expect_error('STALE_INSTANCE', client.simGetPayloadProperties, vehicle, missing)

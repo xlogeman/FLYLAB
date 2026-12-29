@@ -1,4 +1,5 @@
-"""Run with python3 scripts/test_payload_sdk.py. No UE or ROS runtime required."""
+"""载荷 SDK 离线单测 (mock RPC, 共 6 项: 读写编解码/非法参数/业务错误/
+坏响应/旧服务端与超时)。运行: python3 scripts/test_payload_sdk.py, 无需 UE 或 ROS。"""
 import json
 from pathlib import Path
 import sys
@@ -11,12 +12,14 @@ from msgpackrpc.error import RPCError, TimeoutError
 
 
 def reply(data, code='OK'):
+    # 构造合法 v1 响应 JSON (与服务端 protocol_version=1 约定一致)
     return json.dumps(dict(protocol_version=1, success=code == 'OK',
                            error_code=code, message='', data=data))
 
 
 class PayloadTests(unittest.TestCase):
     def setUp(self):
+        # 跳过 __init__ 直接造裸实例, 只 mock 底层 RPC 不建真实连接
         self.api = sdk.MultirotorClient.__new__(sdk.MultirotorClient)
         self.api.client = Mock()
         self.call = self.api.client.call
