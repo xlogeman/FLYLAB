@@ -1,5 +1,5 @@
 """外设面板后台 RPC 服务: 1s 轮询槽位状态 + 一次性分离线程, 均经 Qt 信号
-投递回 GUI 线程 (payload_panel 只做展示)。"""
+投递回 GUI 线程 (面板只做展示)。"""
 import threading
 import time
 

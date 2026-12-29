@@ -57,7 +57,7 @@ from .panels.teleop_panel import TeleopPanelMixin
 from .panels.track_takeover_panel import TrackTakeoverPanelMixin
 from .panels.vehicle_panel import VehiclePanelMixin
 from .processes import ManagedProcess
-from .payload_panel import PayloadPanel
+from .payload.panel import PayloadPanel
 from .screen_capture import ScreenCapture
 from .sensor_monitor import SensorMonitor
 from .telemetry_bar import TelemetryBar
@@ -216,7 +216,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.camera_tab.add_side_widget(map_row)
         # 云台 (视场/变焦) 与外设信息并排一行 (宽度 2:1, 同 map_row 思路);
         # 外设面板独立 1s 轮询线程查 simGetPayloadSlots, 挂架左/右槽位块
-        # 常驻 (左信息右投掷按钮), RPC 断连数据行显示 -- (见 payload_panel.py)
+        # 常驻，断连时保留设备面板并禁用操作 (见 payload/panel.py)
         self.payload_panel = PayloadPanel(self.log, host, config.AIRSIM_RPC_PORT)
         gimbal_row = QWidget()
         gimbal_lay = QHBoxLayout(gimbal_row)

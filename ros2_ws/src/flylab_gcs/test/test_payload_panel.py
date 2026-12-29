@@ -1,0 +1,141 @@
+"""离屏测试，不连接仿真器。"""
+import os
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from PyQt5.QtCore import QObject, pyqtSignal
+from PyQt5.QtWidgets import QApplication, QPushButton, QSlider
+
+from flylab_gcs.payload.devices.base import DevicePanel
+from flylab_gcs.payload.devices.default import DefaultPanel
+from flylab_gcs.payload.panel import PayloadPanel
+from flylab_gcs.payload.registry import DEVICE_PANELS, TYPE_PANELS
+
+
+class Service(QObject):
+    status = pyqtSignal(object)
+    finished = pyqtSignal(str)
+
+    def start(self):
+        self.requests = []
+        self.stopped = False
+
+    def stop(self):
+        self.stopped = True
+
+    def detach(self, name):
+        self.requests.append(name)
+
+
+class SamplePanel(DevicePanel):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.slider = QSlider()
+        self.content.addWidget(self.slider)
+        self.actions.addWidget(QPushButton('开关'))
+        self.disposed = False
+
+    def update_status(self, slot):
+        self.state = slot.get('state')
+
+    def dispose(self):
+        self.disposed = True
+
+
+class ModelPanel(SamplePanel):
+    pass
+
+
+LEFT, RIGHT = 'socket_left', 'socket_right'
+
+
+def mounted(name=LEFT, **fields):
+    return dict(dict(name=name, mounted=True, type='sample', device_id='model',
+                     instance_id=name, display_name='测试设备'), **fields)
+
+
+class PayloadTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        for registry, entries in [(DEVICE_PANELS, {'model': ModelPanel}),
+                                  (TYPE_PANELS, {'sample': SamplePanel})]:
+            ctx = patch.dict(registry, entries, clear=True)
+            ctx.start()
+            self.addCleanup(ctx.stop)
+        self.service = Service()
+        self.panel = PayloadPanel(None, '', 0, service=self.service)
+        self.panel.show()
+        self.send = self.service.status.emit
+        self.left = self.panel._slots[LEFT]
+
+    def tearDown(self):
+        self.panel.stop()
+        self.panel.close()
+        self.panel.deleteLater()
+        self.app.processEvents()
+
+    def test_resolution_and_default_layout(self):
+        self.send([mounted()])
+        self.assertIs(type(self.left.device), ModelPanel)
+        self.send([mounted(device_id='other')])
+        self.assertIs(type(self.left.device), SamplePanel)
+        self.send([mounted(device_id='', type='unknown', display_name='Camera' * 25)])
+        self.panel.resize(155, 140)
+        self.app.processEvents()
+        self.assertIsInstance(self.left.device, DefaultPanel)
+        self.assertTrue(self.left.device.isHidden())
+        self.assertTrue(self.left.device.action_bar.isHidden())
+        self.assertIn('…', self.left.label.text())
+        self.assertEqual(self.left.detach_button.geometry().bottomRight(),
+                         self.left.rect().bottomRight())
+
+    def test_poll_reconnect_and_replace(self):
+        self.send([mounted()])
+        d = self.left.device
+        d.slider.setValue(37)
+        self.send(None)
+        self.assertFalse(d.slider.isEnabled())
+        self.assertFalse(d.action_bar.isEnabled())
+        self.assertFalse(self.left.detach_button.isEnabled())
+        self.send([mounted(state='active')])
+        self.assertIs(d, self.left.device)
+        self.assertTrue(d.slider.isEnabled())
+        self.assertEqual((d.slider.value(), d.state), (37, 'active'))
+        self.send([mounted(instance_id='new')])
+        self.assertTrue(d.disposed)
+        self.assertIsNot(self.left.device, d)
+        self.send([dict(name=LEFT, mounted=False)])
+        self.assertIsNone(self.left.device)
+        self.assertFalse(self.left.detach_button.isEnabled())
+
+    def test_reorder_and_detach(self):
+        self.send([mounted(), mounted(RIGHT)])
+        right = self.panel._slots[RIGHT]
+        d = self.left.device
+        self.assertIsNot(d, right.device)
+        self.send([mounted(RIGHT), mounted()])
+        self.assertIs(self.panel._slots[LEFT].device, d)
+        self.left.detach_button.click()
+        self.send([mounted(), mounted(RIGHT)])
+        self.left.detach_button.click()
+        self.assertTrue(right.detach_button.isEnabled())
+        self.assertEqual(self.service.requests, [LEFT])
+        self.send([mounted(RIGHT)])
+        self.assertTrue(d.disposed)
+        self.send([mounted()])
+        self.assertFalse(self.panel._slots[LEFT].detach_button.isEnabled())
+        self.service.finished.emit(LEFT)
+        self.send([mounted()])
+        self.assertTrue(self.panel._slots[LEFT].detach_button.isEnabled())
+
+    def test_stop(self):
+        self.send([mounted()])
+        d = self.left.device
+        self.panel.stop()
+        self.send([mounted()])
+        self.assertTrue(d.disposed and self.service.stopped)
+        self.assertIsNone(self.left.device)
