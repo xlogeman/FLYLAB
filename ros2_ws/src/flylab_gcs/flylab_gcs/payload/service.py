@@ -5,6 +5,8 @@ import time
 
 from PyQt5.QtCore import QObject, pyqtSignal
 
+from .registry import resolve_panel
+
 # 独立安装 cosysairsim 时直接 import, 否则回退仓库内 PythonClient
 try:
     import cosysairsim as airsim
@@ -27,6 +29,11 @@ class PayloadService(QObject):
         self.log = log
         self.host, self.port = host, int(port)
         self._stopped = threading.Event()
+        self._wake = threading.Event()
+        self._lock = threading.Lock()
+        self._writes = {}
+        self._revision = 0
+        self._read_errors = set()
 
     def start(self):
         threading.Thread(target=self._run, daemon=True).start()
@@ -39,6 +46,41 @@ class PayloadService(QObject):
     def stop(self):
         # 置位 Event 即通知轮询线程退出 (含等待中), 线程自身收尾关闭连接
         self._stopped.set()
+        self._wake.set()
+
+    def write_properties(self, instance, changes, revision):
+        with self._lock:
+            self._writes.setdefault(instance, {}).update(changes)
+            self._revision = revision
+            self._wake.set()
+
+    def _snapshot(self, client):
+        # 单一线程串行写入和回读。先核对实例，已换装的请求直接丢弃。
+        with self._lock:
+            self._wake.clear()
+            writes, self._writes = self._writes, {}
+            revision = self._revision
+        slots = client.simGetPayloadSlots(VEHICLE)
+        failed = set()
+        for slot in slots:
+            slot['_revision'] = revision
+            instance = slot.get('instance_id')
+            if (not slot.get('mounted') or not instance
+                    or not resolve_panel(slot).needs_properties):
+                continue
+            if instance in writes and not self._stopped.is_set():
+                try:
+                    client.simSetPayloadProperties(VEHICLE, instance, writes[instance])
+                except Exception as exc:
+                    self.log.warning(f'外设 {instance} 写入失败，重新读取实际值: {exc}')
+            try:
+                slot['_properties'] = client.simGetPayloadProperties(VEHICLE, instance)
+            except Exception as exc:
+                failed.add(instance)
+                if instance not in self._read_errors:
+                    self.log.warning(f'外设 {instance} 属性查询失败: {exc}')
+        self._read_errors = failed
+        return slots
 
     def _run(self):
         online = False   # 仅记录状态跳变时刻, 避免每秒重复打连接/断连日志
@@ -48,7 +90,7 @@ class PayloadService(QObject):
                 client = self._connect()
                 while not self._stopped.is_set():
                     start = time.monotonic()
-                    slots = client.simGetPayloadSlots(VEHICLE)
+                    slots = self._snapshot(client)
                     if self._stopped.is_set():   # 停止后不再发信号 (GUI 可能已销毁)
                         return
                     self.status.emit(slots)
@@ -56,8 +98,12 @@ class PayloadService(QObject):
                         self.log.info(f'外设面板: 已连接 AirSim {self.host}:{self.port}')
                         online = True
                     # 剩余间隔用 Event.wait 睡眠, stop() 可即刻唤醒退出
-                    self._stopped.wait(max(0, POLL_INTERVAL - (time.monotonic() - start)))
+                    self._wake.wait(max(0, POLL_INTERVAL - (time.monotonic() - start)))
             except Exception as exc:
+                with self._lock:
+                    self._writes.clear()
+                if self._stopped.is_set():
+                    return
                 self.status.emit(None)   # 离线态: panel 槽位块常驻, 数据行 '--' 占位
                 if online:
                     self.log.warning(f'外设面板: 状态查询失败: {exc}')

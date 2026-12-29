@@ -32,6 +32,7 @@ class _DeviceLabel(QLabel):
 
 
 class PayloadSlotWidget(QWidget):
+    properties_requested = pyqtSignal(str, dict)
     detach_requested = pyqtSignal(str)
 
     def __init__(self, name, parent):
@@ -87,10 +88,17 @@ class PayloadSlotWidget(QWidget):
         if identity != self._identity:
             self.clear_device()
             self.device = resolve_panel(slot)(self)
+            instance = slot.get('instance_id')
+            if instance:
+                self.device.properties_requested.connect(
+                    lambda changes: self.properties_requested.emit(instance, changes))
             self._identity = identity
             self._layout.insertWidget(1, self.device)
             self.footer.insertWidget(0, self.device.action_bar)
-        self.device.set_online(True)
+        if self.device.needs_properties:
+            self.device.update_properties(slot.get('_properties'))
+        else:
+            self.device.set_online(True)
         self.device.update_status(slot)
         # 空布局不占行高或间距，默认面板保持原来的紧凑布局。
         self.device.setVisible(bool(self.device.content.count()))

@@ -1,9 +1,13 @@
 """设备专属内容与底部操作按钮的公共接口。"""
+from PyQt5.QtCore import pyqtSignal
 from PyQt5.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 
 class DevicePanel(QWidget):
     """子类向 content 添加控件，向 actions 添加按钮。分离由槽位负责。"""
+
+    needs_properties = False
+    properties_requested = pyqtSignal(dict)
 
     def __init__(self, parent):
         super().__init__(parent)
