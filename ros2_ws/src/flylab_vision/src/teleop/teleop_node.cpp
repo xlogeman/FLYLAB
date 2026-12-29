@@ -78,8 +78,8 @@ public:
     const auto v_limit_topic =
       declare_parameter<std::string>("v_limit_topic", flylab_control::topics::TELEOP_V_LIMIT_TOPIC);
     link_ = declare_parameter<std::string>("link", "mavros");
-    v_xy_ = declare_parameter<double>("v_xy", 10.0);                  // 平移速度上限 (m/s)
-    v_z_ = declare_parameter<double>("v_z", 2.0);                     // 升降速度上限 (m/s)
+    motion_.horizontal = declare_parameter<double>("v_xy", 10.0);                  // 平移速度上限 (m/s)
+    motion_.vertical = declare_parameter<double>("v_z", 2.0);                     // 升降速度上限 (m/s)
     yaw_rate_rad_ = declare_parameter<double>("yaw_rate_deg", 30.0) * M_PI / 180.0;
     link_fresh_timeout_ = declare_parameter<double>("link_fresh_timeout", 1.0);
 
@@ -116,9 +116,7 @@ public:
       throw std::runtime_error("unknown link: " + link_);
     }
     profile_ = declare_parameter<std::string>("vehicle_profile", "manual");
-    motion_ = {declare_parameter<double>("so3_v_xy", 2.0),
-      declare_parameter<double>("so3_v_z", 1.0),
-      declare_parameter<double>("so3_accel", 1.5)};
+    motion_.acceleration = declare_parameter<double>("so3_accel", 1.5);
     limits_ = {declare_parameter<double>("hover_thrust", 0.5),
       declare_parameter<double>("thrust_span", 0.15),
       declare_parameter<double>("tilt_deg", 15.0) * M_PI / 180, yaw_rate_rad_};
@@ -139,7 +137,7 @@ public:
       *this, std::move(inner), ccfg,
       flylab_control::topics::CBF_ENABLE_TOPIC, flylab_control::topics::CBF_OBSTACLE_TOPIC);
     // 初始限速即作为 CBF 修正后指令的二次夹紧 (地面站滑杆值后续覆盖)
-    client_->setVelClamp(v_xy_, v_z_);
+    client_->setVelClamp(motion_.horizontal, motion_.vertical);
 
     cmd_sub_ = create_subscription<std_msgs::msg::String>(
       cmd_topic, 10,
@@ -171,20 +169,21 @@ public:
     v_limit_sub_ = create_subscription<std_msgs::msg::Float64MultiArray>(
       v_limit_topic, rclcpp::QoS(1).reliable().transient_local(),
       [this](const std_msgs::msg::Float64MultiArray::SharedPtr msg) {
-        if (msg->data.size() < 2) {
+        if (msg->data.size() < 2 || !std::isfinite(msg->data[0]) || !std::isfinite(msg->data[1])) {
           RCLCPP_WARN(get_logger(), "速度上限消息格式错误 (期望 [v_xy, v_z])");
           return;
         }
         const double v_xy = std::clamp(msg->data[0], 5.0, 15.0);
         const double v_z = std::clamp(msg->data[1], 1.0, 5.0);
-        if (v_xy == v_xy_ && v_z == v_z_) {
+        if (v_xy == motion_.horizontal && v_z == motion_.vertical) {
           return;
         }
-        v_xy_ = v_xy;
-        v_z_ = v_z;
+        motion_.horizontal = v_xy;
+        motion_.vertical = v_z;
+        if (so3_) {so3_->setSpeedLimits(v_xy, v_z);}
         // 限速同时作为 CBF 修正后指令的二次夹紧上限 (执行层装饰器)
-        client_->setVelClamp(v_xy_, v_z_);
-        RCLCPP_INFO(get_logger(), "速度上限更新: v_xy=%.1f v_z=%.1f m/s", v_xy_, v_z_);
+        client_->setVelClamp(motion_.horizontal, motion_.vertical);
+        RCLCPP_INFO(get_logger(), "速度上限更新: v_xy=%.1f v_z=%.1f m/s", motion_.horizontal, motion_.vertical);
       });
     status_pub_ = create_publisher<std_msgs::msg::String>(status_topic, 10);
 
@@ -192,7 +191,7 @@ public:
     timer_ = create_wall_timer(std::chrono::milliseconds(40), [this] {tick();});
     RCLCPP_INFO(
       get_logger(), "手动遥控节点就绪 (link=%s, v_xy=%.1f v_z=%.1f yaw=%.0f°/s), 等待 teleop_start",
-      link_.c_str(), v_xy_, v_z_, yaw_rate_rad_ * 180.0 / M_PI);
+      link_.c_str(), motion_.horizontal, motion_.vertical, yaw_rate_rad_ * 180.0 / M_PI);
   }
 
 private:
@@ -524,9 +523,9 @@ private:
   {
     // 死区: 摇杆回中附近的抖动不产生指令
     auto dz = [](double v) {return std::abs(v) < kDeadzone ? 0.0 : v;};
-    const double fwd = dz(twist_.linear.x) * v_xy_;
-    const double right = dz(twist_.linear.y) * v_xy_;
-    const double down = -dz(twist_.linear.z) * v_z_;      // linear.z 升为正
+    const double fwd = dz(twist_.linear.x) * motion_.horizontal;
+    const double right = dz(twist_.linear.y) * motion_.horizontal;
+    const double down = -dz(twist_.linear.z) * motion_.vertical;      // linear.z 升为正
     const double yaw_rate = -dz(twist_.angular.z) * yaw_rate_rad_;  // 左转+
     const bool stick_zero = fwd == 0.0 && right == 0.0 && down == 0.0;
 
@@ -558,8 +557,6 @@ private:
   std::string link_;
   std::string status_;
   geometry_msgs::msg::Twist twist_;
-  double v_xy_ = 1.0;
-  double v_z_ = 2.0;
   double yaw_rate_rad_ = 30.0 * M_PI / 180.0;
   double link_fresh_timeout_ = 1.0;
   rclcpp::Time release_deadline_{0, 0, RCL_ROS_TIME};

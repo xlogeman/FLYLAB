@@ -81,9 +81,10 @@ ros2 run flylab_vision teleop_node --ros-args --params-file install/flylab_contr
 
 满足上述进入条件且位置和速度有效时，选择「SO(3) 控制」。蓝色表示遥控节点
 正在下发 SO(3) 输出。接管时锁定当前位置和航向。右杆按目标航向控制平移，
-左杆控制升降与偏航。so3_v_xy、so3_v_z、so3_accel 分别设置
-水平限速 2 m/s，垂直限速 1 m/s，合成加速度参考上限
-1.5 m/s²。回中后先减速，再保持预计停止点。限速滑杆和速度 CBF 仅用于速度模式。
+左杆控制升降与偏航。SO(3) 与速度模式共用 v_xy、v_z 及地面站限速滑杆。
+水平范围 5–15 m/s，升降范围 1–5 m/s，默认 10 和 2 m/s。切换模式保留滑杆值。
+滑杆改变目标速度上限，参考速度按机型 so3_accel 限制渐变（默认 1.5 m/s²），
+降低限速或回中不会瞬时制动。直接姿态模式不使用滑杆，速度 CBF 仅用于速度模式。
 
 teleop_node 的 ROS 参数 so3_kp_xy、so3_kv_xy、so3_kp_z、so3_kv_z 默认分别为
 2、3、4、4，共用 hover_thrust 和 tilt_deg。均为仿真初值。控制器没有积分项，

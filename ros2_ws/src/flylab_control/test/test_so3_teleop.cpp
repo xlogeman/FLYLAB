@@ -5,6 +5,24 @@ namespace flylab_control
 namespace
 {
 const So3Config cfg{{2, 2, 4}, {3, 3, 4}, 0.5, M_PI / 12};
+TEST(So3Teleop, LiveSpeedChange)
+{
+  So3State state;
+  So3Teleop m(cfg, state.position, 0, {5, 1, 1.5});
+  for (const auto & speed : {std::pair{5., 1.}, std::pair{15., 5.}, std::pair{5., 1.}}) {
+    const auto start = m.reference().position;
+    m.setSpeedLimits(speed.first, speed.second);
+    EXPECT_EQ(start, m.reference().position);
+    for (int i = 0; i < 220; ++i) {
+      ASSERT_TRUE(m.step(state, {1, 0, 1, 0}, 1, 0.04));
+      EXPECT_LE(m.reference().acceleration.norm(), 1.500001);
+      state.position = m.reference().position;
+      state.velocity = m.reference().velocity;
+    }
+    EXPECT_DOUBLE_EQ(state.velocity.x(), speed.first);
+    EXPECT_DOUBLE_EQ(state.velocity.z(), speed.second);
+  }
+}
 TEST(So3Teleop, VehicleLimits)
 {
   So3State state;

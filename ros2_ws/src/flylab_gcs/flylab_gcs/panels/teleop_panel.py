@@ -113,7 +113,7 @@ class TeleopPanelMixin:
         # 拖动即发布 (松手也发一次收尾); 值域钳制在节点侧再做一层。
         # 竖滑杆上推 = 提速
         for s in (self._teleop_v_xy_slider, self._teleop_v_z_slider):
-            s.sliderMoved.connect(lambda _v: self._publish_v_limit())
+            s.valueChanged.connect(lambda _v: self._publish_v_limit())
             s.sliderReleased.connect(self._publish_v_limit)
         # 启动即发布当前滑杆值 (latched): 后启动的遥控节点一接入即生效,
         # 不必等用户拖动 —— 覆盖节点参数默认值, 界面所见即节点所用
@@ -150,7 +150,7 @@ class TeleopPanelMixin:
         self._mode_btn.setEnabled(False)
         self._mode_btn.setToolTip(
             '关闭安全模式，回中悬停后切换。姿态模式松杆不刹车、不定高。'
-            'SO(3) 使用机型配置。滑杆仅用于速度模式。')
+            'SO(3) 与速度模式共用限速滑杆。')
         self._profile_info = ''
         menu = QMenu(self._mode_btn)
         self._mode_btn.setMenu(menu)
@@ -223,7 +223,7 @@ class TeleopPanelMixin:
         left.setTitle('推力 / 偏航' if attitude else '高度 / 偏航')
         right.setTitle('俯仰 / 横滚' if attitude else '平移 (机头方向)')
         for slider in (self._teleop_v_z_slider, self._teleop_v_xy_slider):
-            slider.setEnabled(mode == 'velocity')
+            slider.setEnabled(not attitude)
         self._safety_btn.setEnabled(self._safety_allowed and mode == 'velocity')
 
     def _sync_mode(self):
@@ -443,7 +443,7 @@ class TeleopPanelMixin:
         else:
             self._profile_info = (
                 f"{target} 悬停推力 {p['hover_thrust']}，姿态推力幅度 ±{p['thrust_span']}，"
-                f"倾角 {p['tilt_deg']}°，水平/升降 {p['so3_v_xy']}/{p['so3_v_z']} m/s，"
+                f"倾角 {p['tilt_deg']}°，水平/升降限速跟随滑杆，"
                 f"加速度 {p['so3_accel']} m/s²，水平/垂直 Kp {p['so3_kp_xy']}/{p['so3_kp_z']}，"
                 f"Kv {p['so3_kv_xy']}/{p['so3_kv_z']}")
             self.log.info('遥控机型配置 ' + self._profile_info)

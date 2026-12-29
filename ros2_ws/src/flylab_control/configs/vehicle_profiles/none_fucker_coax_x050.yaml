@@ -9,6 +9,4 @@ teleop_node:
     so3_kv_xy: 3.0
     so3_kp_z: 4.0
     so3_kv_z: 4.0
-    so3_v_xy: 2.0  # m/s
-    so3_v_z: 1.0   # m/s
     so3_accel: 1.5 # m/s²

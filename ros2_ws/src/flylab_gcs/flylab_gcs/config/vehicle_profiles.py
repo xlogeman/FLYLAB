@@ -11,7 +11,7 @@ from .registry import PX4_MODELS
 
 
 FIELDS = ('hover_thrust', 'thrust_span', 'tilt_deg', 'so3_kp_xy', 'so3_kv_xy',
-          'so3_kp_z', 'so3_kv_z', 'so3_v_xy', 'so3_v_z', 'so3_accel')
+          'so3_kp_z', 'so3_kv_z', 'so3_accel')
 
 
 def resolve_target(px4_target, airsim_model):
@@ -47,6 +47,9 @@ def load_profile(target, directory=None):
         raise ValueError(f'{path.name} 格式错误') from exc
     if not isinstance(params, dict) or params.get('vehicle_profile') != target:
         raise ValueError(f'{path.name} 机型标识不匹配')
+    # Older local profiles may still contain independent SO(3) limits.
+    params.pop('so3_v_xy', None)
+    params.pop('so3_v_z', None)
     if set(params) != set(FIELDS) | {'vehicle_profile'}:
         raise ValueError(f'{path.name} 字段不匹配 {set(params) ^ (set(FIELDS) | {"vehicle_profile"})}')
     for key in FIELDS:

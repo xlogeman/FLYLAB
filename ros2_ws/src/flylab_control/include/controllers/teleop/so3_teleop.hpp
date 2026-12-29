@@ -24,6 +24,12 @@ public:
     So3MotionLimits limits = {});
   std::optional<So3Output> step(
     const So3State & state, StickInput stick, double yaw_rate, double dt);
+  // Change the requested speed envelope without resetting position or yaw.
+  void setSpeedLimits(double horizontal, double vertical)
+  {
+    const So3MotionLimits next{horizontal, vertical, limits_.acceleration};
+    if (next.valid()) {limits_ = next;}
+  }
   const So3Reference & reference() const {return ref_;}
 
 private:
