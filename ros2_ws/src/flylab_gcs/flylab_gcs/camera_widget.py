@@ -31,6 +31,7 @@ from . import config
 from .camera_grabber import (FILE_PREFIX, IMAGE_PREFIX, LOCAL_PREFIX,
                            Grabber)
 from .camera_sources import colorize_depth
+from .control_styles import CONTROL_BUTTON, bold_panel_title
 from .playback_bar import PlaybackBar
 from .source_manager import SourceManager
 from .teleop_pad import VirtualJoystick
@@ -108,6 +109,7 @@ class CameraViewWidget(QWidget):
             outer.addWidget(scroll, stretch=3)
             # 云台分组框不直接入栏: 主窗口单独往右栏插入
             gimbal_box = QGroupBox('云台')
+            bold_panel_title(gimbal_box)
             gim_lay = QVBoxLayout(gimbal_box)
             gim_lay.setContentsMargins(6, 4, 6, 6)
             gim_lay.addWidget(self.gimbal)
@@ -157,6 +159,7 @@ class CameraViewWidget(QWidget):
 
         btn_center = QPushButton('回中')
         btn_center.setFixedWidth(40)
+        btn_center.setStyleSheet(CONTROL_BUTTON)
         btn_center.setToolTip('使台归中, 曳杆可止之')
         btn_center.clicked.connect(self.grabber.gimbal_reset)
         self._btn_center = btn_center
@@ -165,8 +168,7 @@ class CameraViewWidget(QWidget):
         btn_stab.setFixedWidth(40)
         btn_stab.setCheckable(True)
         btn_stab.setChecked(self.grabber.get_gimbal_stab())
-        btn_stab.setStyleSheet(
-            'QPushButton:checked { background-color: #2d8a3e; color: white; }')
+        btn_stab.setStyleSheet(CONTROL_BUTTON)
         btn_stab.setToolTip(
             '启则俯仰横滚不随机身而动, 偏航随其首; 阙则刚附机身')
         btn_stab.toggled.connect(self.grabber.set_gimbal_stab)
@@ -176,8 +178,7 @@ class CameraViewWidget(QWidget):
         btn_follow.setFixedWidth(40)
         btn_follow.setCheckable(True)
         btn_follow.setEnabled(False)   # 可用性由接管控制门控刷新 (遥控接管中=强制开+锁定/云台跟随中=可点开关)
-        btn_follow.setStyleSheet(
-            'QPushButton:checked { background-color: #2d8a3e; color: white; }')
+        btn_follow.setStyleSheet(CONTROL_BUTTON)
         btn_follow.setToolTip(
             '遥控则恒启而锁之, 追踪反控则听君启闭')
         btn_follow.toggled.connect(self._on_follow_toggle)

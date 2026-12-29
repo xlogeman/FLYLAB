@@ -21,6 +21,7 @@ from PyQt5.QtWidgets import QGroupBox, QHBoxLayout, QLabel, QPushButton, \
 
 from .. import config
 from ..config.vehicle_profiles import load_profile, profile_args, resolve_target
+from ..control_styles import CONTROL_BUTTON, bold_panel_title, mode_button_style
 from ..gamepad import GamepadReader
 from ..teleop_pad import VirtualJoystick
 from .takeover_panel import make_action_pair
@@ -46,6 +47,7 @@ class TeleopPanelMixin:
         """右栏摇杆遥控板: 只放双摇杆 (开关在工具栏 接管控制 菜单)。
         同时启动航向跟随外环定时器 (云台偏航误差 → 偏航角速率并入遥控量)。"""
         box = QGroupBox('手动遥控')
+        bold_panel_title(box)
         box.setToolTip('自工具栏「接管控制」入「手动遥控」')
         lay = QVBoxLayout(box)
         lay.setContentsMargins(6, 4, 6, 6)
@@ -124,8 +126,7 @@ class TeleopPanelMixin:
         self._gamepad_btn = QPushButton('手柄控制')
         self._gamepad_btn.setCheckable(True)
         self._gamepad_btn.setToolTip('以手柄之双杆驭屏上摇杆')
-        self._gamepad_btn.setStyleSheet(
-            'QPushButton:checked { background-color: #2d8a3e; color: white; }')
+        self._gamepad_btn.setStyleSheet(CONTROL_BUTTON)
         self._gamepad_status = QLabel('未检测手柄')
         self._gamepad_status.setStyleSheet('color: #888; font-size: 11px;')
         gp_row.addWidget(self._gamepad_btn)
@@ -137,8 +138,7 @@ class TeleopPanelMixin:
         self._safety_btn.setCheckable(True)
         self._safety_btn.setToolTip('启则避障之滤御遥控/降/反控诸途; '
                                     '未得雷达之云则不得启, 控权尽还则自罢')
-        self._safety_btn.setStyleSheet(
-            'QPushButton:checked { background-color: #2d8a3e; color: white; }')
+        self._safety_btn.setStyleSheet(CONTROL_BUTTON)
         self._safety_btn.toggled.connect(self._on_safety_toggle)
         # 开启检测定时器: 拉起点云链路后轮询首帧障碍点云 (见 _on_safety_toggle)
         self._safety_detect_timer = QTimer(self)
@@ -147,6 +147,7 @@ class TeleopPanelMixin:
         self._safety_detect_deadline = 0.0
         gp_row.addWidget(self._safety_btn)
         self._mode_btn = QPushButton('速度控制')
+        self._mode_btn.setStyleSheet(mode_button_style())
         self._mode_btn.setEnabled(False)
         self._mode_btn.setToolTip(
             '关闭安全模式，回中悬停后切换。姿态模式松杆不刹车、不定高。'
@@ -217,8 +218,7 @@ class TeleopPanelMixin:
         self._mode_btn.setText(action.text())
         attitude = mode == 'attitude'
         color = {'attitude': '#bd570c', 'so3': '#176ab5'}.get(mode)
-        self._mode_btn.setStyleSheet(
-            f'QPushButton {{ background-color: {color}; color: white; }}' if color else '')
+        self._mode_btn.setStyleSheet(mode_button_style(color))
         left, right = self._stick_groups
         left.setTitle('推力 / 偏航' if attitude else '高度 / 偏航')
         right.setTitle('俯仰 / 横滚' if attitude else '平移 (机头方向)')

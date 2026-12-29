@@ -641,7 +641,8 @@ class GimbalController:
                         if abs(delta) > 1e-4:
                             q_b_ext = quat_mul(gimbal_yaw_quat(delta), q_b)
             applied = {}
-            for cam in self._cams:
+            # UE 外设跟随最后收到姿态的相机，批量同步时将当前相机排在最后。
+            for cam in sorted(self._cams, key=lambda name: name == cam_cur):
                 if cam != cam_cur and cam in self._gimbal_last:
                     continue   # 非当前相机且已同步过: 切到它时才会再下发
                 mount = self._gimbal_mount.get(cam)

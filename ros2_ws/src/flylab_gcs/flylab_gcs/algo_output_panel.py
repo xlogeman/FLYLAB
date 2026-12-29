@@ -30,6 +30,7 @@ from PyQt5.QtWidgets import QComboBox, QDoubleSpinBox, QGridLayout, \
     QHBoxLayout, QFormLayout, QGroupBox, QLabel, QSlider, QSpinBox, \
     QSizePolicy, QWidget
 
+from .control_styles import bold_panel_title
 from .latched_sync import LATCHED_PARAMS
 from .panel_sections import HIDE_ROW, SECTIONS, landing_spec
 
@@ -385,6 +386,7 @@ class AlgoOutputPanel(QGroupBox):
     def __init__(self, get_info, publish_param,
                  get_gimbal_pitch=None, parent=None):
         super().__init__('算法信息', parent)
+        bold_panel_title(self)
         self._get_info = get_info   # -> ros_node.algo_info ({src: {data, t}})
         self._get_gimbal_pitch = get_gimbal_pitch   # () -> 俯角度 (下正)|None
         self._sections = {}         # key -> _Section (仅当前显示的)
