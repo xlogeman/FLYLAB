@@ -136,8 +136,45 @@ class FlashlightTests(unittest.TestCase):
         self.assertTrue(self.device.isEnabled())
         self.write.assert_not_called()
 
+    def test_inflight_edit_only_blocks_own_properties(self):
+        right = self.panel._slots['socket_right'].device
+        self.state['right']['intensity'] = 6200
+        get_slots = self.client.simGetPayloadSlots
+        original = get_slots.side_effect
+
+        def edit_during_query(vehicle):
+            self.device.power.click()
+            return original(vehicle)
+
+        get_slots.side_effect = edit_during_query
+        self.refresh()
+        get_slots.side_effect = original
+        self.write.assert_not_called()
+        self.assertFalse(self.device.power.isChecked())
+        self.assertEqual(right.sliders['intensity'][0].value(), 6200)
+        self.refresh()
+        self.assertFalse(self.state['left']['enabled'])
+        right.power.click()
+        self.device.power.click()
+        slots = self.service._snapshot(self.client)
+        self.assertEqual({s['instance_id']: s['_revision'] for s in slots},
+                         {'left': 2, 'right': 1})
+        self.service.status.emit(slots)
+        self.assertTrue(self.device.power.isChecked())
+        self.assertFalse(right.power.isChecked())
+
+    def test_stale_properties_do_not_block_slot_removal(self):
+        del self.state['right']
+        old = self.service._snapshot(self.client)
+        self.device.power.click()
+        self.service.status.emit(old)
+        self.assertNotIn('socket_right', self.panel._slots)
+        self.assertFalse(self.device.power.isChecked())
+
     def test_removed_before_write(self):
         self.device.power.click()
         del self.state['left']
         self.refresh()
         self.write.assert_not_called()
+        self.assertNotIn('left', self.panel._revisions)
+        self.assertNotIn('left', self.service._revisions)

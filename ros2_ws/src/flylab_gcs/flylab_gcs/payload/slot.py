@@ -81,7 +81,7 @@ class PayloadSlotWidget(QWidget):
         self.device = None
         self._identity = None
 
-    def _sync_device(self, slot):
+    def _sync_device(self, slot, min_revision):
         # 旧设备可能没有实例 ID，此时用资产名辅助识别。
         identity = (slot.get('instance_id') or slot.get('asset'),
                     slot.get('device_id'), slot.get('type'))
@@ -96,7 +96,9 @@ class PayloadSlotWidget(QWidget):
             self._layout.insertWidget(1, self.device)
             self.footer.insertWidget(0, self.device.action_bar)
         if self.device.needs_properties:
-            self.device.update_properties(slot.get('_properties'), slot.get('_capabilities'))
+            # 只跳过该实例过期的属性，挂载、分离和设备状态始终更新。
+            if slot.get('_revision', 0) >= min_revision:
+                self.device.update_properties(slot.get('_properties'), slot.get('_capabilities'))
         else:
             self.device.set_online(True)
         self.device.update_status(slot)
@@ -104,11 +106,11 @@ class PayloadSlotWidget(QWidget):
         self.device.setVisible(bool(self.device.content.count()))
         self.device.action_bar.setVisible(bool(self.device.actions.count()))
 
-    def refresh(self, slot, pending=False):
+    def refresh(self, slot, pending=False, *, min_revision=0):
         mounted = bool(slot and slot.get('mounted'))
         self.detach_button.setEnabled(mounted and not pending)
         if mounted:
-            self._sync_device(slot)
+            self._sync_device(slot, min_revision)
             mark, color = '●', '#4caf50'
             name = slot.get('display_name') or slot.get('asset') or '已挂载'
             tip = f'已挂载 · {name}'

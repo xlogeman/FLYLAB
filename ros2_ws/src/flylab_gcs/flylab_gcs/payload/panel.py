@@ -17,7 +17,7 @@ class PayloadPanel(QGroupBox):
         # 分离按槽位名寻址，槽位临时消失再出现时也要防止重复请求。
         self._pending = set()
         self._stopped = False
-        self._revision = 0
+        self._revisions = {}
         self._sync_slots(['socket_left', 'socket_right'])
         if service is None:
             from .service import PayloadService
@@ -66,21 +66,24 @@ class PayloadPanel(QGroupBox):
 
     def _write(self, instance, changes):
         if not self._stopped:
-            self._revision += 1
-            self._service.write_properties(instance, changes, self._revision)
+            revision = self._revisions.get(instance, 0) + 1
+            self._revisions[instance] = revision
+            self._service.write_properties(instance, changes, revision)
 
     @pyqtSlot(object)
     def _on_status(self, slots):
         if self._stopped:
             return
         if slots is not None:
-            # 已排队的旧快照不能覆盖刚提交的编辑；写入会唤醒下一轮查询。
-            if slots and slots[0].get('_revision', self._revision) < self._revision:
-                return
+            mounted = {s.get('instance_id') for s in slots if s.get('mounted')}
+            for instance in self._revisions.keys() - mounted:
+                del self._revisions[instance]
             by_name = {slot['name']: slot for slot in slots}
             self._sync_slots(list(by_name))
         for name, widget in self._slots.items():
-            widget.refresh(None if slots is None else by_name[name], name in self._pending)
+            slot = None if slots is None else by_name[name]
+            revision = self._revisions.get(slot.get('instance_id'), 0) if slot else 0
+            widget.refresh(slot, name in self._pending, min_revision=revision)
 
     @pyqtSlot(str)
     def _on_detach(self, name):

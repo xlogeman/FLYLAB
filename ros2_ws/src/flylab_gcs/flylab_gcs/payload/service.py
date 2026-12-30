@@ -32,7 +32,7 @@ class PayloadService(QObject):
         self._wake = threading.Event()
         self._lock = threading.Lock()
         self._writes = {}
-        self._revision = 0
+        self._revisions = {}
         self._read_errors = set()
         self._capabilities = {}
 
@@ -52,7 +52,7 @@ class PayloadService(QObject):
     def write_properties(self, instance, changes, revision):
         with self._lock:
             self._writes.setdefault(instance, {}).update(changes)
-            self._revision = revision
+            self._revisions[instance] = revision
             self._wake.set()
 
     def _snapshot(self, client):
@@ -60,15 +60,20 @@ class PayloadService(QObject):
         with self._lock:
             self._wake.clear()
             writes, self._writes = self._writes, {}
-            revision = self._revision
+            # 版本与本轮写入一起截取，RPC 期间新增的编辑归下一轮。
+            revisions = self._revisions.copy()
         slots = client.simGetPayloadSlots(VEHICLE)
         mounted = {s.get('instance_id') for s in slots if s.get('mounted')}
+        with self._lock:
+            for instance in revisions.keys() - mounted:
+                if instance not in self._writes:
+                    del self._revisions[instance]
         for instance in self._capabilities.keys() - mounted:
             del self._capabilities[instance]
         failed = set()
         for slot in slots:
-            slot['_revision'] = revision
             instance = slot.get('instance_id')
+            slot['_revision'] = revisions.get(instance, 0)
             if (not slot.get('mounted') or not instance
                     or not resolve_panel(slot).needs_properties):
                 continue
