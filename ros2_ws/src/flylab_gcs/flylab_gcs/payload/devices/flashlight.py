@@ -9,6 +9,7 @@ from .base import DevicePanel
 
 
 class FlashlightPanel(DevicePanel):
+    actions_on_right = True
     fields = {
         'intensity': '亮度',
         'outer_cone_angle': '光角',
@@ -25,19 +26,19 @@ class FlashlightPanel(DevicePanel):
         self._suffixes = {}
         self._descriptors = None
         grid = QGridLayout()
-        grid.setHorizontalSpacing(4)
+        grid.setHorizontalSpacing(2)
         grid.setVerticalSpacing(1)
         grid.setColumnStretch(1, 1)
         self.content.addLayout(grid)
         self.setStyleSheet('QLabel { font-size: 11px; }')
         for row, (key, title) in enumerate(self.fields.items()):
             slider = QSlider(Qt.Horizontal)
-            slider.setMinimumWidth(42)
+            slider.setMinimumWidth(24)
             slider.setSingleStep(1 if key == 'outer_cone_angle' else 100)
             slider.setPageStep(5 * slider.singleStep())
             value = QLabel('--', self)
             value.ensurePolished()
-            value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            value.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
             grid.addWidget(QLabel(title), row, 0)
             grid.addWidget(slider, row, 1)
             grid.addWidget(value, row, 2)
@@ -46,14 +47,14 @@ class FlashlightPanel(DevicePanel):
             slider.sliderReleased.connect(self._flush)
         self.power = QPushButton('同步中')
         self.power.setCheckable(True)
-        self.power.setStyleSheet(CONTROL_BUTTON)
+        self.power.setStyleSheet(CONTROL_BUTTON + 'QPushButton { padding: 2px 3px; }')
         self.power.clicked.connect(self._switch)
         self.actions.addWidget(self.power)
         self.set_online(False)
 
     def _switch(self, checked):
         self._changes['enabled'] = checked
-        self.power.setText('已开启' if checked else '已关闭')
+        self.power.setText('开启' if checked else '关闭')
         self._flush()
 
     def _edit(self, key, value):
@@ -129,7 +130,7 @@ class FlashlightPanel(DevicePanel):
             return
         enabled = properties['enabled']
         self.power.setChecked(enabled)
-        self.power.setText('已开启' if enabled else '已关闭')
+        self.power.setText('开启' if enabled else '关闭')
         for key, (slider, label) in self.sliders.items():
             if slider.isSliderDown() or key in self._changes:
                 continue

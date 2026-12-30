@@ -214,15 +214,16 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         map_lay.addWidget(self.map_view, stretch=3)
         map_lay.addWidget(self.compass, stretch=1)
         self.camera_tab.add_side_widget(map_row)
-        # 云台 (视场/变焦) 与外设信息并排一行 (宽度 2:1, 同 map_row 思路);
+        # 云台 (视场/变焦) 与外设信息按 3:2 并排显示。
         # 外设面板独立 1s 轮询线程查 simGetPayloadSlots, 挂架左/右槽位块
         # 常驻，断连时保留设备面板并禁用操作 (见 payload/panel.py)
         self.payload_panel = PayloadPanel(self.log, host, config.AIRSIM_RPC_PORT)
         gimbal_row = QWidget()
+        gimbal_row.setMinimumHeight(210)  # 为两侧手电筒预留空间，避免挂载时挤动下方控件。
         gimbal_lay = QHBoxLayout(gimbal_row)
         gimbal_lay.setContentsMargins(0, 0, 0, 0)
-        gimbal_lay.addWidget(self.camera_tab.gimbal_box, stretch=2)
-        gimbal_lay.addWidget(self.payload_panel, stretch=1)
+        gimbal_lay.addWidget(self.camera_tab.gimbal_box, stretch=3)
+        gimbal_lay.addWidget(self.payload_panel, stretch=2)
         self.camera_tab.add_side_widget(gimbal_row)
         self.camera_tab.add_side_widget(self._build_teleop_panel())
         # 算法信息面板 (右栏底部): 默认空白, 运行中算法动态显示对应分组

@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import Mock
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from PyQt5.QtCore import Qt
 from PyQt5.QtTest import QSignalSpy
 from PyQt5.QtWidgets import QApplication
 
@@ -58,11 +59,22 @@ class FlashlightTests(unittest.TestCase):
     def test_controls(self):
         d = self.device
         self.assertTrue(d.power.isChecked())
+        self.assertEqual(d.power.text(), '开启')
+        detach = self.panel._slots['socket_left'].detach_button
+        power_pos = d.power.mapToGlobal(d.power.rect().topLeft())
+        detach_pos = detach.mapToGlobal(detach.rect().topLeft())
+        self.assertEqual(power_pos.x(), detach_pos.x())
+        self.assertLessEqual(power_pos.y() + d.power.height(), detach_pos.y())
+        self.assertEqual(len({label.x() for _, label in d.sliders.values()}), 1)
+        for slider, label in d.sliders.values():
+            self.assertTrue(label.alignment() & Qt.AlignLeft)
+            self.assertLess(label.mapToGlobal(label.rect().topRight()).x(), power_pos.x())
         self.assertLessEqual(self.panel.width(), 155)
         old = self.service._snapshot(self.client)
         d.power.click()
         self.service.status.emit(old)
         self.assertFalse(d.power.isChecked())
+        self.assertEqual(d.power.text(), '关闭')
         self.refresh()
         self.write.assert_called_once_with('PX4', 'left', {'enabled': False})
         self.assertTrue(self.state['right']['enabled'])

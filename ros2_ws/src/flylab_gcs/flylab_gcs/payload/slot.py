@@ -1,6 +1,6 @@
 """单个挂架槽位，负责公共信息、设备实例切换与分离入口。"""
 from PyQt5.QtCore import Qt, pyqtSignal
-from PyQt5.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QSizePolicy,
+from PyQt5.QtWidgets import (QBoxLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                              QVBoxLayout, QWidget)
 
 from ..control_styles import CONTROL_BUTTON
@@ -44,7 +44,7 @@ class PayloadSlotWidget(QWidget):
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         header = QHBoxLayout()
-        header.setSpacing(10)
+        header.setSpacing(16)
         side = QLabel(_SLOT_NAME_ZH.get(name, name))
         side.setTextFormat(Qt.PlainText)
         side.setStyleSheet('font-size: 11px; font-weight: bold;')
@@ -54,7 +54,9 @@ class PayloadSlotWidget(QWidget):
         header.addWidget(self.status)
         header.addWidget(self.label, 1)
         self._layout.addLayout(header)
-        self._layout.addStretch(1)
+        self.body = QVBoxLayout()
+        self._layout.addLayout(self.body, 1)
+        self.body.addStretch(1)
 
         self.footer = QHBoxLayout()
         self.footer.addStretch(1)
@@ -64,7 +66,7 @@ class PayloadSlotWidget(QWidget):
         self.detach_button.setStyleSheet(CONTROL_BUTTON + 'QPushButton { padding: 2px 8px; }')
         self.detach_button.clicked.connect(self._request_detach)
         self.footer.addWidget(self.detach_button, 0, Qt.AlignRight | Qt.AlignBottom)
-        self._layout.addLayout(self.footer)
+        self.body.addLayout(self.footer)
         self.refresh(None)
 
     def _request_detach(self):
@@ -75,10 +77,15 @@ class PayloadSlotWidget(QWidget):
         if self.device is None:
             return
         self.device.dispose()
-        for layout, widget in ((self._layout, self.device), (self.footer, self.device.action_bar)):
+        for layout, widget in ((self.body, self.device), (self.footer, self.device.action_bar)):
             layout.removeWidget(widget)
             widget.hide()
             widget.deleteLater()
+        self.body.setDirection(QBoxLayout.TopToBottom)
+        self.body.setStretch(0, 1)
+        self.body.setSpacing(-1)
+        self.detach_button.setStyleSheet(CONTROL_BUTTON + 'QPushButton { padding: 2px 8px; }')
+        self.footer.setDirection(QBoxLayout.LeftToRight)
         self.device = None
         self._identity = None
 
@@ -94,8 +101,17 @@ class PayloadSlotWidget(QWidget):
                 self.device.properties_requested.connect(
                     lambda changes: self.properties_requested.emit(instance, changes))
             self._identity = identity
-            self._layout.insertWidget(1, self.device)
-            self.footer.insertWidget(0, self.device.action_bar)
+            if self.device.actions_on_right:
+                self.body.setDirection(QBoxLayout.LeftToRight)
+                self.body.setStretch(0, 0)
+                self.body.setSpacing(2)
+                self.detach_button.setStyleSheet(CONTROL_BUTTON + 'QPushButton { padding: 2px 3px; }')
+                self.footer.setDirection(QBoxLayout.TopToBottom)
+                self.body.insertWidget(1, self.device, 1)
+                self.footer.insertWidget(1, self.device.action_bar)
+            else:
+                self.body.insertWidget(0, self.device)
+                self.footer.insertWidget(0, self.device.action_bar)
         if needs_properties(slot):
             # 只跳过该实例过期的属性，挂载、分离和设备状态始终更新。
             if slot.get('_revision', 0) >= min_revision:
@@ -120,12 +136,13 @@ class PayloadSlotWidget(QWidget):
                 self.clear_device()
             elif self.device is not None:
                 self.device.set_online(False)
-            mark, color = ('○ 空挂' if slot is not None else '-- 离线'), '#999'
-            name = ''
-            tip = '空挂' if slot is not None else '离线'
+            mark, color = ('○' if slot is not None else '--'), '#999'
+            name = tip = '空挂' if slot is not None else '离线'
         if self.status.text() != mark:
             self.status.setText(mark)
             self.status.setStyleSheet(f'color: {color}; font-size: 11px;')
+            self.label.setStyleSheet('font-size: 11px;' if mounted else
+                                     'font-size: 11px; color: #999;')
         self.label.set_name(name)
         if self.label.toolTip() != tip:
             self.status.setToolTip(tip)
