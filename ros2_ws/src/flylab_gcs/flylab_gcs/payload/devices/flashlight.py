@@ -1,4 +1,4 @@
-"""手电筒参数使用 UE 的物理单位，拖动期间仅本地预览读数。"""
+"""手电筒参数使用 UE 的物理单位，拖动期间定期提交最新值。"""
 from math import ceil, floor, isfinite
 
 from PyQt5.QtCore import Qt, QSignalBlocker, QTimer
@@ -60,7 +60,11 @@ class FlashlightPanel(DevicePanel):
         slider, label = self.sliders[key]
         label.setText(f'{value}{self._suffixes[key]}')
         self._changes[key] = value
-        if not slider.isSliderDown():
+        if slider.isSliderDown():
+            # 连续移动时不重置计时，松手由 sliderReleased 立即提交尾值。
+            if not self._timer.isActive() or self._timer.remainingTime() > 50:
+                self._timer.start(50)
+        else:
             self._timer.start(150)
 
     def _flush(self):

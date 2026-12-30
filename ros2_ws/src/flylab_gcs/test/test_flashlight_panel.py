@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import Mock
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from PyQt5.QtTest import QSignalSpy
 from PyQt5.QtWidgets import QApplication
 
 from flylab_gcs.payload.panel import PayloadPanel
@@ -75,6 +76,23 @@ class FlashlightTests(unittest.TestCase):
             self.refresh()
             self.assertEqual(self.state['left'][key], value)
         self.assertEqual(self.write.call_count, 4)
+
+    def test_live_drag(self):
+        sent = QSignalSpy(self.device.properties_requested)
+        for key in self.device.fields:
+            slider, _ = self.device.sliders[key]
+            slider.setSliderDown(True)
+            for value in (slider.value() + 2, slider.value() + 4):
+                slider.setValue(value - 1)
+                slider.setValue(value)
+                self.assertTrue(sent.wait(500))
+                self.refresh()
+                self.assertEqual(self.state['left'][key], value)
+            slider.setValue(value + 1)
+            slider.setSliderDown(False)
+            self.refresh()
+            self.assertEqual(self.state['left'][key], value + 1)
+        self.assertEqual(len(sent), 9)
 
     def test_recovery(self):
         self.write.side_effect = RuntimeError()
