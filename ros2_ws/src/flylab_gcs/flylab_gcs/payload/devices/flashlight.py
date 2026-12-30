@@ -9,7 +9,6 @@ from .base import DevicePanel
 
 
 class FlashlightPanel(DevicePanel):
-    needs_properties = True
     fields = {
         'intensity': '亮度',
         'outer_cone_angle': '光角',

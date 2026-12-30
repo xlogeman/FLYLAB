@@ -5,7 +5,7 @@ import time
 
 from PyQt5.QtCore import QObject, pyqtSignal
 
-from .registry import resolve_panel
+from .subscriptions import needs_properties
 
 # 独立安装 cosysairsim 时直接 import, 否则回退仓库内 PythonClient
 try:
@@ -75,7 +75,7 @@ class PayloadService(QObject):
             instance = slot.get('instance_id')
             slot['_revision'] = revisions.get(instance, 0)
             if (not slot.get('mounted') or not instance
-                    or not resolve_panel(slot).needs_properties):
+                    or not needs_properties(slot)):
                 continue
             # 能力在同一次挂载期间固定。查询失败时不缓存，下轮重试。
             try:

@@ -5,6 +5,7 @@ from PyQt5.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QSizePolicy,
 
 from ..control_styles import CONTROL_BUTTON
 from .registry import resolve_panel
+from .subscriptions import needs_properties
 
 # 槽位名中文化显示 (未知名称回退原始名, 兜底 BeimingSim 新增槽位)
 _SLOT_NAME_ZH = {'socket_left': '左侧', 'socket_right': '右侧'}
@@ -95,7 +96,7 @@ class PayloadSlotWidget(QWidget):
             self._identity = identity
             self._layout.insertWidget(1, self.device)
             self.footer.insertWidget(0, self.device.action_bar)
-        if self.device.needs_properties:
+        if needs_properties(slot):
             # 只跳过该实例过期的属性，挂载、分离和设备状态始终更新。
             if slot.get('_revision', 0) >= min_revision:
                 self.device.update_properties(slot.get('_properties'), slot.get('_capabilities'))
