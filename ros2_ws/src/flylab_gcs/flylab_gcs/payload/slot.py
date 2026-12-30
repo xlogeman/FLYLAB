@@ -19,7 +19,6 @@ class _DeviceLabel(QLabel):
         self._name = ''
         self.setTextFormat(Qt.PlainText)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.setStyleSheet('font-size: 11px;')
 
     def set_name(self, name):
         self._name = name
@@ -30,6 +29,54 @@ class _DeviceLabel(QLabel):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.set_name(self._name)
+
+
+class _SlotHeader(QHBoxLayout):
+    """所有槽位、所有状态共用侧别、标记、名称三列。"""
+
+    _FONT = 'font-size: 11px;'
+    _MARKS = {'mounted': '●', 'empty': '○', 'offline': '--'}
+
+    def __init__(self, side):
+        super().__init__()
+        self.setSpacing(16)
+        self.side = QLabel(side)
+        self.side.setTextFormat(Qt.PlainText)
+        self.side.setStyleSheet(self._FONT + 'font-weight: bold;')
+        self.mark = QLabel()
+        self.mark.setAlignment(Qt.AlignCenter)
+        self.mark.setStyleSheet(self._FONT)
+        self.mark.ensurePolished()
+        # 离线占位符和圆点的字宽不同，切换时保持名称起点不变。
+        metrics = self.mark.fontMetrics()
+        self.mark.setFixedWidth(max(metrics.horizontalAdvance(m) for m in self._MARKS.values()))
+        self.label = _DeviceLabel()
+        self.addWidget(self.side)
+        self.addWidget(self.mark)
+        self.addWidget(self.label, 1)
+        self._state = None
+
+    def refresh(self, slot, mounted):
+        if mounted:
+            state = 'mounted'
+            name = slot.get('display_name') or slot.get('asset') or '已挂载'
+            tip = f'已挂载 · {name}'
+        elif slot is None:
+            state, name = 'offline', '离线'
+            tip = name
+        else:
+            state, name = 'empty', '空挂'
+            tip = name
+        if state != self._state:
+            self._state = state
+            self.mark.setText(self._MARKS[state])
+            muted = 'color: #999;'
+            self.mark.setStyleSheet(self._FONT + ('color: #4caf50;' if mounted else muted))
+            self.label.setStyleSheet(self._FONT + ('' if mounted else muted))
+        self.label.set_name(name)
+        if self.label.toolTip() != tip:
+            self.mark.setToolTip(tip)
+            self.label.setToolTip(tip)
 
 
 class PayloadSlotWidget(QWidget):
@@ -43,17 +90,9 @@ class PayloadSlotWidget(QWidget):
         self._identity = None
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
-        header = QHBoxLayout()
-        header.setSpacing(16)
-        side = QLabel(_SLOT_NAME_ZH.get(name, name))
-        side.setTextFormat(Qt.PlainText)
-        side.setStyleSheet('font-size: 11px; font-weight: bold;')
-        self.status = QLabel()
-        self.label = _DeviceLabel()
-        header.addWidget(side)
-        header.addWidget(self.status)
-        header.addWidget(self.label, 1)
-        self._layout.addLayout(header)
+        side = _SLOT_NAME_ZH.get(name, name)
+        self.header = _SlotHeader(side)
+        self._layout.addLayout(self.header)
         self.body = QVBoxLayout()
         self._layout.addLayout(self.body, 1)
         self.body.addStretch(1)
@@ -62,7 +101,7 @@ class PayloadSlotWidget(QWidget):
         self.footer.addStretch(1)
         self.detach_button = QPushButton('分离')
         self.detach_button.setFocusPolicy(Qt.TabFocus)
-        self.detach_button.setToolTip(f'分离{side.text()}槽位外设')
+        self.detach_button.setToolTip(f'分离{side}槽位外设')
         self.detach_button.setStyleSheet(CONTROL_BUTTON + 'QPushButton { padding: 2px 8px; }')
         self.detach_button.clicked.connect(self._request_detach)
         self.footer.addWidget(self.detach_button, 0, Qt.AlignRight | Qt.AlignBottom)
@@ -126,24 +165,10 @@ class PayloadSlotWidget(QWidget):
     def refresh(self, slot, pending=False, *, min_revision=0):
         mounted = bool(slot and slot.get('mounted'))
         self.detach_button.setEnabled(mounted and not pending)
+        self.header.refresh(slot, mounted)
         if mounted:
             self._sync_device(slot, min_revision)
-            mark, color = '●', '#4caf50'
-            name = slot.get('display_name') or slot.get('asset') or '已挂载'
-            tip = f'已挂载 · {name}'
-        else:
-            if slot is not None:
-                self.clear_device()
-            elif self.device is not None:
-                self.device.set_online(False)
-            mark, color = ('○' if slot is not None else '--'), '#999'
-            name = tip = '空挂' if slot is not None else '离线'
-        if self.status.text() != mark:
-            self.status.setText(mark)
-            self.status.setStyleSheet(f'color: {color}; font-size: 11px;')
-            self.label.setStyleSheet('font-size: 11px;' if mounted else
-                                     'font-size: 11px; color: #999;')
-        self.label.set_name(name)
-        if self.label.toolTip() != tip:
-            self.status.setToolTip(tip)
-            self.label.setToolTip(tip)
+        elif slot is not None:
+            self.clear_device()
+        elif self.device is not None:
+            self.device.set_online(False)

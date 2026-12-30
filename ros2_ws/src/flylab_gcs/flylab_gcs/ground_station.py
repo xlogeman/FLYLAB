@@ -38,7 +38,9 @@ def main(args=None):
     # 画面随窗口等比缩放
     screen = app.primaryScreen().availableGeometry()
     ratio_w, ratio_h = config.WINDOW_SIZE_RATIO
-    win.resize(int(screen.width() * ratio_w), int(screen.height() * ratio_h))
+    # 高度按比例后加 16px 补偿工具栏/布局占位, 但不超过屏幕可用高度
+    height = min(screen.height(), int(screen.height() * ratio_h) + 16)
+    win.resize(int(screen.width() * ratio_w), height)
     win.show()
 
     # Ctrl+C / kill 修复: 主线程阻塞在 Qt 事件循环里, 收到 SIGINT/SIGTERM

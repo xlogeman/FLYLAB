@@ -89,9 +89,27 @@ class PayloadTests(unittest.TestCase):
         self.assertIsInstance(self.left.device, DefaultPanel)
         self.assertTrue(self.left.device.isHidden())
         self.assertTrue(self.left.device.action_bar.isHidden())
-        self.assertIn('…', self.left.label.text())
+        self.assertIn('…', self.left.header.label.text())
         self.assertEqual(self.left.detach_button.geometry().bottomRight(),
                          self.left.rect().bottomRight())
+
+    def test_header_alignment_across_states(self):
+        self.panel.resize(220, 240)
+        starts = set()
+        for slots, mark, name in [
+            ([mounted(LEFT), mounted(RIGHT)], '●', '测试设备'),
+            (None, '--', '离线'),
+            ([dict(name=k, mounted=False) for k in (LEFT, RIGHT)], '○', '空挂'),
+        ]:
+            self.send(slots)
+            self.app.processEvents()
+            for key, side in ((LEFT, '左侧'), (RIGHT, '右侧')):
+                h = self.panel._slots[key].header
+                self.assertEqual((h.side.text(), h.mark.text(), h.label.text()), (side, mark, name))
+                for a, b in ((h.side, h.mark), (h.mark, h.label)):
+                    self.assertEqual(b.x() - a.x() - a.width(), h.spacing())
+                starts.add(h.label.x())
+        self.assertEqual(len(starts), 1)
 
     def test_poll_reconnect_and_replace(self):
         self.send([mounted()])
