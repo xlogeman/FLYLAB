@@ -198,6 +198,8 @@ wsl -d ubuntu-22.04
 
 ## BeimingSim 外设 SDK v1
 
+新增设备请参阅[外设接入规范](docs/PayloadIntegration.md)，其中包含两端注册步骤、手电筒示例和验收清单。
+
 使用本仓库的 `Cosys-AirSim/PythonClient/cosysairsim`。
 - 挂架管理接口负责查询、挂载和分离。调用 `simGetPayloadSlots(vehicle_name)` 直接取得挂架列表。旧服务端或未初始化的挂架可能缺少实例 ID，SDK 会补为空字符串，此时跳过设备控制。
 - 设备控制接口使用 `vehicle_name` 和 `instance_id` 查询能力、读取属性、修改属性或执行动作。四个方法按 BeimingSim 的 `Docs/PayloadProtocol.md` 编解码，成功时返回 `data` 字典。换装后重新查询 `instance_id`，不要自动重放旧操作。
