@@ -96,7 +96,7 @@ class PayloadSlotWidget(QWidget):
             self._layout.insertWidget(1, self.device)
             self.footer.insertWidget(0, self.device.action_bar)
         if self.device.needs_properties:
-            self.device.update_properties(slot.get('_properties'))
+            self.device.update_properties(slot.get('_properties'), slot.get('_capabilities'))
         else:
             self.device.set_online(True)
         self.device.update_status(slot)

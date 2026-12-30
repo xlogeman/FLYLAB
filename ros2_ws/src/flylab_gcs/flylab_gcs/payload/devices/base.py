@@ -21,8 +21,8 @@ class DevicePanel(QWidget):
     def update_status(self, slot):
         """每次在线轮询调用。只同步变化的状态，保留用户输入。"""
 
-    def update_properties(self, properties):
-        """按需同步设备属性。"""
+    def update_properties(self, properties, capabilities):
+        """同步实际值和本次挂载的能力声明，查询失败时对应参数为 None。"""
 
     def set_online(self, online):
         self.setEnabled(online)

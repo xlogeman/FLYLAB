@@ -20,6 +20,8 @@ class FlashlightTests(unittest.TestCase):
         self.service.start = Mock()
         self.panel = PayloadPanel(None, '', 0, service=self.service)
         self.client = Mock()
+        self.caps = self.client.simGetPayloadCapabilities
+        self.caps.side_effect = self.capabilities
         self.state = {key: dict(enabled=True, intensity=3000, outer_cone_angle=16,
                                 temperature=5500) for key in ('left', 'right')}
         self.client.simGetPayloadSlots.side_effect = lambda vehicle: [
@@ -33,6 +35,16 @@ class FlashlightTests(unittest.TestCase):
         self.panel.show()
         self.app.processEvents()
         self.device = self.panel._slots['socket_left'].device
+
+    @staticmethod
+    def capabilities(vehicle, instance):
+        def number(default, low, high, unit):
+            return dict(type='double', default=default, min=low, max=high, unit=unit, writable=True)
+        return dict(actions={}, properties=dict(
+            enabled=dict(type='bool', default=True, writable=True),
+            intensity=number(3000, 0, 10000, 'lm'),
+            outer_cone_angle=number(16, 1, 80, 'deg'),
+            temperature=number(5500, 1000, 12000, 'K')))
 
     def refresh(self):
         self.service.status.emit(self.service._snapshot(self.client))
@@ -82,6 +94,47 @@ class FlashlightTests(unittest.TestCase):
         self.assertFalse(self.device.power.isEnabled())
         self.refresh()
         self.assertTrue(self.device.power.isEnabled())
+
+    def test_capabilities_per_instance(self):
+        self.refresh()
+        self.assertEqual(self.caps.call_count, 2)
+        del self.state['left']
+        self.refresh()
+        self.assertNotIn('left', self.service._capabilities)
+        caps = self.capabilities('PX4', 'new')
+        fields = caps['properties']
+        fields['intensity'].update(min=50, max=30000, unit='cd')
+        fields['temperature']['writable'] = fields['enabled']['writable'] = False
+        self.caps.side_effect = [caps]
+        self.state['new'] = dict(self.state['right'], intensity=25000)
+        self.refresh()
+        self.caps.assert_called_with('PX4', 'new')
+        device = self.panel._slots['socket_new'].device
+        slider, label = device.sliders['intensity']
+        self.assertEqual((slider.minimum(), slider.maximum()), (50, 30000))
+        self.assertEqual(label.text(), '25000 cd')
+        self.assertFalse(device.power.isEnabled())
+        self.assertFalse(device.sliders['temperature'][0].isEnabled())
+        self.assertTrue(slider.isEnabled())
+        right = self.panel._slots['socket_right'].device
+        self.assertEqual(right.sliders['intensity'][0].maximum(), 10000)
+        self.write.assert_not_called()
+        slider.setSliderDown(True)
+        slider.setValue(28000)
+        slider.setSliderDown(False)
+        self.refresh()
+        self.write.assert_called_once_with('PX4', 'new', {'intensity': 28000})
+
+    def test_capability_retry(self):
+        self.service._capabilities.clear()
+        self.caps.side_effect = [RuntimeError(), self.capabilities('PX4', 'right'),
+                                 self.capabilities('PX4', 'left')]
+        self.refresh()
+        self.assertFalse(self.device.isEnabled())
+        self.assertTrue(self.panel._slots['socket_right'].device.isEnabled())
+        self.refresh()
+        self.assertTrue(self.device.isEnabled())
+        self.write.assert_not_called()
 
     def test_removed_before_write(self):
         self.device.power.click()

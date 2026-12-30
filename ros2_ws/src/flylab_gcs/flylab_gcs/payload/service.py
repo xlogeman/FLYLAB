@@ -34,6 +34,7 @@ class PayloadService(QObject):
         self._writes = {}
         self._revision = 0
         self._read_errors = set()
+        self._capabilities = {}
 
     def start(self):
         threading.Thread(target=self._run, daemon=True).start()
@@ -61,12 +62,25 @@ class PayloadService(QObject):
             writes, self._writes = self._writes, {}
             revision = self._revision
         slots = client.simGetPayloadSlots(VEHICLE)
+        mounted = {s.get('instance_id') for s in slots if s.get('mounted')}
+        for instance in self._capabilities.keys() - mounted:
+            del self._capabilities[instance]
         failed = set()
         for slot in slots:
             slot['_revision'] = revision
             instance = slot.get('instance_id')
             if (not slot.get('mounted') or not instance
                     or not resolve_panel(slot).needs_properties):
+                continue
+            # 能力在同一次挂载期间固定。查询失败时不缓存，下轮重试。
+            try:
+                if instance not in self._capabilities:
+                    self._capabilities[instance] = client.simGetPayloadCapabilities(VEHICLE, instance)
+                slot['_capabilities'] = self._capabilities[instance]
+            except Exception as exc:
+                failed.add(instance)
+                if instance not in self._read_errors:
+                    self.log.warning(f'外设 {instance} 能力查询失败: {exc}')
                 continue
             if instance in writes and not self._stopped.is_set():
                 try:
@@ -100,6 +114,7 @@ class PayloadService(QObject):
                     # 剩余间隔用 Event.wait 睡眠, stop() 可即刻唤醒退出
                     self._wake.wait(max(0, POLL_INTERVAL - (time.monotonic() - start)))
             except Exception as exc:
+                self._capabilities.clear()
                 with self._lock:
                     self._writes.clear()
                 if self._stopped.is_set():

@@ -1,5 +1,5 @@
 """手电筒参数使用 UE 的物理单位，拖动期间仅本地预览读数。"""
-from math import isfinite
+from math import ceil, floor, isfinite
 
 from PyQt5.QtCore import Qt, QSignalBlocker, QTimer
 from PyQt5.QtWidgets import QGridLayout, QLabel, QPushButton, QSlider
@@ -11,9 +11,9 @@ from .base import DevicePanel
 class FlashlightPanel(DevicePanel):
     needs_properties = True
     fields = {
-        'intensity': ('亮度', 0, 10000, ' lm'),
-        'outer_cone_angle': ('光角', 1, 80, '°'),
-        'temperature': ('色温', 1000, 12000, ' K'),
+        'intensity': '亮度',
+        'outer_cone_angle': '光角',
+        'temperature': '色温',
     }
 
     def __init__(self, parent):
@@ -23,23 +23,22 @@ class FlashlightPanel(DevicePanel):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._flush)
         self.sliders = {}
+        self._suffixes = {}
+        self._descriptors = None
         grid = QGridLayout()
         grid.setHorizontalSpacing(4)
         grid.setVerticalSpacing(1)
         grid.setColumnStretch(1, 1)
         self.content.addLayout(grid)
         self.setStyleSheet('QLabel { font-size: 11px; }')
-        for row, (key, (title, low, high, suffix)) in enumerate(self.fields.items()):
+        for row, (key, title) in enumerate(self.fields.items()):
             slider = QSlider(Qt.Horizontal)
-            slider.setRange(low, high)
             slider.setMinimumWidth(42)
-            slider.setToolTip(f'{title} · {low}–{high}{suffix}')
             slider.setSingleStep(1 if key == 'outer_cone_angle' else 100)
             slider.setPageStep(5 * slider.singleStep())
             value = QLabel('--', self)
             value.ensurePolished()
             value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            value.setFixedWidth(value.fontMetrics().horizontalAdvance(f'{high}{suffix}') + 3)
             grid.addWidget(QLabel(title), row, 0)
             grid.addWidget(slider, row, 1)
             grid.addWidget(value, row, 2)
@@ -60,7 +59,7 @@ class FlashlightPanel(DevicePanel):
 
     def _edit(self, key, value):
         slider, label = self.sliders[key]
-        label.setText(f'{value}{self.fields[key][3]}')
+        label.setText(f'{value}{self._suffixes[key]}')
         self._changes[key] = value
         if not slider.isSliderDown():
             self._timer.start(150)
@@ -80,11 +79,46 @@ class FlashlightPanel(DevicePanel):
             self.dispose()
         super().set_online(online)
 
-    def update_properties(self, properties):
-        valid = isinstance(properties, dict) and type(properties.get('enabled')) is bool
-        for key, (_, low, high, _) in self.fields.items():
-            n = properties.get(key) if valid else None
-            valid = type(n) in (int, float) and low <= n <= high and isfinite(n)
+    def _configure(self, descriptors):
+        # SDK 已校验通用协议。此处检查手电筒面板需要的字段和整数滑杆表示范围。
+        if descriptors is self._descriptors and descriptors is not None:
+            return True
+        if not descriptors or descriptors.get('enabled', {}).get('type') != 'bool':
+            return False
+        for key in self.fields:
+            field = descriptors.get(key, {})
+            if field.get('type') not in ('double', 'int32'):
+                return False
+            if 'min' not in field or 'max' not in field:
+                return False
+            if not -(2**31) <= ceil(field['min']) <= floor(field['max']) < 2**31:
+                return False
+        self.power.setEnabled(descriptors['enabled']['writable'])
+        for key, (slider, label) in self.sliders.items():
+            field = descriptors[key]
+            low, high = ceil(field['min']), floor(field['max'])
+            unit = field.get('unit', '')
+            suffix = '°' if unit == 'deg' else f' {unit}' if unit else ''
+            self._suffixes[key] = suffix
+            with QSignalBlocker(slider):
+                slider.setRange(low, high)
+            slider.setEnabled(field['writable'])
+            slider.setToolTip(f'{self.fields[key]} · {low}–{high}{suffix}')
+            label.setFixedWidth(max(label.fontMetrics().horizontalAdvance(f'{n}{suffix}')
+                                    for n in (low, high)) + 3)
+        self._descriptors = descriptors
+        return True
+
+    def update_properties(self, properties, capabilities):
+        fields = capabilities.get('properties') if capabilities else None
+        valid = (self._configure(fields) and isinstance(properties, dict)
+                 and type(properties.get('enabled')) is bool)
+        for key in self.fields:
+            if not valid:
+                break
+            n = properties.get(key)
+            valid = (type(n) in (int, float) and fields[key]['min'] <= n <= fields[key]['max']
+                     and isfinite(n))
         self.set_online(valid)
         if not valid:
             self.power.setText('未同步')
@@ -98,4 +132,4 @@ class FlashlightPanel(DevicePanel):
                 continue
             with QSignalBlocker(slider):
                 slider.setValue(round(properties[key]))
-            label.setText(f'{slider.value()}{self.fields[key][3]}')
+            label.setText(f'{slider.value()}{self._suffixes[key]}')
