@@ -7,10 +7,13 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt5.QtCore import QObject, pyqtSignal
 from PyQt5.QtWidgets import QApplication, QPushButton, QSlider
 
+from flylab_gcs.payload.devices.ak47 import Ak47Panel
+from flylab_gcs.payload.devices.gun import GunPanel
 from flylab_gcs.payload.devices.base import DevicePanel
 from flylab_gcs.payload.devices.default import DefaultPanel
 from flylab_gcs.payload.panel import PayloadPanel
-from flylab_gcs.payload.registry import DEVICE_PANELS, TYPE_PANELS
+from flylab_gcs.payload.registry import DEVICE_PANELS, TYPE_PANELS, resolve_panel
+from flylab_gcs.payload.subscriptions import needs_properties
 
 
 class Service(QObject):
@@ -53,6 +56,15 @@ LEFT, RIGHT = 'socket_left', 'socket_right'
 def mounted(name=LEFT, **fields):
     return dict(dict(name=name, mounted=True, type='sample', device_id='model',
                      instance_id=name, display_name='测试设备'), **fields)
+
+
+class GunRegistryTests(unittest.TestCase):
+    def test_model_and_category(self):
+        slot = mounted(type='gun', device_id='ak47')
+        self.assertIs(resolve_panel(slot), Ak47Panel)
+        self.assertTrue(issubclass(Ak47Panel, GunPanel))
+        self.assertFalse(needs_properties(slot))
+        self.assertIs(resolve_panel(dict(slot, device_id='other')), GunPanel)
 
 
 class PayloadTests(unittest.TestCase):
