@@ -2,7 +2,7 @@
 
 # 型号可显式设为 False，覆盖所属类别的订阅。未知设备只读槽位状态。
 DEVICE_PROPERTIES = {'flashlight': True}
-TYPE_PROPERTIES = {}
+TYPE_PROPERTIES = {'light': True}
 
 
 def resolve_entry(slot, by_device, by_type, default):

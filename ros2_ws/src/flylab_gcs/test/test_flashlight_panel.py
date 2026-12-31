@@ -89,6 +89,38 @@ class FlashlightTests(unittest.TestCase):
             self.assertEqual(self.state['left'][key], value)
         self.assertEqual(self.write.call_count, 4)
 
+    def test_light_without_temperature_or_cone(self):
+        self.client.simGetPayloadSlots.side_effect = lambda vehicle: [
+            dict(name='socket_new', instance_id='new', mounted=True,
+                 device_id='sample_light', type='light', display_name='测试灯')]
+        self.state['new'] = dict(enabled=False, intensity=700)
+        caps = self.capabilities('PX4', 'new')
+        fields = caps['properties']
+        del fields['temperature'], fields['outer_cone_angle']
+        fields['intensity']['writable'] = False
+        self.caps.side_effect = [caps]
+        self.refresh()
+        device = self.panel._slots['socket_new'].device
+        self.assertEqual(set(device.sliders), {'intensity'})
+        device.update_properties(self.state['left'], self.capabilities('PX4', 'left'))
+        self.assertEqual(set(device.sliders), {'intensity'})
+        device.update_properties(self.state['new'], caps)
+        slider, label = device.sliders['intensity']
+        self.assertFalse(slider.isEnabled())
+        self.assertEqual(label.text(), '700 lm')
+        device.power.click()
+        self.refresh()
+        self.write.assert_called_once_with('PX4', 'new', {'enabled': True})
+
+    def test_no_power_property(self):
+        caps = self.capabilities('PX4', 'left')
+        del caps['properties']['enabled']
+        data = self.state['left'].copy()
+        del data['enabled']
+        self.device.update_properties(data, caps)
+        self.assertTrue(self.device.power.isHidden())
+        self.assertTrue(self.device.sliders['temperature'][0].isEnabled())
+
     def test_live_drag(self):
         sent = QSignalSpy(self.device.properties_requested)
         for key in self.device.fields:
