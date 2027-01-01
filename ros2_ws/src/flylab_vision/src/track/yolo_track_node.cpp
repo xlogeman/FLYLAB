@@ -18,6 +18,7 @@
 ///   ros2 run flylab_vision yolo_track_node --ros-args
 ///       -p model:=/path/to/xx.onnx -p device:=cuda -p match_thres:=0.35
 #include "track/selection_params.hpp"
+#include "common/yolo_params.hpp"
 #include <memory>
 #include <string>
 #include <vector>
@@ -37,22 +38,10 @@ public:
       {"track_start", "track_stop", "track", "追踪"})
   {
     // ---------- 参数 ----------
-    const auto model = declare_parameter<std::string>(
-      "model", default_model_path("detect", "yolo26s.onnx"));
+    const auto cfg = declare_yolo_config<YoloConfig>(
+      *this, default_model_path("detect", "yolo26s.onnx"));
     const auto reid_model = declare_parameter<std::string>(
       "reid_model", default_model_path("track", "yolo26s-reid.onnx"));
-    const auto input_size = declare_parameter<int>("input_size", 640);
-    const auto conf = declare_parameter<double>("conf", 0.25);
-    const auto iou = declare_parameter<double>("iou", 0.45);
-    const auto device = declare_parameter<std::string>("device", "cpu");
-
-    // ---------- 模型 ----------
-    YoloConfig cfg;
-    cfg.model_path = model;
-    cfg.input_size = input_size;
-    cfg.conf_thres = static_cast<float>(conf);
-    cfg.iou_thres = static_cast<float>(iou);
-    cfg.use_cuda = device == "cuda";
     detector_ = std::make_unique<YoloDetector>(cfg);
     ReidConfig reid;
     reid.model_path = reid_model;

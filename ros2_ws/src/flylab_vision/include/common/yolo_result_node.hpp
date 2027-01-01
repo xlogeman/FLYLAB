@@ -11,6 +11,7 @@
 #include "common/display_vision_node.hpp"
 #include "track/selection_params.hpp"
 #include "common/yolo_panel.hpp"
+#include "common/yolo_params.hpp"
 
 namespace flylab_vision
 {
@@ -31,12 +32,7 @@ protected:
   template<class Config>
   Config model_config(const char * folder, const char * filename)
   {
-    Config cfg;
-    cfg.model_path = declare_parameter<std::string>("model", default_model_path(folder, filename));
-    cfg.input_size = declare_parameter<int>("input_size", 640);
-    cfg.conf_thres = static_cast<float>(declare_parameter<double>("conf", 0.25));
-    cfg.iou_thres = static_cast<float>(declare_parameter<double>("iou", 0.45));
-    cfg.use_cuda = declare_parameter<std::string>("device", "cpu") == "cuda";
+    auto cfg = declare_yolo_config<Config>(*this, default_model_path(folder, filename));
     const auto classes = declare_parameter<std::string>("classes", "");
     configure_selection(
       *this, selection_, default_model_path("track", "yolo26s-reid.onnx"), cfg.use_cuda);

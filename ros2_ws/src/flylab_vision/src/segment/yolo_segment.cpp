@@ -19,7 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
-#include "../common/yolo_session.hpp"
+#include "../common/yolo_decode.hpp"
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -102,102 +102,13 @@ std::vector<YoloSegmentDetection> YoloSegmentDetector::segment(const cv::Mat & b
   }
   auto outs = impl_->session.run(bgr);
   const auto & input = impl_->session.input();
-  const float scale = input.scale;
-  const int pad_x = input.pad_x, pad_y = input.pad_y;
-  const auto & det = outs[0];
-  const auto & proto = outs[1];
-  const auto & lay = impl_->layout;
-  const float * data = det.GetTensorData<float>();
   const int n_coef = impl_->proto_c;
-  const int n_class = lay.channels - 4 - n_coef;
-  const int n_anchor = lay.anchors;
-  const float * proto_data = proto.GetTensorData<float>();
+  const yolo::Predictions predictions{outs[0].GetTensorData<float>(), impl_->layout, n_coef};
+  const auto kept = predictions.decode(
+    input, bgr.size(), config_.conf_thres, config_.iou_thres, config_.class_filter);
+  if (kept.empty()) {return {};}
+  const float * proto_data = outs[1].GetTensorData<float>();
   const int ph = impl_->proto_h, pw = impl_->proto_w;
-
-  // 通道取值 (兼容 channel-major / anchor-major 两种布局)
-  auto at = [&](int c, int a) {
-      return lay.channel_major ?
-             data[static_cast<size_t>(c) * n_anchor + a] :
-             data[static_cast<size_t>(a) * lay.channels + c];
-    };
-
-  // 置信度过滤 + 类别过滤, 解码为原图坐标系检测框
-  struct Cand
-  {
-    cv::Rect2f box;        // 原图坐标
-    cv::Rect2f box_lb;     // letterbox 坐标 (掩码裁剪用)
-    float conf;
-    int cls;
-    std::vector<float> coefs;   // n_coef 个掩码系数
-  };
-  std::vector<Cand> cands;
-  for (int a = 0; a < n_anchor; ++a) {
-    float best = 0.f;
-    int best_id = 0;
-    for (int c = 0; c < n_class; ++c) {
-      const float s = at(4 + c, a);
-      if (s > best) {
-        best = s;
-        best_id = c;
-      }
-    }
-    if (best < config_.conf_thres) {
-      continue;
-    }
-    if (!config_.class_filter.empty() && std::find(
-        config_.class_filter.begin(), config_.class_filter.end(), best_id) ==
-      config_.class_filter.end())
-    {
-      continue;
-    }
-    // letterbox 坐标 -> 原图坐标
-    const float cx = (at(0, a) - pad_x) / scale;
-    const float cy = (at(1, a) - pad_y) / scale;
-    const float w = at(2, a) / scale;
-    const float h = at(3, a) / scale;
-    if (cx < -w || cy < -h || cx > bgr.cols + w || cy > bgr.rows + h) {
-      continue;   // 完全出画
-    }
-    Cand cand;
-    cand.box = {cx - w / 2, cy - h / 2, w, h};
-    cand.box_lb = {at(0, a) - at(2, a) / 2, at(1, a) - at(3, a) / 2, at(2, a), at(3, a)};
-    cand.conf = best;
-    cand.cls = best_id;
-    cand.coefs.resize(n_coef);
-    for (int k = 0; k < n_coef; ++k) {
-      cand.coefs[k] = at(4 + n_class + k, a);
-    }
-    cands.push_back(std::move(cand));
-  }
-  if (cands.empty()) {
-    return {};
-  }
-
-  // 水平框贪心 NMS: 按置信度降序, 与已保留框同类且 IoU 超阈的抑制
-  std::sort(cands.begin(), cands.end(),
-    [](const Cand & a, const Cand & b) {return a.conf > b.conf;});
-  std::vector<Cand> kept;
-  for (const auto & c : cands) {
-    bool suppressed = false;
-    for (const auto & k : kept) {
-      if (k.cls != c.cls) {
-        continue;
-      }
-      const float ix = std::max(0.f, std::min(c.box.br().x, k.box.br().x) -
-        std::max(c.box.x, k.box.x));
-      const float iy = std::max(0.f, std::min(c.box.br().y, k.box.br().y) -
-        std::max(c.box.y, k.box.y));
-      const float inter = ix * iy;
-      const float uni = c.box.area() + k.box.area() - inter;
-      if (uni > 1e-6f && inter / uni > config_.iou_thres) {
-        suppressed = true;
-        break;
-      }
-    }
-    if (!suppressed) {
-      kept.push_back(c);
-    }
-  }
 
   // 掩码还原: 系数 · 原型 -> sigmoid, 框内裁剪 -> 上采样 -> 二值化 -> 贴回原图
   // 原型掩码内存布局为通道优先 [32][ph][pw] (元素 (k,i,j) 在 k*ph*pw+i*pw+j),
@@ -206,8 +117,11 @@ std::vector<YoloSegmentDetection> YoloSegmentDetector::segment(const cv::Mat & b
       const_cast<float *>(proto_data));
   std::vector<YoloSegmentDetection> results;
   results.reserve(kept.size());
+  cv::Mat coef(1, n_coef, CV_32F);
   for (const auto & c : kept) {
-    cv::Mat coef(1, n_coef, CV_32F, const_cast<float *>(c.coefs.data()));
+    for (int k = 0; k < n_coef; ++k) {
+      coef.ptr<float>()[k] = predictions.at(impl_->layout.channels - n_coef + k, c.anchor);
+    }
     cv::Mat prob;                        // ph x pw 概率图 (未过 sigmoid)
     cv::gemm(coef, proto_2d, 1.f, cv::Mat(), 0.f, prob);   // 1 x (ph*pw)
     prob = prob.reshape(1, ph);          // 展平向量 -> ph x pw

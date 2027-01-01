@@ -15,6 +15,13 @@ ctest --test-dir build/flylab_vision --output-on-failure
 ROS 测试串行运行，限定本机并使用 ROS 域 103。运行时请确保这个域没有其他飞行或视觉节点。
 只跑节点测试可加 `-R '^(selection_|missing_reid_|light_start)'`。
 
+## 检测与分割后处理
+
+`yolo_session` 用两种张量布局分别测试检测和分割。相同类别的重叠框应被抑制，
+不同类别的重叠框应保留。检测按类别输出，使用取整框和 OpenCV 的严格置信度阈值。
+分割按置信度降序输出，保留浮点框和等于阈值的候选，按原始 anchor 索引读取掩膜系数。
+单独运行可用 `ctest --test-dir build/flylab_vision -R '^yolo_session$' --output-on-failure`。
+
 ## 框选与追踪面板
 
 `target_lock` 中的 `request_test` 检查 `TrackRequest` 如何处理连续框选、无效输入、

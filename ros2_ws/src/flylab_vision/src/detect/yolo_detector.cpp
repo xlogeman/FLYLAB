@@ -14,12 +14,11 @@
 
 #include <algorithm>
 #include <iomanip>
-#include "../common/yolo_session.hpp"
+#include "../common/yolo_decode.hpp"
 #include <sstream>
 #include <stdexcept>
 #include <vector>
 
-#include <opencv2/dnn.hpp>       // cv::dnn::NMSBoxes (仅 NMS 工具)
 #include <opencv2/imgproc.hpp>
 
 namespace flylab_vision
@@ -109,108 +108,15 @@ std::vector<YoloDetection> YoloDetector::detect(const cv::Mat & bgr)
   }
   auto outs = impl_->session.run(bgr);
   const auto & input = impl_->session.input();
-  const float scale = input.scale;
-  const int pad_x = input.pad_x, pad_y = input.pad_y;
-  const auto & out = outs[0];
-  const auto & lay = impl_->layout;
-  const float * data = out.GetTensorData<float>();
-  const int n_class = lay.channels - 4;
-  const int n_anchor = lay.anchors;
-
-  // 求 8400 个 anchor 的最优类别。必须沿内存连续方向扫描 (cache 友好):
-  // 逐 anchor 跨步访问 channel-major 数据每次跳 33KB, 纯 CPU 解码就要几十 ms
-  std::vector<int> best_id(n_anchor, 0);
-  std::vector<float> best_score(n_anchor, 0.f);
-  if (lay.channel_major) {
-    for (int c = 0; c < n_class; ++c) {
-      const float * row = data + static_cast<size_t>(4 + c) * n_anchor;
-      for (int a = 0; a < n_anchor; ++a) {
-        if (row[a] > best_score[a]) {
-          best_score[a] = row[a];
-          best_id[a] = c;
-        }
-      }
-    }
-  } else {
-    for (int a = 0; a < n_anchor; ++a) {
-      const float * row = data + static_cast<size_t>(a) * lay.channels + 4;
-      for (int c = 0; c < n_class; ++c) {
-        if (row[c] > best_score[a]) {
-          best_score[a] = row[c];
-          best_id[a] = c;
-        }
-      }
-    }
-  }
-  // 坐标通道 (0..3) 取值跨步, 但只对过阈值的少数 anchor 读取
-  auto box_at = [&](int c, int a) {
-      return lay.channel_major ?
-             data[static_cast<size_t>(c) * n_anchor + a] :
-             data[static_cast<size_t>(a) * lay.channels + c];
-    };
-
-  // 置信度过滤 + letterbox 坐标 -> 原图像素左上角 (x, y, w, h)
-  std::vector<cv::Rect2f> boxes;
-  std::vector<float> confs;
-  std::vector<int> cls_ids;
-  for (int a = 0; a < n_anchor; ++a) {
-    const int best = best_id[a];
-    const float score = best_score[a];
-    if (score < config_.conf_thres) {
-      continue;
-    }
-    if (!config_.class_filter.empty() && std::find(
-        config_.class_filter.begin(), config_.class_filter.end(), best) ==
-      config_.class_filter.end())
-    {
-      continue;
-    }
-    const float cx = box_at(0, a), cy = box_at(1, a);
-    const float w = box_at(2, a), h = box_at(3, a);
-    cv::Rect2f box(
-      (cx - w * 0.5f - pad_x) / scale, (cy - h * 0.5f - pad_y) / scale,
-      w / scale, h / scale);
-    box.x = std::max(0.f, box.x);
-    box.y = std::max(0.f, box.y);
-    box.width = std::min(box.width, bgr.cols - box.x);
-    box.height = std::min(box.height, bgr.rows - box.y);
-    if (box.width <= 1.f || box.height <= 1.f) {
-      continue;
-    }
-    boxes.push_back(box);
-    confs.push_back(score);
-    cls_ids.push_back(best);
-  }
-  if (boxes.empty()) {
-    return {};
-  }
-
-  // 逐类 NMS (同类内抑制, 跨类保留)
+  const yolo::Predictions predictions{outs[0].GetTensorData<float>(), impl_->layout};
+  const auto kept = predictions.decode(
+    input, bgr.size(), config_.conf_thres, config_.iou_thres, config_.class_filter);
   std::vector<YoloDetection> results;
-  for (int cid = 0; cid < n_class; ++cid) {
-    std::vector<cv::Rect> cls_rects;
-    std::vector<float> cls_confs;
-    std::vector<size_t> cls_idx;
-    for (size_t i = 0; i < boxes.size(); ++i) {
-      if (cls_ids[i] != cid) {
-        continue;
-      }
-      const auto & b = boxes[i];
-      cls_rects.emplace_back(
-        cvRound(b.x), cvRound(b.y), cvRound(b.width), cvRound(b.height));
-      cls_confs.push_back(confs[i]);
-      cls_idx.push_back(i);
-    }
-    if (cls_rects.empty()) {
-      continue;
-    }
-    std::vector<int> keep;
-    cv::dnn::NMSBoxes(cls_rects, cls_confs, config_.conf_thres,
-      config_.iou_thres, keep);
-    for (const int k : keep) {
-      const size_t i = cls_idx[k];
-      results.push_back({boxes[i], cid, kCocoNames[cid], confs[i]});
-    }
+  results.reserve(kept.size());
+  for (const auto & c : kept) {
+    const auto name = static_cast<size_t>(c.cls) < kCocoNames.size() ?
+      kCocoNames[c.cls] : std::to_string(c.cls);
+    results.push_back({c.box, c.cls, name, c.conf});
   }
   return results;
 }
