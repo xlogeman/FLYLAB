@@ -89,6 +89,13 @@ class UASTNet(Node):
         self.count = 0
         self.pos = self.goal * 1.0
         self.noisy_goal = self.goal * 1.0
+        # 目标位置估计滤波 (抗掩膜-深度错帧抖动, 见 update_target_goal):
+        # EMA 低通 + 跳变门限。掩膜来自地面站显示流 (滞后深度 100~300ms),
+        # 飞机一动掩膜就套在背景上, 单帧估计会乱跳, 不滤则航向/轨迹跟着抖
+        self.goal_filtered = None    # 滤波后的目标位置估计
+        self.goal_alpha = 0.35       # EMA 系数: 0.35 ≈ 3 帧时间常数
+        self.goal_jump_gate = 3.0    # 与当前估计差 >3m 判为错帧, 丢弃
+        self.goal_reject_n = 0       # 连续跳变拒绝计数 (≥5 判定目标真转移, 硬复位)
 
         # 目标掩膜 (地面站 yolo_segment_node 分割点选输出, /flylab/seg_target_mask):
         # 替代原人形种子注入 + RGB 认人 —— 掩膜即目标区域, 配合干净深度
@@ -276,7 +283,13 @@ class UASTNet(Node):
         self.odom_init = True
 
         self.pos = np.array((self.odom.pose.pose.position.x, self.odom.pose.pose.position.y, self.odom.pose.pose.position.z))
-        if np.linalg.norm(self.pos - self.noisy_goal) < 5 and not self.arrive:
+        # 到达判定: 距离 + 速度双条件。只看距离时, 6m/s 逼近在 5m 处突然
+        # 切悬停, 惯性继续前滑从目标身上冲过去 (出视野丢失) —— 即"冲过头";
+        # 要求速度已收敛 (<1.5m/s) 才算到达, 滑行由 TRACKING 多项式自然刹车
+        vel = self.odom.twist.twist.linear
+        speed = float(np.linalg.norm([vel.x, vel.y, vel.z]))
+        if (np.linalg.norm(self.pos - self.noisy_goal) < 5 and not self.arrive
+                and speed < 1.5):
             # print("Arrive!")
             self.arrive = True
         
@@ -449,16 +462,34 @@ class UASTNet(Node):
                                    self.odom.pose.pose.orientation.z, self.odom.pose.pose.orientation.w]).as_matrix()
         Rotation_wc = np.dot(Rotation_wb, self.Rotation_bc)
         target_world = np.dot(Rotation_wc, target_camera) + drone_position
-        self.noisy_goal = target_world
         self.last_mask_time = time.time()
-        # 到达重臂: 原版 arrive 触发 (<5m) 后无人再解除, 目标走远也不会
-        # 恢复跟随 —— 距离拉远 (>4m) 即重新进入跟踪, 与 4m/5m 构成滞后带
-        if np.linalg.norm(self.pos - self.noisy_goal) > 4.0:
+
+        # 到达重臂 / 等待解锁: 用原始估计且必须在滤波之前 —— 错帧拒绝路径
+        # (下面的跳变门限) 不能跳过它们, 否则目标丢失走远再回来后, 新估计
+        # 一直被旧滤波值拒绝, arrive 永不解除 / 目标点冻结在旧位置,
+        # 飞机锁死原地悬停看着目标也不飞
+        if np.linalg.norm(self.pos - target_world) > 4.0:
             self.arrive = False
         if self.wait_mode:
             self.wait_mode = False
             self.arrive = False
             print("目标掩膜生效, 等待悬停 -> 跟踪")
+
+        # 滤波: 门限内 EMA 平滑 (抗掩膜-深度错帧抖动); 跳变连续多帧被拒则
+        # 判定目标真的转移了 (丢失期间角色走动), 硬复位到新估计恢复跟随
+        if self.goal_filtered is None:
+            self.goal_filtered = target_world
+            self.goal_reject_n = 0
+        elif np.linalg.norm(target_world - self.goal_filtered) > self.goal_jump_gate:
+            self.goal_reject_n += 1
+            if self.goal_reject_n >= 5:   # ~0.2s (掩膜 15~30Hz), 确实走远了
+                self.goal_filtered = target_world
+                self.goal_reject_n = 0
+            return   # 拒绝帧: 目标点保持滤波值 (等待复位或 EMA)
+        self.goal_reject_n = 0
+        a = self.goal_alpha
+        self.goal_filtered = (1.0 - a) * self.goal_filtered + a * target_world
+        self.noisy_goal = self.goal_filtered * 1.0
 
     @torch.inference_mode()
     def callback_depth(self, data):
@@ -486,7 +517,12 @@ class UASTNet(Node):
             depth_mask = (seg > 127).astype(np.float32)
             mask_valid = np.any(depth_mask > 0.5)
         if mask_valid:
-            self.update_target_goal(depth, depth_mask)
+            # 位置估计对时间错配敏感: 掩膜太旧 (>0.2s) 时像素大概率已错位,
+            # 只喂网络 (mask_valid 已真) 不做目标定位, 避免拿旧掩膜套新深度
+            with self.mask_lock:
+                mask_age = time.time() - self.seg_mask_time
+            if mask_age < 0.2:
+                self.update_target_goal(depth, depth_mask)
 
         with self.depth_share_lock:
             self.depth_share = depth * 1.0

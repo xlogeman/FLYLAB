@@ -122,6 +122,7 @@ private:
                 points = std::move(d.point_cloud);
             }
             const double wall_s = this->now().seconds();
+            warned_rpc_fail_ = false;   // RPC 恢复, 允许下次失败重新告警
             const double sweep_dur = (rotation_hz_ > 0.0) ? 1.0 / rotation_hz_ : 0.1;
 
             // 重复帧去重: RPC 轮询与雷达输出相位未锁定, 同一帧可能被连抓两次
@@ -210,14 +211,20 @@ private:
 
             pub_cloud_->publish(msg);
         } catch (const rpc::rpc_error& e) {
-            RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 2000,
-                                 "抓取 LiDAR 失败: RPC 通信异常! (%s)", e.what());
+            // RPC 异常常持续整段时间 (AirSim 未起/重启中), 2s 节流仍刷屏,
+            // 只在首次失败告警一次, 恢复成功后复位 (见 grab 开头)
+            if (!warned_rpc_fail_) {
+                warned_rpc_fail_ = true;
+                RCLCPP_WARN(this->get_logger(),
+                            "抓取 LiDAR 失败: RPC 通信异常! (%s)", e.what());
+            }
         }
     }
 
     std::unique_ptr<flylab::AirSimClient> client_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_cloud_;
     rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr sub_offset_;
+    bool warned_rpc_fail_ = false;   // "RPC 通信异常" 已告警 (只打一次)
     rclcpp::TimerBase::SharedPtr lock_check_timer_;
     int lock_check_cnt_ = 0;
     bool offset_locked_ = false;

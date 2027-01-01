@@ -68,6 +68,7 @@ class VehicleProbe:
         self._fov_poll_t = 0.0     # 最近一次 FOV 轮询时刻 (热换装检测)
         self._fov_adopt_t = 0.0    # 最近一次 FOV 采纳尝试时刻 (失败重试退避)
         self._epoch_retry_t = 0.0  # 纪元裁决重试退避 (MountNotReady 时 1s 重试)
+        self._no_cam_logged = False  # "无启用相机" 日志去重 (采纳成功后复位)
 
     # ---------- 周期轮询入口 ----------
 
@@ -152,8 +153,13 @@ class VehicleProbe:
             mounts[c] = (airsim.Vector3r(px, py, pz),
                          airsim.Quaternionr(qx, qy, qz, qw))
         if not mounts:
-            self.ctl.log('云台: 机型配置无启用相机, 保持现状')
+            # 下拍重试会反复走到这里, 该日志只打一次 (采纳成功后复位),
+            # 否则每个探测节拍刷一条淹掉其他日志
+            if not self._no_cam_logged:
+                self._no_cam_logged = True
+                self.ctl.log('云台: 机型配置无启用相机, 保持现状')
             return False
+        self._no_cam_logged = False   # 采纳成功, 允许下次失败重新告警
         with self.ctl.lock:
             old_model = self.ctl._model
             self.ctl._model = model
