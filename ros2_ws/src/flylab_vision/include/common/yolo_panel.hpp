@@ -6,7 +6,7 @@
 #include <vector>
 #include "detect/yolo_detector.hpp"
 #include "segment/yolo_segment.hpp"
-#include "track/target_tracker.hpp"
+#include "track/tracking_status.hpp"
 
 namespace flylab_vision
 {

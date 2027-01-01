@@ -1,8 +1,8 @@
-#include "segment/seg_target_lock.hpp"
-#include "common/reid_target_lock.hpp"
+#include "segment/mask_hit.hpp"
+#include "track/target_selection.hpp"
 #include <stdexcept>
 #include <type_traits>
-#include "../src/track/target_motion.hpp"
+#include "track/target_motion.hpp"
 
 using namespace flylab_vision;
 
@@ -30,7 +30,7 @@ void exercise(const ReidConfig & cfg)
     dets[2].mask(cv::Rect(128, 0, 128, 128)).setTo(255);
   }
   const cv::Point right(160, 60), left(20, 40);
-  ReidTargetLock<Detection> lock;
+  TargetSelection<Detection> lock;
   int warnings = 0;
   TrackParams params;
   params.iou_gate = 0;  // 同时比较两个同类候选，不能靠位置筛选通过测试
@@ -48,7 +48,7 @@ void exercise(const ReidConfig & cfg)
   lock.reset();
   check(!lock.locked() && !lock.update(frame, dets) && !warnings, "reset or load failure");
 
-  ReidTargetLock<Detection> fallback;
+  TargetSelection<Detection> fallback;
   fallback.configure({}, params, [&](const std::string &) {++warnings;});
   check(!fallback.update(frame, dets) && !warnings, "lazy load");
   check(fallback.update(frame, dets, &left) == &dets[0], "load fallback");
@@ -68,7 +68,7 @@ void light_paths_test()
   dets[1].conf = 0.99f;
   enum Path {Manual, Disabled, LoadFailure};
   for (auto path : {Manual, Disabled, LoadFailure}) {
-    ReidTargetLock<Detection> lock;
+    TargetSelection<Detection> lock;
     int warnings = 0;
     lock.configure({}, {}, [&](const std::string &) {++warnings;}, path != Disabled);
     if (path == Manual) {lock.set_profile(TrackProfile::Light);}
@@ -202,7 +202,7 @@ void profile_test(const ReidConfig & cfg)
   check(tracker.update(frame, {d}).has && tracker.metrics().crops == 0, "light");
   tracker.set_profile(TrackProfile::Standard);
   check(!tracker.update(frame, {d}).has, "no stale identities");
-  ReidTargetLock<YoloDetection> selection;
+  TargetSelection<YoloDetection> selection;
   selection.configure({}, {}, [](const std::string &) {throw std::runtime_error("load");});
   selection.set_profile(TrackProfile::Light);
   const cv::Point click(30, 30);

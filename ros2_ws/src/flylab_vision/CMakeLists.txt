@@ -191,7 +191,7 @@ if(BUILD_TESTING)
   add_test(NAME yolo_session COMMAND yolo_session_test)
   add_test(NAME target_lock COMMAND target_lock_test)
   add_executable(reid_target_lock_test test/reid_target_lock_test.cpp)
-  target_include_directories(reid_target_lock_test PRIVATE include)
+  target_include_directories(reid_target_lock_test PRIVATE include src)
   target_link_libraries(reid_target_lock_test yolo_tracker ortrack)
   add_test(NAME reid_target_lock COMMAND reid_target_lock_test
     ${CMAKE_CURRENT_SOURCE_DIR}/models/track/yolo26s-reid.onnx

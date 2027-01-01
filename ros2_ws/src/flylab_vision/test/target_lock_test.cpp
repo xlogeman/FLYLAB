@@ -1,6 +1,6 @@
 #include <stdexcept>
 #include "detect/yolo_detector.hpp"
-#include "segment/seg_target_lock.hpp"
+#include "segment/mask_hit.hpp"
 #include "common/yolo_panel.hpp"
 
 void panel_test()

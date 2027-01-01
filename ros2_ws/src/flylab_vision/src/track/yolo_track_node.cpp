@@ -2,7 +2,7 @@
 /// YOLO 单目标追踪 ROS2 节点 —— 接入地面站视觉工具体系。
 ///
 /// 公共脚手架 (ROI 框选 / 启停指令 / 反控接管 / 面板数据 / 清屏) 见
-/// common/track_node_base.hpp, 本文件只保留 检测+ReID 方案的差异部分。
+/// track/track_node_base.hpp, 本文件只保留 检测+ReID 方案的差异部分。
 ///
 /// 方案: yolo26s 逐帧检测出候选, 框选区内 IoU 最大的检测裁块提 512 维
 /// ReID 外观向量 (区内无检测时直接用框选区域兜底, 漏检目标也能跟),
@@ -17,13 +17,13 @@
 ///   ros2 run flylab_vision yolo_track_node
 ///   ros2 run flylab_vision yolo_track_node --ros-args
 ///       -p model:=/path/to/xx.onnx -p device:=cuda -p match_thres:=0.35
-#include "common/target_lock.hpp"
-#include "common/reid_selection.hpp"
+#include "track/selection_params.hpp"
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "common/track_node_base.hpp"
+#include "track/track_node_base.hpp"
+#include "track/tracker_factory.hpp"
 #include "detect/yolo_detector.hpp"
 #include "track/yolo_tracker.hpp"
 

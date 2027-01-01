@@ -23,7 +23,6 @@
 ///   ros2 run flylab_vision yolo_segment_node --ros-args
 ///       -p model:=/path/to/xx.onnx -p conf:=0.35 -p device:=cuda
 #include <opencv2/imgproc.hpp>
-#include "segment/seg_target_lock.hpp"
 #include "common/yolo_result_node.hpp"
 
 namespace flylab_vision

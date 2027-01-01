@@ -2,7 +2,7 @@
 /// ORTrack 单目标追踪 ROS2 节点 —— 接入地面站视觉工具体系。
 ///
 /// 公共脚手架 (ROI 框选 / 启停指令 / 反控接管 / 面板数据 / 清屏) 见
-/// common/track_node_base.hpp, 本文件只保留 模板匹配方案的差异部分。
+/// track/track_node_base.hpp, 本文件只保留 模板匹配方案的差异部分。
 ///
 /// ORTrack: CVPR 2025 "Learning Occlusion-Robust Vision Transformers for
 /// Real-Time UAV Tracking", 模板匹配式 Siamese-ViT 追踪器 (无检测候选,
@@ -26,7 +26,8 @@
 #include <string>
 
 #include "classify/yolo_classifier.hpp"
-#include "common/track_node_base.hpp"
+#include "track/track_node_base.hpp"
+#include "track/tracker_factory.hpp"
 #include "track/ortrack.hpp"
 
 namespace flylab_vision

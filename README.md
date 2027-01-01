@@ -104,23 +104,54 @@ usbipd attach --busid 1-8 --wsl ubuntu-22.04
 
 ## 5. flylab_vision
 
-算法库纯 OpenCV 不依赖 ROS，展示节点继承 `DisplayVisionNode` 基类只填算法差异，通信/启停/标注/诊断全在公共层：
+视觉算法库使用 OpenCV 和 ONNX Runtime，ROS 2 展示节点通过 `DisplayVisionNode` 处理图像、启停和标注。检测与分割共用 `YoloResultNode`，YOLO 追踪与 ORTrack 共用 `TrackNodeBase`。
 
 ```
 flylab_vision/
 ├── include/common/               # DisplayVisionNode 基类 + 公共工具
 ├── include/marker/                # ArUco 检测 + IPPE_SQUARE 位姿
-├── include/yolo/                 # 七个 YOLO 任务库接口（pimpl 隔离 onnxruntime）
-├── include/control/              # PX4 执行层：offboard client 双链路（MAVROS / uXRCE）
+├── include/detect/               # 检测接口与 COCO 类别表
+├── include/segment/              # 分割接口与掩膜命中判断
+├── include/track/                # 追踪接口、目标选择、档位、面板状态与节点基类
+├── src/common/                   # 图像转换、检测与分割共用的 YOLO 推理会话
 ├── src/marker/                    # aruco_node（检测展示）+ marker_landing_node（降落状态机）
-├── src/yolo/<task>/              # 算法库 + 展示节点成对放置
+├── src/<task>/                   # detect、segment、track 等任务的算法实现与展示节点
 ├── thirdparty/onnxruntime/       # 预编译推理库（系统 OpenCV 4.5 DNN 不支持 yolo26）
 └── models/<task>/                # 预训练权重
 ```
 
 **新增算法**：建 `include/<算法>/` + `src/<算法>/`（算法库不碰 ROS）→ 节点继承 `DisplayVisionNode` 实现 `process()` / `clear_json()`，通信零编写 → CMakeLists 两行模板（参考 `yolo_obb_node.cpp`）→ `config.ALGORITHMS` 注册即出现在地面站下拉框（要上面板加 `'panel'` 键 + 发 `{"src": ...}` JSON，见 §4.1）。
 
-**独立调试 CLI**：根目录 `python3 aruco_detector.py --image/--video/--camera/--gen`。
+### 5.1 检测、分割与追踪面板协议
+
+地面站读取 `/flylab/algo_info` 上的 JSON。面板分组由 `src` 指定，画面标注分组由 `algo` 指定。检测节点的两个分组名不同。
+
+| 节点 | 面板 src | 标注 algo | count 的含义 |
+|---|---|---|---|
+| yolo_detector_node | detect | yolo | 当前显示的目标数。锁定后为 0 或 1 |
+| yolo_segment_node | seg | seg | 整帧检出的实例数，锁定后仍统计全部实例 |
+| yolo_track_node | track | track | 常规帧为候选数量，强制刷新时为 0 |
+| ortrack_node | track | track | 模板追踪不提供检测总数 |
+
+检测与分割的 `items` 最多包含置信度最高的三个可见结果。`area` 是百分比，检测按框面积计算，分割按掩膜非零像素数计算。
+
+- `sel` 表示是否仍有选定目标，不能据此判断当前帧是否命中。目标暂时丢失时仍可为 1。
+- `track_state` 使用 `IDLE`、`SELECTED`、`TRACK`、`LOST`、`SEARCH`。其中 `SELECTED` 表示框选待处理。追踪节点保留同值的旧字段 `state`，地面站优先读取 `track_state`。
+- `perf` 是可选字段。`perf.profile` 表示实际生效的档位，可能与地面站请求不同。地面站默认发布 `standard`，独立运行默认使用 `enhanced`。ORTrack 不使用 YOLO 档位。
+
+### 5.2 头文件迁移
+
+下表中的旧路径保留为转发头文件。新代码直接包含右列路径。旧类名 `ReidTargetLock<T>` 在兼容头中作为 `TargetSelection<T>` 的别名保留。
+
+| 旧路径 | 当前路径 |
+|---|---|
+| `common/target_lock.hpp` | `common/target_hit.hpp` |
+| `segment/seg_target_lock.hpp` | `segment/mask_hit.hpp` |
+| `common/reid_target_lock.hpp` | `track/target_selection.hpp` |
+| `common/reid_selection.hpp` | `track/selection_params.hpp` |
+| `common/track_node_base.hpp` | `track/track_node_base.hpp` |
+
+面板状态序列化在 `track/tracking_status.hpp`。算法帧结果 `TrackState` 与接口 `ITargetTracker` 在 `track/target_tracker.hpp`。`src/track/target_motion.hpp` 是内部实现，不随公共头文件安装。
 
 ## 6. SITL 链路与端口分配
 

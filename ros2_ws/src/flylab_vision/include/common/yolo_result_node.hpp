@@ -1,8 +1,15 @@
 #pragma once
 
+#include <algorithm>
+#include <chrono>
+#include <memory>
+#include <sstream>
 #include <stdexcept>
+#include <string>
+#include <vector>
+#include "segment/mask_hit.hpp"
 #include "common/display_vision_node.hpp"
-#include "common/reid_selection.hpp"
+#include "track/selection_params.hpp"
 #include "common/yolo_panel.hpp"
 
 namespace flylab_vision
@@ -121,7 +128,7 @@ private:
   const char * source_;
   ProfileControl profile_;
   FrameMetrics frame_metrics_;
-  ReidTargetLock<Detection> selection_;
+  TargetSelection<Detection> selection_;
   size_t last_count_ = 0;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr info_pub_;
   std::chrono::steady_clock::time_point info_last_;
