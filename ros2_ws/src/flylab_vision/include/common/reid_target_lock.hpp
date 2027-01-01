@@ -31,7 +31,7 @@ public:
   void set_profile(TrackProfile profile)
   {
     if (!allow_reid_ || params_.profile == profile) {return;}
-    if (params_.profile == TrackProfile::Light || profile == TrackProfile::Light) {
+    if (requires_reselection(params_.profile, profile)) {
       tracker_.reset();
     } else if (tracker_) {
       tracker_->set_profile(profile);
@@ -43,8 +43,7 @@ public:
 
   std::string performance(const FrameMetrics & frame) const
   {
-    return frame.json(tracker_ ? tracker_->metrics() : TrackMetrics{},
-      params_.profile != TrackProfile::Light, params_.profile);
+    return frame.json(tracker_ ? tracker_->metrics() : TrackMetrics{}, params_.profile);
   }
 
   const char * phase() const {return locked() ? phase_ : "IDLE";}

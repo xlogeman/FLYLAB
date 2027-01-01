@@ -3,6 +3,13 @@
 取值, 话题见 topics.py, 控件生成见 latched_sync.LATCHED_PARAMS)。
 默认值应与 flylab_vision/configs/aruco.yaml 或节点 ROS 参数默认保持一致。"""
 
+# 地面站首次发布标准档。无地面站时视觉节点沿用独立运行的增强档。
+TRACK_PROFILE_DEFAULT = 'standard'
+TRACK_PROFILE_CHOICES = {
+    'light': '轻量', 'standard': '标准',
+    'stabilized': '标准＋运动补偿', 'enhanced': '增强',
+}
+
 # ---------- ArUco 码边长 (滑杆) ----------
 ARUCO_MARKER_LENGTH_MIN = 0.1       # 米 (滑杆下限, 与步进对齐保证档位落在整数)
 ARUCO_MARKER_LENGTH_MAX = 2.00      # 米 (滑杆上限)

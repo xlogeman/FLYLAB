@@ -95,9 +95,9 @@ LATCHED_PARAMS = [
         tooltip='检测、实例分割和 YOLO 追踪共用，ORTrack 不受影响。\n'
                 '轻量仅用运动和位置，切入或离开需重选目标。\n'
                 '标准档稳定时每 4 帧验证外观，增强档逐帧验证并补偿相机运动。',
-        choices={'light': '轻量', 'standard': '标准',
-                 'stabilized': '标准＋运动补偿', 'enhanced': '增强'},
-        default='standard', groups=[('detect', None), ('seg', None), ('track', None)]),
+        choices=config.TRACK_PROFILE_CHOICES,
+        default=config.TRACK_PROFILE_DEFAULT,
+        groups=[('detect', None), ('seg', None), ('track', None)]),
     # ArUco 码边长: 场景含多种尺寸码时运行中同步 aruco_node /
     # marker_landing_node 的 marker_length (位姿解算尺度); 未拖动过
     # 不发布, 节点用 aruco.yaml 的值

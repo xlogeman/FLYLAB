@@ -30,12 +30,11 @@ struct TrackParams
   float recovery_thres = 0.65f;
   float ambiguity_margin = 0.06f;
   int search_after = 8;
-  TrackProfile profile = TrackProfile::Enhanced;
+  TrackProfile profile = standalone_profile;
   bool camera_motion = true;
   bool use_camera_motion() const
   {
-    return camera_motion &&
-           (profile == TrackProfile::Enhanced || profile == TrackProfile::Stabilized);
+    return camera_motion && profile_spec(profile).camera_motion;
   }
   int max_scan = 15;             // 全量兜底扫描时按置信度截断的候选数
 };

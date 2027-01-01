@@ -51,8 +51,8 @@ def _performance(data):
         return ''
     fps = f"{p['fps']:.1f} FPS" if p.get('fps') else '— FPS'
     label = '分割' if data.get('src') == 'seg' else '检测'
-    mode = {'light': '轻量', 'standard': '标准', 'stabilized': '标准＋补偿',
-            'enhanced': '增强'}.get(p.get('profile'), 'ReID' if p.get('reid') else '轻量')
+    mode = config.TRACK_PROFILE_CHOICES.get(
+        p.get('profile'), 'ReID' if p.get('reid') else '轻量')
     lines = [f"{mode}  ·  {fps}  ·  {label} {p['infer_ms']:.1f} ms"]
     if data.get('sel') and p.get('reid'):
         appearance = (f"外观 {p['reid_ms']:.1f} ms（{p['crops']}框）" if p['crops']
@@ -76,6 +76,15 @@ _TRACK_STATE_TEXT = {
     'LOST': '目标丢失',
     'SEARCH': '重新搜索',
 }
+
+def _track_state(data):
+    """三个分组统一读取 track_state，兼容旧版追踪节点。"""
+    return data.get('track_state', data.get('state', 'IDLE'))
+
+
+def _track_state_text(data):
+    return _TRACK_STATE_TEXT.get(_track_state(data), _TRACK_STATE_TEXT['IDLE'])
+
 
 # 降落状态机 -> 界面文案
 _LANDING_STATE_TEXT = {
@@ -220,12 +229,12 @@ def _track_fields(data):
         out['目标'] = f"{data['cls']} {data.get('conf', 0.0):.2f}"
     template = data.get('backend') == 'ortrack'
     out['模板响应'] = HIDE_ROW
-    if template and data.get('state') == 'TRACK' and data.get('sim') is not None:
+    if template and _track_state(data) == 'TRACK' and data.get('sim') is not None:
         out['模板响应'] = f"{data['sim']:.2f}"
     if data.get('perf') or template:
         out['相似度'] = HIDE_ROW  # 新版 YOLO 已在性能摘要显示，保留 ORTrack 原字段
     sim = None if template or data.get('perf') else data.get('sim')
-    if sim is not None and data.get('state') in ('TRACK', 'LOST', 'SEARCH'):
+    if sim is not None and _track_state(data) in ('TRACK', 'LOST', 'SEARCH'):
         out['相似度'] = f'{sim:.2f}'
     # 当前目标距离 (米): 直线距 dist = 高度/sin视线俯角 (沿视线到目标),
     # 水平距 dist_h = 高度/tan视线俯角; 视线俯角与飞控位置都有效时节点
@@ -361,8 +370,7 @@ SECTIONS = {
         # 点选锁定态随 track_state 动态显示在分组标题里 (同 track 分组;
         # IDLE=未选目标, SEARCH=重新搜索)
         'title_fn': lambda d: (
-            '实例分割 · ' + _TRACK_STATE_TEXT.get(
-                d.get('track_state', 'IDLE'), '未选目标')) if d else '实例分割',
+            '实例分割 · ' + _track_state_text(d)) if d else '实例分割',
         # 表格模式: 前 3 个实例并列成列 (节点端按置信度降序), 目标数不足整列隐藏;
         # 检出数为汇总行, 置于表格上方跨全部列
         'table': 3,
@@ -426,8 +434,7 @@ SECTIONS = {
         # 点选锁定态随 track_state 动态显示在分组标题里 (同 track 分组;
         # IDLE=未选目标, SEARCH=重新搜索)
         'title_fn': lambda d: (
-            '目标检测 · ' + _TRACK_STATE_TEXT.get(
-                d.get('track_state', 'IDLE'), '未选目标')) if d else '目标检测',
+            '目标检测 · ' + _track_state_text(d)) if d else '目标检测',
         # 表格模式: 前 3 个目标并列成列 (节点端按置信度降序), 目标数不足
         # 整列隐藏; 检出数为汇总行置于表格上方跨全部列 (多类别, 有类别行)
         'table': 3,
@@ -493,8 +500,7 @@ SECTIONS = {
         # 状态不占行位, 动态显示在分组标题里 (未选目标/已框选/追踪中/目标丢失)
         'title_fn': lambda d: (
             ('ORTrack · ' if d.get('backend') == 'ortrack' else '目标追踪 · ') +
-            _TRACK_STATE_TEXT.get(
-                d.get('state', 'IDLE'), '未选目标')) if d else '目标追踪',
+            _track_state_text(d)) if d else '目标追踪',
         'fields': [
             ('目标', lambda d: _track_fields(d)['目标']),
             ('相似度', lambda d: _track_fields(d)['相似度']),

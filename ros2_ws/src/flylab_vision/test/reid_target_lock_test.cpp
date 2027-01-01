@@ -92,6 +92,26 @@ void light_paths_test()
   }
 }
 
+void profile_contract_test()
+{
+  check(!parse_profile("") && !parse_profile("unknown"), "ignore invalid profile");
+  check(TrackParams{}.profile == TrackProfile::Enhanced, "standalone default");
+  for (const auto & from : profile_specs) {
+    check(parse_profile(profile_name(from.profile)) == from.profile, "profile round trip");
+    const auto json = FrameMetrics{}.json({}, from.profile);
+    check(json.find(from.reid ? R"("reid":1)" : R"("reid":0)") != std::string::npos,
+      "effective ReID flag");
+    for (const auto & to : profile_specs) {
+      check(requires_reselection(from.profile, to.profile) ==
+        ((from.profile == TrackProfile::Light) != (to.profile == TrackProfile::Light)),
+        "profile transition");
+    }
+  }
+  std::ostringstream out;
+  out << TrackingStatus{true, "LOST"};
+  check(out.str() == R"("sel":1,"track_state":"LOST")", "lost selection status");
+}
+
 void motion_test()
 {
   cv::Mat frame(200, 320, CV_8UC3);
@@ -221,6 +241,7 @@ int main(int argc, char ** argv)
   ReidConfig cfg;
   cfg.model_path = argv[1];
   interface_test(cfg, ORTrackConfig{argv[2], false});
+  profile_contract_test();
   motion_test();
   light_paths_test<YoloDetection>();
   light_paths_test<YoloSegmentDetection>();

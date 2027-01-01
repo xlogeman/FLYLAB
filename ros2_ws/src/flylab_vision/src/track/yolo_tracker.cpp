@@ -182,7 +182,7 @@ void YoloTracker::set_profile(TrackProfile profile)
   if (profile != TrackProfile::Light && !impl_->session) {
     throw std::logic_error("ReID session required");
   }
-  if (profile == TrackProfile::Light || params_.profile == TrackProfile::Light) {
+  if (requires_reselection(params_.profile, profile)) {
     reset();
   }
   params_.profile = profile;

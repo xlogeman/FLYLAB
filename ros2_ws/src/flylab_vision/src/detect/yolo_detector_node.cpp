@@ -157,8 +157,8 @@ private:
     // count = 全部检出数 (可能 > 3, 不能用 len(items) 代替, 面板汇总行用)
     os << "{\"src\":\"detect\",\"count\":" << results.size()
        << selection_.performance(frame_metrics_)
-       << ",\"track_state\":\"" << selection_.phase() << "\""
-       << ",\"sel\":" << selection_.locked() << ",\"items\":[";
+       << "," << TrackingStatus{selection_.locked(), selection_.phase()}
+       << ",\"items\":[";
     for (size_t i = 0; i < n; ++i) {
       const auto & d = *sorted[i];
       float area_pct = 0.f;

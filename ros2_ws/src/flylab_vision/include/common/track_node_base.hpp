@@ -211,7 +211,7 @@ protected:
     info_last_ = now;
     std::ostringstream os;
     os << "{\"src\":\"" << algo_group() << "\","
-       << "\"sel\":" << is_tracking() << ","
+       << TrackingStatus{is_tracking(), track_state_} << ","
        << "\"state\":\"" << track_state_ << "\",";
     append_info_fields(os, force);
     os << ",\"w\":" << num(track_box_.width, 0)

@@ -56,6 +56,19 @@ def test_profile_control():
     app.processEvents()
 
 
+def test_shared_tracking_status():
+    from flylab_gcs import config
+    from flylab_gcs.panel_sections import _performance
+    for src in ('detect', 'seg', 'track'):
+        title = SECTIONS[src]['title_fn']
+        assert '目标丢失' in title(dict(src=src, track_state='LOST', state='TRACK'))
+        assert '重新搜索' in title(dict(src=src, track_state='SEARCH'))
+        for profile, label in config.TRACK_PROFILE_CHOICES.items():
+            perf = dict(profile=profile, fps=20, infer_ms=5)
+            assert label in _performance(dict(src=src, perf=perf))
+    assert '追踪中' in SECTIONS['track']['title_fn'](dict(state='TRACK'))
+
+
 def test_template_response():
     from flylab_gcs.panel_sections import HIDE_ROW, _track_fields
     data = dict(backend='ortrack', state='TRACK', sim=0.72, sel=1)

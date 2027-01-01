@@ -46,9 +46,6 @@ public:
     const auto conf = declare_parameter<double>("conf", 0.25);
     const auto iou = declare_parameter<double>("iou", 0.45);
     const auto device = declare_parameter<std::string>("device", "cpu");
-    const auto match_thres = declare_parameter<double>("match_thres", 0.30);
-    const auto iou_gate = declare_parameter<double>("iou_gate", 0.10);
-    const auto max_scan = declare_parameter<int>("max_scan", 15);
 
     // ---------- 模型 ----------
     YoloConfig cfg;
@@ -61,10 +58,7 @@ public:
     reid_.model_path = reid_model;
     reid_.use_cuda = cfg.use_cuda;
     profile_.subscribe(*this);
-    configure_motion(*this, params_);
-    params_.match_thres = static_cast<float>(match_thres);
-    params_.iou_gate = static_cast<float>(iou_gate);
-    params_.max_scan = max_scan;
+    configure_tracking(*this, params_);
     if (cfg.use_cuda && !detector_->cuda_active()) {
       RCLCPP_WARN(
         get_logger(), "检测 CUDA EP 注册失败, 已回退 CPU: %s",
@@ -141,8 +135,7 @@ protected:
        // force 上屏 = 状态切换 (非逐帧), 检出行归零
        << "\"count\":" << (force ? 0 : static_cast<int>(last_count_));
     if (!force) {
-      os << frame_metrics_.json(tracker_ ? tracker_->metrics() : TrackMetrics{},
-        profile_.current != TrackProfile::Light, profile_.current);
+      os << frame_metrics_.json(tracker_ ? tracker_->metrics() : TrackMetrics{}, params_.profile);
     }
   }
 
@@ -161,9 +154,8 @@ protected:
     const auto & dets = frame_detections_;
     last_count_ = frame_detections_.size();
     if (!profile_.ready()) {return browse_annotations(frame_detections_);}
-    const auto previous = profile_.current;
     if (profile_.changed()) {
-      if (previous == TrackProfile::Light || profile_.current == TrackProfile::Light) {
+      if (requires_reselection(params_.profile, profile_.current)) {
         stop_tracking();
         tracker_.reset();
       } else if (tracker_) {

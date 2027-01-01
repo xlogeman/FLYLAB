@@ -1,10 +1,25 @@
 #pragma once
 
+#include <ostream>
+#include <string_view>
 #include "detect/yolo_detector.hpp"
 #include "track/track_metrics.hpp"
 
 namespace flylab_vision
 {
+// Selection persists across LOST/SEARCH. A pending ROI alone is not a lock.
+struct TrackingStatus
+{
+  bool selected;
+  std::string_view phase;
+};
+
+inline std::ostream & operator<<(std::ostream & out, const TrackingStatus & status)
+{
+  return out << "\"sel\":" << (status.selected ? 1 : 0)
+             << ",\"track_state\":\"" << status.phase << "\"";
+}
+
 /// 单帧跟踪状态
 struct TrackState
 {

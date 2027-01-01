@@ -219,8 +219,8 @@ private:
     // sel = 选定锁定态 (地面站据此切换右栏"取消选定"按钮的可用性)
     os << "{\"src\":\"seg\",\"count\":" << last_count_
        << selection_.performance(frame_metrics_)
-       << ",\"track_state\":\"" << selection_.phase() << "\""
-       << ",\"sel\":" << (selection_.locked() ? 1 : 0) << ",\"items\":[";
+       << "," << TrackingStatus{selection_.locked(), selection_.phase()}
+       << ",\"items\":[";
     for (size_t i = 0; i < n; ++i) {
       const auto & d = *sorted[i];
       float area_pct = 0.f;

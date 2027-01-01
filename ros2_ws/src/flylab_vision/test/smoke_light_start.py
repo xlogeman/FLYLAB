@@ -40,6 +40,8 @@ def main():
                 cmd.publish(String(data="track_start"))
                 image.publish(frame)
                 rclpy.spin_once(node, timeout_sec=0.1)
+                if reports:
+                    assert reports[-1]['track_state'] == reports[-1]['state']
                 if any(m.get("perf", {}).get("profile") == mode and
                        bool(m["sel"]) == selected for m in reports):
                     break

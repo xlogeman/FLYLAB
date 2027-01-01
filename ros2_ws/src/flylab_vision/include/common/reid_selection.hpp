@@ -16,14 +16,9 @@ public:
     sub_ = node.create_subscription<std_msgs::msg::String>(
       "/flylab/track_profile", rclcpp::QoS(1).reliable().transient_local(),
       [this](const std_msgs::msg::String & msg) {
-        for (auto p : {TrackProfile::Light, TrackProfile::Standard,
-          TrackProfile::Stabilized, TrackProfile::Enhanced})
-        {
-          if (msg.data == profile_name(p)) {
-            requested_.store(p);
-            received_.store(true);
-            break;
-          }
+        if (const auto profile = parse_profile(msg.data)) {
+          requested_.store(*profile);
+          received_.store(true);
         }
       });
   }
@@ -45,17 +40,20 @@ public:
     current = next;
     return true;
   }
-  TrackProfile current = TrackProfile::Enhanced;
+  TrackProfile current = standalone_profile;
 
 private:
   TrackClock::time_point first_frame_{};
   std::atomic<bool> received_{false};
-  std::atomic<TrackProfile> requested_{TrackProfile::Enhanced};
+  std::atomic<TrackProfile> requested_{standalone_profile};
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr sub_;
 };
 
-inline void configure_motion(rclcpp::Node & node, TrackParams & p)
+inline void configure_tracking(rclcpp::Node & node, TrackParams & p)
 {
+  p.match_thres = node.declare_parameter<double>("match_thres", p.match_thres);
+  p.iou_gate = node.declare_parameter<double>("iou_gate", p.iou_gate);
+  p.max_scan = node.declare_parameter<int>("max_scan", p.max_scan);
   p.camera_motion = node.declare_parameter<bool>("camera_motion", p.camera_motion);
   p.search_after = node.declare_parameter<int>("search_after", p.search_after);
   p.recovery_thres = node.declare_parameter<double>("recovery_thres", p.recovery_thres);
@@ -72,10 +70,7 @@ void configure_selection(
   cfg.model_path = node.declare_parameter<std::string>("reid_model", model);
   cfg.use_cuda = cuda;
   TrackParams params;
-  configure_motion(node, params);
-  params.match_thres = node.declare_parameter<double>("match_thres", params.match_thres);
-  params.iou_gate = node.declare_parameter<double>("iou_gate", params.iou_gate);
-  params.max_scan = node.declare_parameter<int>("max_scan", params.max_scan);
+  configure_tracking(node, params);
   lock.configure(cfg, params, [logger = node.get_logger()](const std::string & msg) {
     RCLCPP_WARN(logger, "%s", msg.c_str());
   }, enabled);
