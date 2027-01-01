@@ -71,13 +71,14 @@ public:
     cmd_sub_ = create_subscription<std_msgs::msg::String>(
       cmd_topic, 10,
       [this](const std_msgs::msg::String::SharedPtr msg) {on_cmd(*msg);});
-    // 画面点选 (通用, latched): 地面站单击画面发 {"point":[u,v]}, "取消
+    // 画面点选 (仅处理订阅后的点击, 避免 QoS 瞬态残留导致重启误锁定):
+    // 地面站单击画面发 {"point":[u,v]}, "取消
     // 选定"按钮发 {"reset":true} —— 与算法类型无关, 基类统一订阅缓存,
     // 子类在 process 帧首经 consume_selection() 按需消费 (不消费 = 不
     // 关心点选, 天然忽略)。解析与线程约定同 track_node_base 的 ROI
     sel_sub_ = create_subscription<std_msgs::msg::String>(
       flylab_control::topics::VISION_SELECT_TOPIC,
-      rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local(),
+      rclcpp::QoS(rclcpp::KeepLast(1)).reliable(),
       [this](const std_msgs::msg::String::SharedPtr msg) {on_select(*msg);});
     // 收帧/推理双回调组 (须配 MultiThreadedExecutor, 见各节点 main):
     // 推理一帧耗时可达几十 ms, 若与收帧同线程, SHM 传输的 buffer 要等

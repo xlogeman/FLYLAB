@@ -15,6 +15,7 @@
 ///   ros2 run flylab_vision yolo_detector_node
 ///   ros2 run flylab_vision yolo_detector_node --ros-args
 ///       -p model:=/path/to/xx.onnx -p conf:=0.35 -p device:=cuda
+#include "common/target_lock.hpp"
 #include <algorithm>
 #include <chrono>
 #include <iomanip>
@@ -89,8 +90,24 @@ public:
 protected:
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
-    const auto results = detector_->detect(bgr);
+    auto results = detector_->detect(bgr);
     last_count_ = results.size();
+    bool reset = false;
+    int u = 0, v = 0;
+    if (consume_selection(reset, u, v)) {
+      if (reset) {
+        lock_.reset();
+      } else {
+        lock_.select_at(results, u, v);
+      }
+    }
+    if (lock_.locked()) {
+      const auto * hit = lock_.update(results).det;
+      const std::vector<YoloDetection> selected = hit ?
+        std::vector<YoloDetection>{*hit} : std::vector<YoloDetection>{};
+      publish_info(selected, static_cast<double>(bgr.cols) * bgr.rows);
+      return to_annotations_json(selected, algo_group());
+    }
     publish_info(results, static_cast<double>(bgr.cols) * bgr.rows);
     return to_annotations_json(results, algo_group());
   }
@@ -107,6 +124,7 @@ protected:
   }
 
 private:
+  TargetLock<YoloDetection> lock_;
   /// 面板数据 {"src":"detect", "items":[...]}: ~30Hz 限频 (对齐地面站 33ms
   /// 轮询, 值不变时面板端自动去重)。items = 按置信度降序的前 3 目标
   /// (右栏表格 3 列), 每项: 类别/置信度/框中心/框尺寸/框占比
@@ -131,7 +149,8 @@ private:
     const size_t n = std::min<size_t>(sorted.size(), 3);
     std::ostringstream os;
     // count = 全部检出数 (可能 > 3, 不能用 len(items) 代替, 面板汇总行用)
-    os << "{\"src\":\"detect\",\"count\":" << results.size() << ",\"items\":[";
+    os << "{\"src\":\"detect\",\"count\":" << results.size()
+       << ",\"sel\":" << lock_.locked() << ",\"items\":[";
     for (size_t i = 0; i < n; ++i) {
       const auto & d = *sorted[i];
       float area_pct = 0.f;

@@ -454,7 +454,7 @@ class AlgoOutputPanel(QGroupBox):
         self._cancel_btn.setText('取消选定' if selected else '暂未选定')
         self._cancel_btn.setEnabled(selected and self._cancel_select_cb is not None)
         self._cancel_btn.setToolTip(
-            '清除画面点选的目标 (分割点选锁定等)' if selected
+            '清除画面点选的目标 (检测、分割、YOLO 追踪)' if selected
             else '未选定目标 (在画面中单击分割目标后可选定)')
 
     def _sync_auto_controls(self):
@@ -524,16 +524,12 @@ class AlgoOutputPanel(QGroupBox):
         now_m = time.monotonic()
         for key, section in self._sections.items():
             section.update_entry(info.get(key), now_m)
-        # "取消选定"按钮跟随节点真实锁定态: seg 算法信息的 sel 字段
-        # (1=点选已锁定, 0=未锁定)。点空处节点未锁定, 按钮保持"暂未选定"
-        # 置灰 —— 按钮以节点上报为准, 不做本地预置, 避免"点了空白处按钮
-        # 却亮起"的假状态; seg 未运行 (无数据/超时) 时保持当前状态
-        entry = info.get('seg')
-        if entry is not None and now_m - entry['t'] <= INFO_TIMEOUT:
-            data = entry['data']
-            sel = data.get('sel') if isinstance(data, dict) else None
-            if sel is not None:
-                self._set_selected(bool(sel))
+        # 广播取消会作用于所有支持选定的活动节点。
+        self._set_selected(any(
+            isinstance(entry['data'], dict) and entry['data'].get('sel')
+            for key, entry in info.items()
+            if key in self._sections and now_m - entry['t'] <= INFO_TIMEOUT
+        ))
         # auto_sync 参数 (俯视角度) 持续跟随云台当前俯角 (未动过且控件
         # 显示时): 云台收敛后输入框即停在调整后的角度; 用户一动输入框
         # (touched) 即停止跟随

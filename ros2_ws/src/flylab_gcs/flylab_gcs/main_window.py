@@ -507,8 +507,7 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
 
     def _on_vision_point(self, x, y):
         """画面单击点选 (通用, 与算法类型无关): 坐标发 /flylab/vision_select
-        (latched), 各视觉算法节点按需消费 —— 实例分割点选锁定实例只显示
-        该目标并输出掩码, 其余算法忽略。取消用右栏"取消选定"按钮。"""
+        供检测、实例分割和 YOLO 追踪选定目标。"""
         self.node.publish_vision_select_point(x, y)
         self.log.info(f'画面点选: ({x}, {y})')
 
@@ -516,6 +515,8 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         """右栏"取消选定"按钮: 广播 {"reset":true}, 各节点同步解除画面
         点选 (无选定/算法未运行时点击无副作用, 节点端忽略)。"""
         self.node.publish_vision_select_reset()
+        if self._track_tracking:
+            self.node.publish_track_roi_reset()
         self.log.info('已取消选定')
 
     def _forward_frame(self, arr):

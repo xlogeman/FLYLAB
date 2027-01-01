@@ -177,4 +177,11 @@ install(TARGETS vision_common
   RUNTIME DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
 
+# ---------- 单元测试 (target_lock 目标选择/关联模板) ----------
+if(BUILD_TESTING)
+  add_executable(target_lock_test test/target_lock_test.cpp)
+  target_include_directories(target_lock_test PRIVATE include)
+  target_link_libraries(target_lock_test ${OpenCV_LIBS})
+endif()
+
 ament_package()

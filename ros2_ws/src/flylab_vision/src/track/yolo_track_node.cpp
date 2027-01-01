@@ -17,6 +17,7 @@
 ///   ros2 run flylab_vision yolo_track_node
 ///   ros2 run flylab_vision yolo_track_node --ros-args
 ///       -p model:=/path/to/xx.onnx -p device:=cuda -p match_thres:=0.35
+#include "common/target_lock.hpp"
 #include <memory>
 #include <string>
 #include <vector>
@@ -133,7 +134,7 @@ protected:
 
   void append_info_fields(std::ostringstream & os, bool force) override
   {
-    os << "\"cls\":\"" << last_name_ << "\","
+    os << "\"sel\":" << tracking_ << ",\"cls\":\"" << last_name_ << "\","
        << "\"conf\":" << num(last_conf_, 2) << ","
        << "\"sim\":" << num(last_sim_, 2) << ","
        // force 上屏 = 状态切换 (非逐帧), 检出行归零
@@ -152,6 +153,20 @@ protected:
     consume_begin(bgr);          // begin 帧上下文处理: 锁定需当前帧裁外观块
     const auto dets = detector_->detect(bgr);
     last_count_ = dets.size();
+    bool reset = false;
+    int u = 0, v = 0;
+    if (consume_selection(reset, u, v)) {
+      if (reset) {
+        stop_tracking();
+        clear_roi();
+        last_name_.clear();
+        last_conf_ = last_sim_ = 0;
+      } else if (const auto * hit = target_at(dets, u, v)) {
+        stop_tracking();
+        clear_roi();
+        tracking_ = tracker_->set_target(bgr, hit->box);
+      }
+    }
     std::string json;
     if (tracking_) {
       const auto st = tracker_->update(bgr, dets);
