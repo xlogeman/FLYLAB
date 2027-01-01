@@ -76,10 +76,8 @@ void configure_selection(
   params.match_thres = node.declare_parameter<double>("match_thres", params.match_thres);
   params.iou_gate = node.declare_parameter<double>("iou_gate", params.iou_gate);
   params.max_scan = node.declare_parameter<int>("max_scan", params.max_scan);
-  if (enabled) {
-    lock.configure(cfg, params, [logger = node.get_logger()](const std::string & msg) {
-      RCLCPP_WARN(logger, "%s", msg.c_str());
-    });
-  }
+  lock.configure(cfg, params, [logger = node.get_logger()](const std::string & msg) {
+    RCLCPP_WARN(logger, "%s", msg.c_str());
+  }, enabled);
 }
 }  // namespace flylab_vision

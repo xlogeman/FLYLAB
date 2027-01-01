@@ -2,32 +2,36 @@
 
 #include <functional>
 #include <memory>
-#include <stdexcept>
+#include <type_traits>
+#include <utility>
 #include "common/target_lock.hpp"
 #include "track/tracker_factory.hpp"
 
 namespace flylab_vision
 {
-// 只在首次命中时创建推理会话。浏览时不推理，取消后复用会话。
+// 检测/分割的点选适配层。关联与锁定状态由同一个追踪器维护。
 template<class Detection>
 class ReidTargetLock
 {
 public:
   using Warning = std::function<void(const std::string &)>;
+  ReidTargetLock() {params_.profile = TrackProfile::Light;}
 
-  void configure(const ReidConfig & cfg, const TrackParams & params, Warning warn)
+  void configure(
+    const ReidConfig & cfg, const TrackParams & params, Warning warn, bool allow_reid = true)
   {
+    tracker_.reset();
     cfg_ = cfg;
     params_ = params;
     warn_ = std::move(warn);
-    enabled_ = true;
+    allow_reid_ = allow_reid;
+    if (!allow_reid_) {params_.profile = TrackProfile::Light;}
   }
 
   void set_profile(TrackProfile profile)
   {
-    if (params_.profile == profile) {return;}
+    if (!allow_reid_ || params_.profile == profile) {return;}
     if (params_.profile == TrackProfile::Light || profile == TrackProfile::Light) {
-      reset();
       tracker_.reset();
     } else if (tracker_) {
       tracker_->set_profile(profile);
@@ -35,92 +39,82 @@ public:
     params_.profile = profile;
   }
 
-  bool locked() const {return enabled_ ? class_id_ >= 0 : fallback_.locked();}
+  bool locked() const {return tracker_ && tracker_->tracking();}
 
   std::string performance(const FrameMetrics & frame) const
   {
     return frame.json(tracker_ ? tracker_->metrics() : TrackMetrics{},
-      enabled_ && params_.profile != TrackProfile::Light, params_.profile);
+      params_.profile != TrackProfile::Light, params_.profile);
   }
 
-  const char * phase() const
-  {
-    if (!locked()) {return "IDLE";}
-    if (!enabled_) {return fallback_.state().has ? "TRACK" : "LOST";}
-    return phase_;
-  }
+  const char * phase() const {return locked() ? phase_ : "IDLE";}
 
   void reset()
   {
-    phase_ = "IDLE";
-    class_id_ = -1;
-    fallback_.reset();
-    if (tracker_) {
-      tracker_->reset();
-    }
+    if (tracker_) {tracker_->reset();}
   }
 
-  // 返回原候选的指针，仅当前帧有效。空白点击保留原选定。
+  // 空白点击保留选定。返回值只在当前帧有效。
   const Detection * update(
     const cv::Mat & bgr, const std::vector<Detection> & dets,
     const cv::Point * click = nullptr)
   {
     if (tracker_) {tracker_->begin_frame();}
     const auto * hit = click ? target_at(dets, click->x, click->y) : nullptr;
-    if (hit && enabled_ && !tracker_) {
-      try {
-        tracker_ = make_tracker(cfg_, params_);
-        if (params_.profile != TrackProfile::Light && cfg_.use_cuda && !tracker_->cuda_active()) {
-          warn_("ReID 已回退 CPU: " + tracker_->cuda_error());
-        }
-      } catch (const std::exception & e) {
-        enabled_ = false;
-        warn_(std::string("ReID 加载失败，本节点改用轻量关联: ") + e.what());
-      }
-    }
-    if (!enabled_) {
-      if (hit) {
-        fallback_.select_at(dets, click->x, click->y);
-        return hit;
-      }
-      return fallback_.update(dets).det;
-    }
     if (hit) {
+      if (!tracker_) {create_tracker();}
       if (!tracker_->set_target(bgr, hit->box, hit->class_id)) {
         reset();
-        warn_("目标裁块无效，已取消选定");
+        if (warn_) {warn_("目标裁块无效，已取消选定");}
         return nullptr;
       }
       phase_ = "TRACK";
-      class_id_ = hit->class_id;
       return hit;
     }
-    if (!locked()) {
-      return nullptr;
-    }
+    if (!locked()) {return nullptr;}
 
-    // 仅复制框和元数据，不再次运行检测器，不按框坐标猜测掩膜归属。
-    std::vector<YoloDetection> boxes;
-    std::vector<const Detection *> originals;
-    for (const auto & d : dets) {
-      if (d.class_id == class_id_) {
+    // 保持原始顺序，按返回索引取实例。类别过滤由 YoloTracker 负责。
+    TrackState match;
+    if constexpr (std::is_same_v<Detection, YoloDetection>) {
+      match = tracker_->update(bgr, dets);
+    } else {
+      std::vector<YoloDetection> boxes;
+      boxes.reserve(dets.size());
+      for (const auto & d : dets) {
         boxes.push_back({d.box, d.class_id, d.name, d.conf});
-        originals.push_back(&d);
       }
+      match = tracker_->update(bgr, boxes);
     }
-    const auto match = tracker_->update(bgr, boxes);
     phase_ = match.phase();
-    return match.has ? originals.at(match.detection_index) : nullptr;
+    return match.has ? &dets.at(match.detection_index) : nullptr;
   }
 
 private:
+  void create_tracker()
+  {
+    if (params_.profile == TrackProfile::Light) {
+      tracker_ = make_tracker(cfg_, params_);
+      return;
+    }
+    try {
+      tracker_ = make_tracker(cfg_, params_);
+    } catch (const std::exception & e) {
+      // 只降级当前档位。切换到其他外观档位后，下次点选允许重试。
+      params_.profile = TrackProfile::Light;
+      tracker_ = make_tracker(cfg_, params_);
+      if (warn_) {warn_(std::string("ReID 加载失败，已切换轻量档: ") + e.what());}
+      return;
+    }
+    if (cfg_.use_cuda && !tracker_->cuda_active() && warn_) {
+      warn_("ReID 已回退 CPU: " + tracker_->cuda_error());
+    }
+  }
+
   const char * phase_ = "IDLE";
-  bool enabled_ = false;
-  int class_id_ = -1;
+  bool allow_reid_ = false;
   ReidConfig cfg_;
   TrackParams params_;
   Warning warn_;
   std::unique_ptr<ITargetTracker> tracker_;
-  TargetLock<Detection> fallback_;
 };
 }  // namespace flylab_vision

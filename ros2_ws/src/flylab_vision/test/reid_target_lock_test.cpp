@@ -55,6 +55,43 @@ void exercise(const ReidConfig & cfg)
   check(fallback.update(frame, dets) == &dets[0] && warnings == 1, "fallback update");
 }
 
+template<class Detection>
+void light_paths_test()
+{
+  cv::Mat frame(128, 256, CV_8UC3, cv::Scalar::all(0));
+  const cv::Point click(20, 20), blank(-1, -1);
+  std::vector<Detection> dets(2);
+  dets[0].box = {0, 0, 40, 40};
+  dets[1].box = {180, 0, 40, 40};
+  dets[0].class_id = dets[1].class_id = 1;
+  dets[0].conf = 0.8f;
+  dets[1].conf = 0.99f;
+  enum Path {Manual, Disabled, LoadFailure};
+  for (auto path : {Manual, Disabled, LoadFailure}) {
+    ReidTargetLock<Detection> lock;
+    int warnings = 0;
+    lock.configure({}, {}, [&](const std::string &) {++warnings;}, path != Disabled);
+    if (path == Manual) {lock.set_profile(TrackProfile::Light);}
+    if (path == Disabled) {lock.set_profile(TrackProfile::Enhanced);}
+    check(lock.update(frame, dets, &click) == &dets[0], "light select");
+    check(lock.update(frame, dets, &blank) == &dets[0], "blank preserves selection");
+    check(!lock.update(frame, {dets[1]}) && lock.locked(), "no distant substitution");
+    check(std::string(lock.phase()) == "LOST", "shared lost state");
+    check(lock.performance(FrameMetrics{}).find(R"("profile":"light")") !=
+      std::string::npos, "report effective profile");
+    check(lock.update(frame, dets) == &dets[0], "original instance");
+    lock.reset();
+    check(!lock.locked() && !lock.update(frame, dets), "light reset");
+    check(lock.update(frame, dets, &click) && warnings == (path == LoadFailure ? 1 : 0),
+      "no repeated model load");
+    lock.set_profile(TrackProfile::Standard);
+    check(lock.locked() == (path == Disabled), "disabled stays light");
+    if (path == LoadFailure) {
+      check(lock.update(frame, dets, &click) && warnings == 2, "explicit profile retry");
+    }
+  }
+}
+
 void motion_test()
 {
   cv::Mat frame(200, 320, CV_8UC3);
@@ -185,6 +222,8 @@ int main(int argc, char ** argv)
   cfg.model_path = argv[1];
   interface_test(cfg, ORTrackConfig{argv[2], false});
   motion_test();
+  light_paths_test<YoloDetection>();
+  light_paths_test<YoloSegmentDetection>();
   recovery_test(cfg);
   profile_test(cfg);
   exercise<YoloDetection>(cfg);
