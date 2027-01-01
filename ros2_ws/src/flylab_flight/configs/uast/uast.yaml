@@ -3,12 +3,17 @@
 #
 # 相机强约束 (BeimingSim settings.json, 须与本配置一致, 否则网络输入失真):
 #   uast_cam (ImageType 0 彩色 + ImageType 1 DepthPlanar, 均 640x360 / 90° 水平 FOV)
-#   —— 网络训练内参 160x90 (16:9, fx=fy=80, 90° 水平 FOV), 640x360 等比
-#   resize 到 160x90 后内参严格等于训练值, 其他分辨率/FOV 须同步改
+#   相机参考内参 160x90 (fx=fy=80)，推理 160x96 时按两轴分别缩放。
+#   其他宽高比/FOV 须同步改
 #   src/UAST/config/traj_opt.yaml 的 camera 段
-#   深度为 DepthPlanar (z 深度, 米): 节点针孔反投影 y=(u-cu)*d/fx 语义匹配
+#   DepthPlanar 轴向深度，机体向左为正，y=(cx-u)*d/fx
 # 权重约束: saved/epoch50.pth 训练于 6m/s 速度域 + 固定相机俯角, 机型/相机须匹配
 
+camera_offset_flu: [0.13, 0.0, 0.08]  # AirSim FRD 安装位置转为 ROS 前左上，米
+max_mask_skew_s: 0.10                # 掩膜和位姿各自相对深度帧允许的时间差
+stop_distance: 4.0
+resume_distance: 5.0
+goal_filter_tau_s: 0.12              # 目标位置 EMA 时间常数，秒
 goal: [10.0, 0.0, 2.0]                             # 初始目标兜底 (仅等待首个掩膜期间应急, 正常由分割掩膜+深度反推覆盖)
 env: simulation                                    # 深度单位 ('simulation'=米 scale 1.0 / '435'=毫米 scale 0.001)
 pitch_angle_deg: 0                                 # 相机下俯角 (负为上仰), 与 settings.json 相机 Pitch 严格一致

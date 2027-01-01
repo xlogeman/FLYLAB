@@ -101,6 +101,7 @@ public:
     // ---------- 通信 (基类之外: 右栏面板数据 + 选定实例掩码输出) ----------
     info_pub_ = create_publisher<std_msgs::msg::String>(info_topic, 10);
     // KeepLast(1) best_effort: 下游 (UAST) 只关心最新掩码, 丢旧帧无妨
+    latest_only_ = true;
     mask_pub_ = create_publisher<sensor_msgs::msg::Image>(
       mask_topic, rclcpp::QoS(rclcpp::KeepLast(1)).best_effort());
   }
@@ -185,8 +186,7 @@ private:
       mask = mask.clone();
     }
     sensor_msgs::msg::Image out;
-    out.header.stamp = now();
-    out.header.frame_id = "camera";
+    out.header = source_header_;
     out.height = static_cast<uint32_t>(mask.rows);
     out.width = static_cast<uint32_t>(mask.cols);
     out.encoding = "mono8";

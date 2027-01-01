@@ -5,7 +5,7 @@ from geometry_msgs.msg import TransformStamped
 from tf2_ros import TransformBroadcaster
 import std_msgs.msg
 from nav_msgs.msg import Odometry
-from geometry_msgs.msg import PoseStamped, Point, PointStamped
+from geometry_msgs.msg import Pose, Point, PointStamped
 from cv_bridge import CvBridge
 from threading import Lock
 from sensor_msgs.msg import PointCloud2, PointField, Image
@@ -16,11 +16,15 @@ from visualization_msgs.msg import Marker, MarkerArray
 import cv2
 import os
 import time
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
+from array import array
 import torch
 import numpy as np
 import argparse
 from ruamel.yaml import YAML
-from scipy.spatial.transform import Rotation as R
+from scipy.spatial.transform import Rotation as R, Slerp
+from geometry_msgs.msg import Pose
 
 from quadrotor_msgs.msg import PositionCommand
 from policy.uast_network import UASTNetworkTrack
@@ -34,10 +38,12 @@ except ImportError:
 
 
 class UASTNet(Node):
+    node_name = 'uast_net2'
+
     def __init__(self, config, weight):
         self.config = config
         rclpy.init()
-        super().__init__('uast_net2')
+        super().__init__(self.node_name)
         self.tf_broadcaster = TransformBroadcaster(self)
         # load params
         base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -45,6 +51,18 @@ class UASTNet(Node):
         self.cfg = cfg
         self.height = cfg['image_height']
         self.width = cfg['image_width']
+        cam = cfg['camera']
+        sx, sy = self.width / cam['image_width'], self.height / cam['image_height']
+        self.fx, self.fy = cam['fx'] * sx, cam['fy'] * sy
+        self.cx, self.cy = cam['cx'] * sx, cam['cy'] * sy
+        self.camera_offset = np.array(config.get('camera_offset_flu', [0., 0., 0.]))
+        self.mask_history = deque(maxlen=12)
+        self.pose_history = deque(maxlen=64)
+        self.max_skew = config.get('max_mask_skew_s', 0.10)
+        self.stop_distance = config.get('stop_distance', 4.0)
+        self.resume_distance = config.get('resume_distance', 5.0)
+        if self.stop_distance >= self.resume_distance:
+            raise ValueError("stop_distance must be smaller than resume_distance")
         self.mask_height = int(cfg["mask_height"])
         self.mask_width = int(cfg["mask_width"])
         self.min_dis, self.max_dis = 0.04, 20.0
@@ -93,9 +111,12 @@ class UASTNet(Node):
         # EMA 低通 + 跳变门限。掩膜来自地面站显示流 (滞后深度 100~300ms),
         # 飞机一动掩膜就套在背景上, 单帧估计会乱跳, 不滤则航向/轨迹跟着抖
         self.goal_filtered = None    # 滤波后的目标位置估计
-        self.goal_alpha = 0.35       # EMA 系数: 0.35 ≈ 3 帧时间常数
+        self.goal_tau = float(config.get('goal_filter_tau_s', 0.12))
+        if self.goal_tau <= 0:
+            raise ValueError("goal_filter_tau_s must be positive")
+        self.goal_stamp = None
         self.goal_jump_gate = 3.0    # 与当前估计差 >3m 判为错帧, 丢弃
-        self.goal_reject_n = 0       # 连续跳变拒绝计数 (≥5 判定目标真转移, 硬复位)
+        self.goal_reject_n = 0
 
         # 目标掩膜 (地面站 yolo_segment_node 分割点选输出, /flylab/seg_target_mask):
         # 替代原人形种子注入 + RGB 认人 —— 掩膜即目标区域, 配合干净深度
@@ -106,7 +127,6 @@ class UASTNet(Node):
         self.mask_timeout = 0.5         # 丢失判定窗口 (秒)
         self.mask_lock = Lock()
         self.depth_share = None
-        self.depth_mask = None
         self.depth_share_lock = Lock()
 
         if self.use_trt:
@@ -129,7 +149,11 @@ class UASTNet(Node):
         self.rgb_vis_target_pub = self.create_publisher(Image, "/uast/rgb_vis_target", 1)
         self.ctrl_pub = self.create_publisher(PositionCommand, self.config["ctrl_topic"], 1)
         # ros subscriber
-        self.odom_sub = self.create_subscription(Odometry, self.config['odom_topic'], self.callback_odometry, 1)
+        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="uast")
+        self.pending = None
+        self.generation = 0
+        self.stats = Counter()
+        self.odom_sub = self.create_subscription(Odometry, self.config['odom_topic'], self.callback_odometry, 16)
         self.depth_sub = self.create_subscription(Image, self.config['depth_topic'], self.callback_depth, 1)
         self.rgb_sub = self.create_subscription(Image, self.config['rgb_topic'], self.callback_rgb, 1)
         # 目标实例掩膜 (地面站分割点选, flylab_vision yolo_segment_node 发布)。
@@ -149,7 +173,7 @@ class UASTNet(Node):
 
         # 添加用于显示筛选后odom轨迹的publisher
         self.filtered_traj_pub = self.create_publisher(PointCloud2, "/uast/filtered_traj", 1)
-        self.trajectory_points = []  # 存储轨迹点的列表
+        self.trajectory_points = deque(maxlen=2000)
         # 初始化上次发布的位置和标记
         self.last_published_pos = None
         self.filtered_odom_first_pub = False
@@ -159,6 +183,8 @@ class UASTNet(Node):
 
         # ros timer
         time.sleep(1.0)  # wait connection...
+        self.stats_start = time.monotonic()
+        self.create_timer(10., self.report_stats)
         self.timer_ctrl = self.create_timer(self.ctrl_dt, lambda: self.control_pub(None))
         self.create_timer(0.1, lambda: self.pub_goal_point(None))
         print("UAST Net Node Ready!")
@@ -167,6 +193,7 @@ class UASTNet(Node):
         except KeyboardInterrupt:
             pass
         finally:
+            self.worker.shutdown(wait=True)
             self.destroy_node()
             rclpy.try_shutdown()
     
@@ -262,7 +289,13 @@ class UASTNet(Node):
         # print(f"New Goal: ({data.pose.pose.position.x:.1f}, {data.pose.pose.position.y:.1f})")
 
     # the first frame
+    @staticmethod
+    def stamp_seconds(msg):
+        stamp = msg.header.stamp
+        return stamp.sec + stamp.nanosec * 1e-9
+
     def callback_odometry(self, data):
+        self.pose_history.append((self.stamp_seconds(data), data.pose.pose))
         self.odom = data
         tf = TransformStamped()
         tf.header = data.header
@@ -288,12 +321,14 @@ class UASTNet(Node):
         # 要求速度已收敛 (<1.5m/s) 才算到达, 滑行由 TRACKING 多项式自然刹车
         vel = self.odom.twist.twist.linear
         speed = float(np.linalg.norm([vel.x, vel.y, vel.z]))
-        if (np.linalg.norm(self.pos - self.noisy_goal) < 5 and not self.arrive
+        if (self.target_locked() and np.linalg.norm(self.pos - self.noisy_goal) < self.stop_distance and not self.arrive
                 and speed < 1.5):
             # print("Arrive!")
             self.arrive = True
         
         # 发布筛选后的odom数据
+        if not self.filtered_traj_pub.get_subscription_count():
+            return
         current_pos = np.array([self.odom.pose.pose.position.x, self.odom.pose.pose.position.y, self.odom.pose.pose.position.z])
         
         if not self.filtered_odom_first_pub or np.linalg.norm(current_pos - self.last_published_pos) >= self.position_threshold:
@@ -342,7 +377,7 @@ class UASTNet(Node):
         # if self.is_mask_vis:
         #     self.noisy_goal = noisy_goal
 
-        goal_w = self.noisy_goal - self.desire_pos
+        goal_w = self.noisy_goal - (self.desire_pos if self.plan_from_reference else self.pos)
         goal_c = np.dot(Rotation_cw, goal_w)
 
         obs = np.concatenate((vel_c, acc_c, goal_c), axis=0).astype(np.float32)
@@ -351,6 +386,8 @@ class UASTNet(Node):
     
     @torch.inference_mode()
     def callback_depth_pointcloud(self):
+        if not self.fov_pub.get_subscription_count():
+            return
         if not self.odom_init:
             return
 
@@ -362,19 +399,17 @@ class UASTNet(Node):
         depth = self.depth_share 
 
         # 2. 生成点云
-        fu, fv = self.cfg['camera']['fx'], self.cfg['camera']['fy']
-        cu, cv = self.cfg['camera']['cx'], self.cfg['camera']['cy']
+        fu, fv = self.fx, self.fy
+        cu, cv = self.cx, self.cy
         rows, cols = depth.shape
         u, v = np.meshgrid(np.arange(cols), np.arange(rows))  # 图像坐标系（左上角为原点）
-        v = rows - 1 - v  # 翻转 v，使其从图像的下方开始
-        u = cols - 1 - u  # 翻转 u，使其从图像的下方开始
         x = depth
-        y = (u - cu) * depth / fu
-        z = (v - cv) * depth / fv
+        y = (cu - u) * depth / fu
+        z = (cv - v) * depth / fv
         points_camera = np.stack((x, y, z), axis=-1).reshape(-1, 3) 
 
         valid_depth = np.logical_and(points_camera[:, 0] > 0, points_camera[:, 0] < self.max_dis)
-        points_camera = points_camera[valid_depth]
+        points_camera = points_camera[valid_depth] @ self.Rotation_bc.T + self.camera_offset
 
         # 4. 生成点云消息
         header = std_msgs.msg.Header()
@@ -401,7 +436,7 @@ class UASTNet(Node):
         msg.encoding = encoding
         msg.is_bigendian = False
         msg.step = img.shape[1] * img.itemsize * (img.shape[2] if img.ndim == 3 else 1)
-        msg.data = img.tobytes()
+        msg.data = array('B', img.tobytes())
         return msg
 
     def callback_target_mask(self, data):
@@ -415,6 +450,14 @@ class UASTNet(Node):
         with self.mask_lock:
             self.seg_mask = mask
             self.seg_mask_time = time.time()
+            if not np.any(mask):
+                self.stats['empty_mask'] += 1
+                self.generation += 1
+                self.mask_history.clear()
+                self.last_mask_time = 0.0
+            else:
+                self.stats['valid_mask'] += 1
+                self.mask_history.append((self.stamp_seconds(data), mask))
 
     def target_locked(self):
         """目标是否处于有效锁定: 掩膜流在线 (断流 < mask_timeout, 覆盖
@@ -435,46 +478,19 @@ class UASTNet(Node):
             return None
         return mask
 
-    def update_target_goal(self, depth, depth_mask):
-        """掩膜区域 + 干净深度反推目标世界坐标 (替代原 RGB "深度吻合" 认人):
-        掩膜即分割真值区域, 深度取掩膜内中值抗噪; 按 callback_depth_pointcloud
-        同款 u/v 翻转约定反投影。驱动网络的 goal 输入与 arrive 重臂。"""
+    def update_target_goal(self, depth, depth_mask, pose, stamp):
+        """DepthPlanar 反投影到机体 FLU，再按深度帧附近的位姿变换到世界系。"""
         ys, xs = np.nonzero(depth_mask > 0.5)
         d = depth[ys, xs]
         valid = np.isfinite(d) & (d > self.min_dis) & (d < self.max_dis)
         if np.count_nonzero(valid) < 30:
             return   # 掩膜内深度无效 (目标 mesh 未渲染/超远), 放弃本帧
         dist = float(np.median(d[valid]))
-        # 图像坐标 -> 相机坐标: 本链路深度图约定 u/v 双翻转 (同点云生成)
-        u = (self.width - 1 - xs[valid]).astype(np.float32)
-        v = (self.height - 1 - ys[valid]).astype(np.float32)
-        uc, vc = float(u.mean()), float(v.mean())
-        fx, fy = self.cfg['camera']['fx'], self.cfg['camera']['fy']
-        cx, cy = self.cfg['camera']['cx'], self.cfg['camera']['cy']
-        target_camera = np.array([dist, (uc - cx) * dist / fx, (vc - cy) * dist / fy])
-        drone_position = np.array([self.odom.pose.pose.position.x,
-                                   self.odom.pose.pose.position.y,
-                                   self.odom.pose.pose.position.z])
-        # 世界->相机旋转: 本函数在 process_odom (网络推理阶段) 之前调用,
-        # 不能依赖那里的 self.Rotation_wc 赋值 (首帧为 None 会崩), 此处
-        # 直接按当前姿态实时计算
-        Rotation_wb = R.from_quat([self.odom.pose.pose.orientation.x, self.odom.pose.pose.orientation.y,
-                                   self.odom.pose.pose.orientation.z, self.odom.pose.pose.orientation.w]).as_matrix()
-        Rotation_wc = np.dot(Rotation_wb, self.Rotation_bc)
-        target_world = np.dot(Rotation_wc, target_camera) + drone_position
-        self.last_mask_time = time.time()
-
-        # 到达重臂 / 等待解锁: 用原始估计且必须在滤波之前 —— 错帧拒绝路径
-        # (下面的跳变门限) 不能跳过它们, 否则目标丢失走远再回来后, 新估计
-        # 一直被旧滤波值拒绝, arrive 永不解除 / 目标点冻结在旧位置,
-        # 飞机锁死原地悬停看着目标也不飞
-        if np.linalg.norm(self.pos - target_world) > 4.0:
-            self.arrive = False
-        if self.wait_mode:
-            self.wait_mode = False
-            self.arrive = False
-            print("目标掩膜生效, 等待悬停 -> 跟踪")
-
+        uc, vc = xs[valid].mean(), ys[valid].mean()
+        target_camera = np.array([dist, (self.cx-uc)*dist/self.fx, (self.cy-vc)*dist/self.fy])
+        p, q = pose.position, pose.orientation
+        rotation = R.from_quat([q.x, q.y, q.z, q.w]).as_matrix()
+        target_world = rotation @ (self.Rotation_bc @ target_camera + self.camera_offset) + [p.x, p.y, p.z]
         # 滤波: 门限内 EMA 平滑 (抗掩膜-深度错帧抖动); 跳变连续多帧被拒则
         # 判定目标真的转移了 (丢失期间角色走动), 硬复位到新估计恢复跟随
         if self.goal_filtered is None:
@@ -482,24 +498,61 @@ class UASTNet(Node):
             self.goal_reject_n = 0
         elif np.linalg.norm(target_world - self.goal_filtered) > self.goal_jump_gate:
             self.goal_reject_n += 1
-            if self.goal_reject_n >= 5:   # ~0.2s (掩膜 15~30Hz), 确实走远了
-                self.goal_filtered = target_world
-                self.goal_reject_n = 0
-            return   # 拒绝帧: 目标点保持滤波值 (等待复位或 EMA)
+            if self.goal_reject_n < 3:
+                return
+            self.goal_filtered = target_world
         self.goal_reject_n = 0
-        a = self.goal_alpha
+        # 按深度时间戳滤波，避免低帧率时固定帧数引入过长滞后。
+        dt = stamp - self.goal_stamp if self.goal_stamp is not None else 0.
+        a = 1.0 - np.exp(-dt / self.goal_tau) if dt > 0 else 1.0
+        self.goal_stamp = stamp
         self.goal_filtered = (1.0 - a) * self.goal_filtered + a * target_world
         self.noisy_goal = self.goal_filtered * 1.0
+        return True
+
+    def report_stats(self):
+        now = time.monotonic()
+        dt = now - self.stats_start
+        self.get_logger().info(
+            f"UAST depth={self.stats['depth']/dt:.1f}Hz plan={self.stats['plan']/dt:.1f}Hz "
+            f"ctrl={self.stats['ctrl']/dt:.1f}Hz counts={dict(self.stats)}")
+        self.stats.clear()
+        self.stats_start = now
+
+    def pose_at(self, stamp):
+        nearest = min(self.pose_history, key=lambda item: abs(item[0]-stamp))
+        before = max((v for v in self.pose_history if v[0] <= stamp),
+                     key=lambda v: v[0], default=None)
+        after = min((v for v in self.pose_history if v[0] >= stamp),
+                    key=lambda v: v[0], default=None)
+        if not before or not after or not 0 < after[0]-before[0] <= self.max_skew:
+            return nearest
+        a, b = before[1], after[1]
+        fraction = (stamp-before[0])/(after[0]-before[0])
+        pose = Pose()
+        for axis in 'xyz':
+            x, y = getattr(a.position, axis), getattr(b.position, axis)
+            setattr(pose.position, axis, x + fraction*(y-x))
+        rotations = R.from_quat([[q.x, q.y, q.z, q.w] for q in (a.orientation, b.orientation)])
+        quat = Slerp([0., 1.], rotations)(fraction).as_quat()
+        pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w = map(float, quat)
+        self.stats['interpolated'] += 1
+        return stamp, pose
 
     @torch.inference_mode()
     def callback_depth(self, data):
-        if not self.odom_init: return
+        self.stats['depth'] += 1
+        self.finish_plan()
+        if not self.odom_init or self.pending is not None:
+            self.stats['busy' if self.odom_init else 'no_pose'] += 1
+            return
 
         # 1. Depth Image Process
         try:
             depth = self.bridge.imgmsg_to_cv2(data, "32FC1")
-        except:
-            print("CV_bridge ERROR")
+        except Exception as exc:
+            self.get_logger().error(str(exc))
+            return
 
         time0 = time.time()
         if depth.shape[0] != self.height or depth.shape[1] != self.width:
@@ -508,30 +561,38 @@ class UASTNet(Node):
 
         # 2. 目标掩膜 (地面站分割点选输出, 与深度同相机像素对齐):
         #    resize 到深度帧尺寸并二值化, 替代原人形种子投影注入
-        seg = self.get_target_mask()
+        stamp = self.stamp_seconds(data)
+        now = self.get_clock().now().nanoseconds * 1e-9
+        pose_t, pose = self.pose_at(stamp)
         depth_mask = np.zeros_like(depth, dtype=np.float32)
         mask_valid = False
-        if seg is not None:
-            if seg.shape[0] != self.height or seg.shape[1] != self.width:
+        if self.mask_history and abs(now - stamp) < 0.25:
+            mask_t, seg = min(self.mask_history, key=lambda item: abs(item[0] - stamp))
+            skew = abs(mask_t - stamp)
+            if skew <= self.max_skew and abs(pose_t - stamp) <= self.max_skew:
                 seg = cv2.resize(seg, (self.width, self.height), interpolation=cv2.INTER_NEAREST)
-            depth_mask = (seg > 127).astype(np.float32)
-            mask_valid = np.any(depth_mask > 0.5)
-        if mask_valid:
-            # 位置估计对时间错配敏感: 掩膜太旧 (>0.2s) 时像素大概率已错位,
-            # 只喂网络 (mask_valid 已真) 不做目标定位, 避免拿旧掩膜套新深度
-            with self.mask_lock:
-                mask_age = time.time() - self.seg_mask_time
-            if mask_age < 0.2:
-                self.update_target_goal(depth, depth_mask)
+                depth_mask = (seg > 127).astype(np.float32)
+                mask_valid = self.update_target_goal(depth, depth_mask, pose, stamp)
+                if not mask_valid:
+                    self.stats['invalid_goal'] += 1
+            else:
+                self.stats['pose_skew' if abs(pose_t-stamp) > self.max_skew else 'mask_skew'] += 1
+                self.get_logger().warn(
+                    f"UAST skipped: mask/depth={skew*1000:.0f}ms pose/depth={abs(pose_t-stamp)*1000:.0f}ms",
+                    throttle_duration_sec=2.0)
+        else:
+            self.stats['no_mask' if not self.mask_history else 'old_depth'] += 1
 
         with self.depth_share_lock:
             self.depth_share = depth * 1.0
-            self.depth_mask = depth_mask * 1.0
 
         # 发布可视化 (RGB 回调同源): 掩膜可视化始终发布, 丢失帧为全零
-        mask_msg = self._cv2_to_imgmsg(depth_mask, "32FC1",
-                                       data.header.stamp, "uast")
-        self.mask_vis_target_pub.publish(mask_msg)
+        if self.mask_vis_target_pub.get_subscription_count():
+            self.mask_vis_target_pub.publish(self._cv2_to_imgmsg(
+                depth_mask, "32FC1", data.header.stamp, "uast"))
+        if not mask_valid:
+            self.callback_depth_pointcloud()
+            return
 
         # 深度归一化 + nan 修补 (网络输入格式不变)
         depth_norm = depth / self.max_dis
@@ -540,20 +601,19 @@ class UASTNet(Node):
         interpolated_image = interpolated_image.astype(np.float32) / 255.0
         depth_norm = interpolated_image.reshape([1, 1, self.height, self.width])
 
-        # 3. 丢失帧: 只更新深度共享/点云/可视化, 不推理不更新轨迹
-        #    (控制层 target_locked 超时后转原地悬停)
-        if not mask_valid:
-            self.callback_depth_pointcloud()
-            return
-
-        depth_mask_input = cv2.resize(depth_mask, (self.mask_height, self.mask_width), interpolation=cv2.INTER_NEAREST)
+        depth_mask_input = cv2.resize(depth_mask, (self.mask_width, self.mask_height), interpolation=cv2.INTER_NEAREST)
         depth_mask_input = depth_mask_input.reshape([1, 1, self.mask_height, self.mask_width])
 
         # 4. UAST Network Inference
         time1 = time.time()
+        obs_norm = self.process_odom()
+        self.pending = self.worker.submit(self.infer, depth_norm, depth_mask_input, obs_norm,
+                                          self.Rotation_wc.copy(), self.generation, stamp, time0, time1)
+
+    @torch.inference_mode()
+    def infer(self, depth_norm, depth_mask_input, obs_norm, rotation, generation, stamp, time0, time1):
         depth_input = torch.from_numpy(depth_norm).to(self.device, non_blocking=True)  # (non_blocking: copying speed 3x)
         depth_mask_input = torch.from_numpy(depth_mask_input).to(self.device, non_blocking=True)  # (non_blocking: copying speed 3x)
-        obs_norm = self.process_odom()
         obs_input = self.state_transform.prepare_input(obs_norm)
         obs_input = obs_input.to(self.device, non_blocking=True)
         # torch.cuda.synchronize()
@@ -567,7 +627,28 @@ class UASTNet(Node):
         endstate, score = self.process_output(endstate_pred, score_pred, return_all_preds=self.visualize)
         # Vectorization: transform the prediction(P V A in body frame) to the world frame with the attitude (without the position)
         endstate_c = endstate.reshape(-1, 3, 3).transpose(0, 2, 1)  # [N, 9] -> [N, 3, 3] -> [px vx ax, py vy ay, pz vz az]
-        endstate_w = np.matmul(self.Rotation_wc, endstate_c)
+        endstate_w = np.matmul(rotation, endstate_c)
+        return generation, stamp, score_pred, endstate_w, time0, time1, time2, time3
+
+    def finish_plan(self):
+        if self.pending is None or not self.pending.done():
+            return
+        future, self.pending = self.pending, None
+        try:
+            generation, stamp, score_pred, endstate_w, time0, time1, time2, time3 = future.result()
+        except Exception as exc:
+            self.last_mask_time = 0.
+            self.stats['error'] += 1
+            self.get_logger().error(f"UAST inference failed: {exc}", throttle_duration_sec=2.)
+            return
+        if generation != self.generation or abs(self.get_clock().now().nanoseconds*1e-9-stamp) > .25:
+            self.stats['expired'] += 1
+            return
+        if self.wait_mode or np.linalg.norm(self.pos - self.noisy_goal) > self.resume_distance:
+            self.arrive = False
+        self.wait_mode = False
+        self.last_mask_time = time.time()
+        self.stats['plan'] += 1
 
         action_id = np.argmin(score_pred) if self.visualize else 0
         with self.lock:  # Python3.8: threads are scheduled using time slices, add the lock to ensure safety
@@ -583,7 +664,8 @@ class UASTNet(Node):
         time4 = time.time()
         self.visualize_trajectory(score_pred, endstate_w)
         time5 = time.time()
-        self.pub_fov_visual()   # publish the sensor FOV visualization
+        if self.fov_visual_pub.get_subscription_count():
+            self.pub_fov_visual()
         self.callback_depth_pointcloud()
 
         if self.verbose:
@@ -601,6 +683,8 @@ class UASTNet(Node):
                   f"visualize-trajectory: {1000 * self.time_visualize / self.count:.2f}ms")
 
     def callback_rgb(self, data):
+        if not (self.rgb_vis_target_pub.get_subscription_count() or self.depth_vis_target_pub.get_subscription_count()):
+            return
         """RGB 回调: 仅做可视化 (叠加目标掩膜轮廓), 认人/定位已由
         callback_depth 的 update_target_goal (分割掩膜+深度) 取代。"""
         if not self.odom_init:
@@ -646,6 +730,8 @@ class UASTNet(Node):
         return float(R.from_quat([q.x, q.y, q.z, q.w]).as_euler('ZYX')[0])
 
     def control_pub(self, _timer):
+        self.stats['ctrl'] += 1
+        self.finish_plan()
         # 未选定目标 (等待首个掩膜) 或掩膜丢失 (断流 >0.5s 或全零帧):
         # 持续发悬停指令 (丢失时朝最后已知目标方向)。悬停不依赖轨迹
         # 多项式, 须在下面的多项式有效性检查之前 —— 否则尚无规划
@@ -687,7 +773,7 @@ class UASTNet(Node):
             control_msg.position.y = self.odom.pose.pose.position.y
             control_msg.position.z = self.odom.pose.pose.position.z
             desire_pos = np.array([control_msg.position.x, control_msg.position.y, control_msg.position.z])
-            goal_dir = self.noisy_goal - self.desire_pos
+            goal_dir = self.noisy_goal - desire_pos
             goal_yaw = np.arctan2(goal_dir[1], goal_dir[0])
             control_msg.yaw = float(goal_yaw)
             self.ctrl_pub.publish(control_msg)

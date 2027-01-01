@@ -104,6 +104,11 @@ public:
   }
 
 protected:
+  // 仅互斥的处理回调线程访问 (帧队列出队后立即覆盖, 子类在 process 内读取)
+  // source_header_: 当前处理帧的原始头 (掩码发布沿用源帧时间戳, UAST 时间对齐依赖)
+  // latest_only_: true = 队列只留最新帧 (掩码流下游只关心最新, 不背压)
+  std_msgs::msg::Header source_header_;
+  bool latest_only_ = false;
   /// 处理一帧 (BGR), 返回该帧的标注 JSON; 返回空串则本帧不发
   virtual std::string process(const cv::Mat & bgr, int frame_width) = 0;
 
@@ -226,8 +231,13 @@ private:
         if (frame_queue_.empty() || !enabled_) {
           break;
         }
-        msg = frame_queue_.front();
-        frame_queue_.pop_front();
+        if (latest_only_) {
+          msg = frame_queue_.back();
+          frame_queue_.clear();
+        } else {
+          msg = frame_queue_.front();
+          frame_queue_.pop_front();
+        }
       }
       const cv::Mat bgr = to_bgr(*msg);
       if (bgr.empty()) {
@@ -237,6 +247,7 @@ private:
         continue;
       }
       const auto t0 = std::chrono::steady_clock::now();
+      source_header_ = msg->header;
       const std::string json = process(bgr, static_cast<int>(msg->width));
       if (!first_infer_done_) {
         first_infer_done_ = true;
