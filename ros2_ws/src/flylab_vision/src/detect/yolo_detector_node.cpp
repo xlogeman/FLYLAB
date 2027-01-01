@@ -15,7 +15,6 @@
 ///   ros2 run flylab_vision yolo_detector_node
 ///   ros2 run flylab_vision yolo_detector_node --ros-args
 ///       -p model:=/path/to/xx.onnx -p conf:=0.35 -p device:=cuda
-#include "common/target_lock.hpp"
 #include <algorithm>
 #include <chrono>
 #include <iomanip>
@@ -25,6 +24,7 @@
 #include <vector>
 
 #include "common/display_vision_node.hpp"
+#include "common/reid_selection.hpp"
 #include <flylab_control/common/gcs_topics.hpp>
 #include "detect/yolo_detector.hpp"
 
@@ -57,6 +57,8 @@ public:
     cfg.conf_thres = static_cast<float>(conf);
     cfg.iou_thres = static_cast<float>(iou);
     cfg.use_cuda = device == "cuda";
+    configure_selection(
+      *this, selection_, default_model_path("track", "yolo26s-reid.onnx"), cfg.use_cuda);
     if (!classes.empty()) {
       std::stringstream ss(classes);
       std::string name;
@@ -90,19 +92,16 @@ public:
 protected:
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
-    auto results = detector_->detect(bgr);
+    const auto results = detector_->detect(bgr);
     last_count_ = results.size();
     bool reset = false;
-    int u = 0, v = 0;
-    if (consume_selection(reset, u, v)) {
-      if (reset) {
-        lock_.reset();
-      } else {
-        lock_.select_at(results, u, v);
-      }
+    cv::Point point;
+    const bool event = consume_selection(reset, point.x, point.y);
+    if (event && reset) {
+      selection_.reset();
     }
-    if (lock_.locked()) {
-      const auto * hit = lock_.update(results).det;
+    const auto * hit = selection_.update(bgr, results, event && !reset ? &point : nullptr);
+    if (selection_.locked()) {
       const std::vector<YoloDetection> selected = hit ?
         std::vector<YoloDetection>{*hit} : std::vector<YoloDetection>{};
       publish_info(selected, static_cast<double>(bgr.cols) * bgr.rows);
@@ -124,7 +123,7 @@ protected:
   }
 
 private:
-  TargetLock<YoloDetection> lock_;
+  ReidTargetLock<YoloDetection> selection_;
   /// 面板数据 {"src":"detect", "items":[...]}: ~30Hz 限频 (对齐地面站 33ms
   /// 轮询, 值不变时面板端自动去重)。items = 按置信度降序的前 3 目标
   /// (右栏表格 3 列), 每项: 类别/置信度/框中心/框尺寸/框占比
@@ -150,7 +149,7 @@ private:
     std::ostringstream os;
     // count = 全部检出数 (可能 > 3, 不能用 len(items) 代替, 面板汇总行用)
     os << "{\"src\":\"detect\",\"count\":" << results.size()
-       << ",\"sel\":" << lock_.locked() << ",\"items\":[";
+       << ",\"sel\":" << selection_.locked() << ",\"items\":[";
     for (size_t i = 0; i < n; ++i) {
       const auto & d = *sorted[i];
       float area_pct = 0.f;

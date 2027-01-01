@@ -9,8 +9,8 @@
 ///   4. 面板数据: {"src":"seg", ...} 发 /flylab/algo_info (~30Hz 限频,
 ///      摘要 = 实例数 + 主目标 [最高置信度] 的类别/位置/尺寸/掩码占比)
 ///   5. 画面点选 (通用, 基类统一订阅 /flylab/vision_select): 单击画面
-///      锁定命中实例的类别 (点选核心见 segment/seg_target_lock.hpp 可
-///      复用层), 选定后画面/面板只显示该实例, 并持续发布其实例掩码到
+///      锁定命中实例, 默认 ReID 外观匹配同类候选 (use_reid:=false 用
+///      轻量关联), 选定后画面/面板只显示该实例, 并持续发布其实例掩码到
 ///      flylab_control::topics::SEG_TARGET_MASK_TOPIC (mono8 原图尺寸,
 ///      255=目标; 丢失帧发全零, 未选定不发布) —— 下游用户: UAST 掩膜
 ///      分支。右栏"取消选定"按钮解除 ({"reset":true})
@@ -34,6 +34,7 @@
 #include <opencv2/imgproc.hpp>   // cv::resize (掩码尺寸兜底对齐)
 
 #include "common/display_vision_node.hpp"
+#include "common/reid_selection.hpp"
 #include <flylab_control/common/gcs_topics.hpp>
 #include "detect/yolo_detector.hpp"
 #include "segment/seg_target_lock.hpp"
@@ -72,6 +73,8 @@ public:
     cfg.iou_thres = static_cast<float>(iou);
     cfg.mask_thres = static_cast<float>(mask_thres);
     cfg.use_cuda = device == "cuda";
+    configure_selection(
+      *this, selection_, default_model_path("track", "yolo26s-reid.onnx"), cfg.use_cuda);
     if (!classes.empty()) {
       std::stringstream ss(classes);
       std::string name;
@@ -111,33 +114,20 @@ protected:
   {
     const auto results = detector_->segment(bgr);
     last_count_ = results.size();
-    // ---------- 画面点选消费 (选定/取消, 通用链路见基类 consume_selection)
-    bool sel_reset = false;
-    int sel_u = 0, sel_v = 0;
-    if (consume_selection(sel_reset, sel_u, sel_v)) {
-      if (sel_reset) {
-        if (tracker_.locked()) {
-          RCLCPP_INFO(get_logger(), "已取消选定");
-        }
-        tracker_.reset();
-      } else if (tracker_.select_at(results, sel_u, sel_v)) {
-        const auto & st = tracker_.state();
-        RCLCPP_INFO(
-          get_logger(), "点选锁定: %s (%.2f), 只显示该实例并输出掩码",
-          st.name.c_str(), st.conf);
-      } else {
-        RCLCPP_WARN(get_logger(), "点选处无分割实例, 未锁定");
-      }
+    bool reset = false;
+    cv::Point point;
+    const bool event = consume_selection(reset, point.x, point.y);
+    if (event && reset) {
+      selection_.reset();
     }
-    // ---------- 选定态: 只显示/发布选定实例, 丢失保持锁定等重现
-    if (tracker_.locked()) {
-      const auto & st = tracker_.update(results);
-      if (st.has) {
+    const auto * hit = selection_.update(bgr, results, event && !reset ? &point : nullptr);
+    if (selection_.locked()) {
+      if (hit) {
         // 实例掩码输出 (下游 UAST) + 画面/面板只显示该实例
-        publish_mask(bgr, st.det->mask);
-        publish_info({*st.det}, frame_area_of(bgr));
+        publish_mask(bgr, hit->mask);
+        publish_info({*hit}, frame_area_of(bgr));
         return to_annotations_json(
-          std::vector<YoloSegmentDetection>{*st.det}, algo_group());
+          std::vector<YoloSegmentDetection>{*hit}, algo_group());
       }
       // 丢失: 发全零掩码 (下游与断流/未选定区分), 画面清空该分组
       publish_mask(bgr, cv::Mat());
@@ -223,7 +213,7 @@ private:
     // count = 全部检出数 (可能 > 3, 不能用 len(items) 代替, 面板汇总行用);
     // sel = 选定锁定态 (地面站据此切换右栏"取消选定"按钮的可用性)
     os << "{\"src\":\"seg\",\"count\":" << last_count_
-       << ",\"sel\":" << (tracker_.locked() ? 1 : 0) << ",\"items\":[";
+       << ",\"sel\":" << (selection_.locked() ? 1 : 0) << ",\"items\":[";
     for (size_t i = 0; i < n; ++i) {
       const auto & d = *sorted[i];
       float area_pct = 0.f;
@@ -256,7 +246,7 @@ private:
   }
 
   std::unique_ptr<YoloSegmentDetector> detector_;
-  SegTargetTracker tracker_;   // 画面点选的实例选择/关联核心 (可复用层)
+  ReidTargetLock<YoloSegmentDetection> selection_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr info_pub_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr mask_pub_;
   size_t last_count_ = 0;

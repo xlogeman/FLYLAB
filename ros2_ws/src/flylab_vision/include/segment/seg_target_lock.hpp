@@ -13,7 +13,6 @@ inline bool mask_hit(const YoloSegmentDetection & d, int u, int v)
          u < d.mask.cols && d.mask.at<uint8_t>(v, u) != 0;
 }
 
-using SegTargetTracker = TargetLock<YoloSegmentDetection>;
 }  // namespace flylab_vision
 
 #endif  // FLYLAB_VISION__SEGMENT__SEG_TARGET_LOCK_HPP_

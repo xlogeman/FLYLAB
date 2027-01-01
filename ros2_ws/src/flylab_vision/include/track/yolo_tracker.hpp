@@ -38,6 +38,7 @@ struct TrackState
   bool has = false;              // 本帧锁定到目标 (box/sim 有效)
   bool lost = false;             // 追踪中但本帧无匹配 (box = 最后已知位置)
   cv::Rect2f box;                // 目标框 (原图像素)
+  int detection_index = -1;      // 本帧输入候选的索引, 保留对应实例掩膜
   float sim = 0.f;               // 与目标外观的余弦相似度 0~1
   std::string name;              // 匹配检测的类别名
   float conf = 0.f;              // 匹配检测的置信度

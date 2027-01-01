@@ -241,6 +241,7 @@ TrackState YoloTracker::update(
   impl_->box = best->box;
   st.has = true;
   st.lost = false;
+  st.detection_index = static_cast<int>(best - dets.data());
   st.box = best->box;
   st.sim = best_sim;
   st.name = best->name;
