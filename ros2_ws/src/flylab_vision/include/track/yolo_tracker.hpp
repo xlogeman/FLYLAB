@@ -73,6 +73,12 @@ public:
 
 private:
   struct Impl;
+  struct Association;
+  cv::Rect2f predict(const cv::Mat & bgr);
+  Association associate(
+    const cv::Mat & bgr, const std::vector<YoloDetection> & dets, const cv::Rect2f & prediction);
+  TrackState record_miss(float similarity);
+  TrackState accept_match(const cv::Mat & bgr, const YoloDetection & d, Association & match);
   /// 裁块 -> ReID 推理 -> L2 归一化嵌入向量 (越界/退化裁块返回空)
   std::vector<float> embed_crop(
     const cv::Mat & bgr, const cv::Rect2f & box) const;

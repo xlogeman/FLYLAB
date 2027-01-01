@@ -164,6 +164,32 @@ void recovery_test(const ReidConfig & cfg)
   check(!st.has && !st.lost && !st.searching, "idle");
 }
 
+void association_test()
+{
+  cv::Mat frame(128, 160, CV_8UC3, cv::Scalar::all(0));
+  const YoloDetection target{{20, 20, 64, 64}, 1, "a", 0.8f};
+  auto other = target;
+  other.class_id = 2;
+  other.conf = 0.99f;
+  auto shifted = target;
+  shifted.box.x += 12;
+  TrackParams params;
+  params.profile = TrackProfile::Light;
+  params.max_scan = 1;
+  YoloTracker limited({}, params);
+  check(limited.set_target(frame, target.box, 1), "limited init");
+  const auto first = limited.update(frame, {other, shifted, target});
+  check(first.has && first.detection_index == 1, "filter before stable candidate limit");
+  params.max_scan = 3;
+  YoloTracker tracker({}, params);
+  check(tracker.set_target(frame, target.box, 1), "association init");
+  const auto hit = tracker.update(frame, {other, shifted, target});
+  check(hit.has && hit.detection_index == 2, "best overlap keeps original index");
+  const auto tie = tracker.update(frame, {target, shifted, target});
+  check(tie.lost && tie.missed == 1 && tie.box == hit.box && tie.detection_index == -1,
+    "equal best scores preserve last box without selecting an instance");
+}
+
 void profile_test(const ReidConfig & cfg)
 {
   cv::Mat frame(128, 160, CV_8UC3);
@@ -276,6 +302,7 @@ int main(int argc, char ** argv)
   light_paths_test<YoloSegmentDetection>();
   recovery_test(cfg);
   profile_test(cfg);
+  association_test();
   exercise<YoloDetection>(cfg);
   exercise<YoloSegmentDetection>(cfg);
 }

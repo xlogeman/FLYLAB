@@ -226,14 +226,80 @@ void YoloTracker::reset()
   impl_->tracking = false;
 }
 
-TrackState YoloTracker::update(
-  const cv::Mat & bgr, const std::vector<YoloDetection> & dets)
+namespace
 {
-  TrackState st;
-  if (!impl_->tracking || bgr.empty()) {
-    return st;
+struct Candidates
+{
+  std::vector<int> local, remote;
+};
+
+Candidates collect_candidates(
+  const std::vector<YoloDetection> & dets, const cv::Rect2f & prediction,
+  const TrackParams & params, int class_id, bool search)
+{
+  Candidates groups;
+  for (size_t i = 0; i < dets.size(); ++i) {
+    const auto & d = dets[i];
+    if (class_id >= 0 && class_id != d.class_id) {continue;}
+    const bool near = !search && box_iou(prediction, d.box) >= params.iou_gate;
+    (near ? groups.local : groups.remote).push_back(static_cast<int>(i));
   }
-  st.box = impl_->box;
+  return groups;
+}
+
+bool isolated_target(
+  const Candidates & groups, const std::vector<YoloDetection> & dets,
+  const cv::Rect2f & prediction)
+{
+  if (groups.local.size() != 1) {return false;}
+  const auto & d = dets[groups.local.front()];
+  const cv::Rect2f guard(prediction.x - prediction.width / 2,
+    prediction.y - prediction.height / 2, prediction.width * 2, prediction.height * 2);
+  return d.conf >= 0.6f && box_iou(prediction, d.box) >= 0.65f &&
+    std::none_of(groups.remote.begin(), groups.remote.end(), [&](int i) {
+      return (guard & dets[i].box).area() > 0;
+    });
+}
+
+void limit_candidates(
+  std::vector<int> & ids, const std::vector<YoloDetection> & dets, int max_scan)
+{
+  std::stable_sort(ids.begin(), ids.end(), [&](int a, int b) {
+    return dets[a].conf > dets[b].conf;
+  });
+  if (ids.size() > static_cast<size_t>(std::max(1, max_scan))) {
+    ids.resize(std::max(1, max_scan));
+  }
+}
+}  // namespace
+
+struct YoloTracker::Association
+{
+  int index = -1;
+  float score = -1, second = -1, sim = 0, anchor = 0;
+  std::vector<float> feature;
+  bool global = false, skip = false;
+
+  float margin() const {return score - second;}
+
+  void consider(int id, float value, float similarity = 0, float initial = 0,
+    std::vector<float> embedding = {})
+  {
+    if (value > score) {
+      second = score;
+      index = id;
+      score = value;
+      sim = similarity;
+      anchor = initial;
+      feature = std::move(embedding);
+    } else {
+      second = std::max(second, value);
+    }
+  }
+};
+
+cv::Rect2f YoloTracker::predict(const cv::Mat & bgr)
+{
   auto & t = *impl_;
   const auto start = TrackClock::now();
   if (t.restart_motion) {
@@ -243,56 +309,30 @@ TrackState YoloTracker::update(
   const auto prediction = t.motion.predict(bgr);
   metrics_.motion_ms = elapsed_ms(start);
   metrics_.gallery = static_cast<int>(t.gallery.size());
-  const bool search = t.misses >= std::max(1, params_.search_after);
-  std::vector<int> local, remote;
-  for (size_t i = 0; i < dets.size(); ++i) {
-    const auto & d = dets[i];
-    if (t.class_id >= 0 && t.class_id != d.class_id) {continue;}
-    const bool near = !search && box_iou(prediction, d.box) >= params_.iou_gate;
-    (near ? local : remote).push_back(static_cast<int>(i));
-  }
+  return prediction;
+}
 
+YoloTracker::Association YoloTracker::associate(
+  const cv::Mat & bgr, const std::vector<YoloDetection> & dets, const cv::Rect2f & prediction)
+{
+  const auto & t = *impl_;
+  auto groups = collect_candidates(
+    dets, prediction, params_, t.class_id, t.misses >= std::max(1, params_.search_after));
+  Association best;
   const bool light = params_.profile == TrackProfile::Light;
-  // 标准档连续三帧通过外观验证后，最多跳过三帧。邻近干扰、低置信度和丢失均强制验证。
-  bool skip = !light && params_.profile != TrackProfile::Enhanced &&
-    !t.misses && t.verified >= 3 && t.skipped < 3 && local.size() == 1;
-  if (skip) {
-    const auto & d = dets[local.front()];
-    const cv::Rect2f guard(prediction.x - prediction.width / 2,
-      prediction.y - prediction.height / 2, prediction.width * 2, prediction.height * 2);
-    skip = d.conf >= 0.6f && box_iou(prediction, d.box) >= 0.65f &&
-      std::none_of(remote.begin(), remote.end(), [&](int i) {
-        return (guard & dets[i].box).area() > 0;
-      });
-  }
-
-  struct Match
-  {
-    int index = -1;
-    float score = -1, sim = 0, anchor = 0;
-    std::vector<float> feature;
-  } best;
-  float second = -1;
+  // 标准档连续三帧通过外观验证后，最多跳过三帧 (isolated_target: 邻近无干扰、
+  // 高置信度且紧贴预测)。邻近干扰、低置信度和丢失均强制验证。
+  best.skip = !light && params_.profile != TrackProfile::Enhanced &&
+    !t.misses && t.verified >= 3 && t.skipped < 3 && isolated_target(groups, dets, prediction);
   const float recovery = std::max(params_.match_thres, params_.recovery_thres);
   auto scan = [&](std::vector<int> & ids, bool global) {
-    std::stable_sort(ids.begin(), ids.end(), [&](int a, int b) {
-      return dets[a].conf > dets[b].conf;
-    });
-    if (ids.size() > static_cast<size_t>(std::max(1, params_.max_scan))) {
-      ids.resize(std::max(1, params_.max_scan));
-    }
+    limit_candidates(ids, dets, params_.max_scan);
     for (int i : ids) {
       const auto & box = dets[i].box;
-      if (light || skip) {
+      if (light || best.skip) {
         const float overlap = box_iou(prediction, box);
         if (overlap < (t.misses ? 0.3f : 0.1f)) {continue;}
-        if (overlap > best.score) {
-          second = best.score;
-          best.index = i;
-          best.score = overlap;
-        } else {
-          second = std::max(second, overlap);
-        }
+        best.consider(i, overlap);
         continue;
       }
       const auto crop_start = TrackClock::now();
@@ -315,52 +355,61 @@ TrackState YoloTracker::update(
         std::max(box.height, prediction.height);
       const float score = global ? sim :
         0.72f * sim + 0.20f * box_iou(prediction, box) + 0.08f * shape;
-      if (score > best.score) {
-        second = best.score;
-        best = {i, score, sim, anchor, std::move(feature)};
-      } else {
-        second = std::max(second, score);
-      }
+      best.consider(i, score, sim, anchor, std::move(feature));
     }
   };
-  scan(local, false);
-  const bool global = best.index < 0;
-  if (global) {scan(remote, true);}
-  const float margin = best.score - second;
-  st.sim = best.sim;
-  if (best.index < 0 || margin < params_.ambiguity_margin) {
-    t.verified = t.skipped = 0;
-    t.stable = 0;
-    st.lost = true;
-    st.missed = ++t.misses;
-    metrics_.missed = st.missed;
-    st.searching = t.misses >= std::max(1, params_.search_after);
-    return st;
-  }
+  scan(groups.local, false);
+  // 局部有候选但分差不足时仍判歧义，不能继续全局重搜。
+  best.global = best.index < 0;
+  if (best.global) {scan(groups.remote, true);}
+  return best;
+}
 
-  const auto & d = dets[best.index];
-  if (skip) {
+TrackState YoloTracker::record_miss(float similarity)
+{
+  auto & t = *impl_;
+  TrackState st;
+  st.box = t.box;
+  st.sim = similarity;
+  t.verified = t.skipped = 0;
+  t.stable = 0;
+  st.lost = true;
+  st.missed = ++t.misses;
+  metrics_.missed = st.missed;
+  st.searching = t.misses >= std::max(1, params_.search_after);
+  return st;
+}
+
+TrackState YoloTracker::accept_match(
+  const cv::Mat & bgr, const YoloDetection & d, Association & best)
+{
+  auto & t = *impl_;
+  TrackState st;
+  st.sim = best.sim;
+  const bool light = params_.profile == TrackProfile::Light;
+  const float recovery = std::max(params_.match_thres, params_.recovery_thres);
+  if (best.skip) {
     ++t.skipped;
   } else {
     t.skipped = 0;
-    t.verified = !light && !global && !t.misses && best.sim >= recovery &&
-      margin >= 0.12f ? std::min(3, t.verified + 1) : 0;
+    t.verified = !light && !best.global && !t.misses && best.sim >= recovery &&
+      best.margin() >= 0.12f ? std::min(3, t.verified + 1) : 0;
   }
-  if (global || t.misses) {
+  if (best.global || t.misses) {
     t.motion.start(bgr, d.box, params_.use_camera_motion());
     t.stable = 0;
   } else {
     t.motion.correct(d.box);
     // 始终保留初始模板，只吸收稳定且无明显竞争的高质量样本。
-    if (!light && !skip && ++t.stable >= 5 && d.conf >= 0.6f && best.anchor >= 0.7f &&
-      margin >= 0.12f && best.sim < 0.99f)
+    if (!light && !best.skip && ++t.stable >= 5 && d.conf >= 0.6f && best.anchor >= 0.7f &&
+      best.margin() >= 0.12f && best.sim < 0.99f)
     {
       if (t.gallery.size() >= 5) {t.gallery.pop_front();}
       t.gallery.push_back(std::move(best.feature));
       t.stable = 0;
     }
   }
-  if (!light && !skip) {metrics_.similarity = best.sim;}
+  if (!light && !best.skip) {metrics_.similarity = best.sim;}
   metrics_.gallery = static_cast<int>(t.gallery.size());
   t.misses = 0;
   t.class_id = d.class_id;
@@ -371,6 +420,17 @@ TrackState YoloTracker::update(
   st.name = d.name;
   st.conf = d.conf;
   return st;
+}
+
+TrackState YoloTracker::update(
+  const cv::Mat & bgr, const std::vector<YoloDetection> & dets)
+{
+  if (!impl_->tracking || bgr.empty()) {return {};}
+  auto match = associate(bgr, dets, predict(bgr));
+  if (match.index < 0 || match.margin() < params_.ambiguity_margin) {
+    return record_miss(match.sim);
+  }
+  return accept_match(bgr, dets[match.index], match);
 }
 
 }  // namespace flylab_vision
