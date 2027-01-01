@@ -166,6 +166,13 @@ install(DIRECTORY
   DESTINATION share/${PROJECT_NAME}/yopo
 )
 
+# UAST (搜索+跟踪一体化, 纯 Python 推理节点, 非 colcon 包, 不单独编译)
+# 随本包整体安装, uast.launch.py 以 share/flylab_flight/yopo/UAST 为 cwd 启动
+install(DIRECTORY
+  ${CMAKE_CURRENT_SOURCE_DIR}/../UAST
+  DESTINATION share/${PROJECT_NAME}/yopo
+)
+
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
