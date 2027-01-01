@@ -111,7 +111,7 @@ flylab_node(yolo_pose_node src/pose/yolo_pose_node.cpp yolo_pose)
 flylab_node(yolo_segment_node src/segment/yolo_segment_node.cpp yolo_segment yolo_tracker)
 flylab_node(yolo_semantic_node src/semantic/yolo_semantic_node.cpp yolo_semantic)
 flylab_node(yolo_track_node src/track/yolo_track_node.cpp yolo_tracker yolo_detector)
-flylab_node(ortrack_node src/track/ortrack_node.cpp ortrack yolo_classifier)
+flylab_node(ortrack_node src/track/ortrack_node.cpp ortrack yolo_classifier yolo_detector)
 # 两个追踪节点接入了反控接管层 (flylab_control 的 track/track_takeover.hpp),
 # 补 PX4 执行链路依赖 (展示节点模板默认只有 sensor/std_msgs)
 ament_target_dependencies(yolo_track_node px4_msgs geometry_msgs mavros_msgs)
@@ -186,9 +186,10 @@ if(BUILD_TESTING)
   add_test(NAME target_lock COMMAND target_lock_test)
   add_executable(reid_target_lock_test test/reid_target_lock_test.cpp)
   target_include_directories(reid_target_lock_test PRIVATE include)
-  target_link_libraries(reid_target_lock_test yolo_tracker)
+  target_link_libraries(reid_target_lock_test yolo_tracker ortrack)
   add_test(NAME reid_target_lock COMMAND reid_target_lock_test
-    ${CMAKE_CURRENT_SOURCE_DIR}/models/track/yolo26s-reid.onnx)
+    ${CMAKE_CURRENT_SOURCE_DIR}/models/track/yolo26s-reid.onnx
+    ${CMAKE_CURRENT_SOURCE_DIR}/models/track/ortrack_deit_tiny.onnx)
 endif()
 
 ament_package()

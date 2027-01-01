@@ -218,9 +218,13 @@ def _track_fields(data):
         out['跟随'] = '开启' if follow else '关闭'
     if data.get('cls'):
         out['目标'] = f"{data['cls']} {data.get('conf', 0.0):.2f}"
-    if data.get('perf'):
+    template = data.get('backend') == 'ortrack'
+    out['模板响应'] = HIDE_ROW
+    if template and data.get('state') == 'TRACK' and data.get('sim') is not None:
+        out['模板响应'] = f"{data['sim']:.2f}"
+    if data.get('perf') or template:
         out['相似度'] = HIDE_ROW  # 新版 YOLO 已在性能摘要显示，保留 ORTrack 原字段
-    sim = None if data.get('perf') else data.get('sim')
+    sim = None if template or data.get('perf') else data.get('sim')
     if sim is not None and data.get('state') in ('TRACK', 'LOST', 'SEARCH'):
         out['相似度'] = f'{sim:.2f}'
     # 当前目标距离 (米): 直线距 dist = 高度/sin视线俯角 (沿视线到目标),
@@ -488,11 +492,13 @@ SECTIONS = {
         'title': '目标追踪',
         # 状态不占行位, 动态显示在分组标题里 (未选目标/已框选/追踪中/目标丢失)
         'title_fn': lambda d: (
-            '目标追踪 · ' + _TRACK_STATE_TEXT.get(
+            ('ORTrack · ' if d.get('backend') == 'ortrack' else '目标追踪 · ') +
+            _TRACK_STATE_TEXT.get(
                 d.get('state', 'IDLE'), '未选目标')) if d else '目标追踪',
         'fields': [
             ('目标', lambda d: _track_fields(d)['目标']),
             ('相似度', lambda d: _track_fields(d)['相似度']),
+            ('模板响应', lambda d: _track_fields(d)['模板响应']),
             ('直线距', lambda d: _track_fields(d)['直线距']),
             ('水平距', lambda d: _track_fields(d)['水平距']),
             ('目标纬度', lambda d: _track_fields(d)['目标纬度']),

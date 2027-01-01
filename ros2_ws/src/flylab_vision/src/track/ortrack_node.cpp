@@ -8,7 +8,7 @@
 /// Real-Time UAV Tracking", 模板匹配式 Siamese-ViT 追踪器 (无检测候选,
 /// 与 yolo_track_node 的 检测+ReID 方案互为补充, 对遮挡更鲁棒)。
 ///
-/// 流程: track_start 启动 → 画面拖框框住目标 (松开即自动锁定) → 当前帧
+/// 流程: track_start 启动 → 点选检测目标或拖框框住目标 (松开即自动锁定) → 当前帧
 /// 裁 128x128 模板, 全程固定不更新 → 逐帧以上帧结果为中心裁
 /// 256x256 搜索区推理, Hann 窗加权解码目标框; 追踪中重新框选即换目标。
 ///
@@ -54,7 +54,10 @@ public:
     ORTrackConfig cfg;
     cfg.model_path = model;
     cfg.use_cuda = device == "cuda";
-    tracker_ = std::make_unique<ORTracker>(cfg);
+    tracker_ = make_tracker(cfg);
+    click_cfg_.model_path = declare_parameter<std::string>(
+      "click_model", default_model_path("detect", "yolo26s.onnx"));
+    click_cfg_.use_cuda = cfg.use_cuda;
     RCLCPP_INFO(
       get_logger(), "模型加载完成: %s [%s]",
       model.c_str(), tracker_->cuda_active() ? "cuda" : "cpu");
@@ -84,19 +87,18 @@ public:
   }
 
 protected:
-  bool is_tracking() const override {return tracker_->tracking();}
-
   void stop_tracking() override
   {
-    if (tracker_->tracking()) {
-      tracker_->reset();   // 清旧模板, 随后 initialize 重锁新目标
-    }
+    TrackNodeBase::stop_tracking();
+    cls_name_.clear();
+    cls_conf_ = last_score_ = 0.f;
+    cls_last_ = {};
   }
 
   /// 框选区域即目标, 当前帧裁模板锁定
   void begin_tracking(const cv::Mat & bgr) override
   {
-    if (tracker_->initialize(bgr, roi_)) {
+    if (tracker_->set_target(bgr, roi_)) {
       // 换目标清类别快照, 立即重分类新目标
       cls_name_.clear();
       cls_conf_ = 0.f;
@@ -118,7 +120,7 @@ protected:
     // cls/conf: 类别模型快照 (未出首帧分类前退化为 ORTrack + 追踪峰值分);
     // 无 count 字段 —— 模板匹配无检测候选, 地面站据此隐藏"检出"行
     const bool has_cls = !cls_name_.empty();
-    os << "\"cls\":\"" << (has_cls ? cls_name_ : "ORTrack") << "\","
+    os << "\"backend\":\"ortrack\",\"cls\":\"" << (has_cls ? cls_name_ : "ORTrack") << "\","
        << "\"conf\":" << num(has_cls ? cls_conf_ : last_score_, 2) << ","
        << "\"sim\":" << num(last_score_, 2);
   }
@@ -126,27 +128,12 @@ protected:
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
     takeover_->notify_frame();   // 反控图像断流看门狗喂狗
-    consume_begin(bgr);          // begin 帧上下文处理: 锁定需当前帧裁模板
-    std::string json;
-    if (tracker_->tracking()) {
-      const cv::Rect2f box = tracker_->track(bgr);
-      track_box_ = box;
-      track_state_ = "TRACK";
-      last_score_ = tracker_->last_score();
-      classify_target(bgr, box);
-      // 云台伺服 + 反控测量 (模板匹配恒有目标框)
-      servo_follow(box, bgr, true);
-      // 框上标签 = 类别名 + 概率 (首帧分类未出前不显示文字)
-      json = target_box_json(box, cls_label(), false);
-      publish_info();
-    } else {
-      // 未追踪: 无检测候选可画, 只回显框选区域供用户核对
-      track_state_ = has_roi_ ? "SELECTED" : "IDLE";
-      servo_follow(cv::Rect2f(), bgr, false);
-      json = browse_annotations();
-      publish_info();
-    }
-    return json;
+    const auto st = track_frame(bgr, {}, [&]() {return click_candidates(bgr);});
+    last_score_ = st.sim;
+    if (st.has) {classify_target(bgr, st.box);}
+    publish_info();
+    if (!is_tracking()) {return browse_annotations();}
+    return target_box_json(st.box, st.has ? cls_label() : "目标丢失", !st.has);
   }
 
 private:
@@ -185,7 +172,22 @@ private:
       roi_polyline_item() + "]}";
   }
 
-  std::unique_ptr<ORTracker> tracker_;
+  std::vector<YoloDetection> click_candidates(const cv::Mat & frame)
+  {
+    if (click_cfg_.model_path.empty()) {return {};}
+    try {
+      if (!click_detector_) {click_detector_ = std::make_unique<YoloDetector>(click_cfg_);}
+      return click_detector_->detect(frame);
+    } catch (const std::exception & ex) {
+      RCLCPP_WARN(get_logger(), "点选检测不可用，请拖框选定: %s", ex.what());
+      click_detector_.reset();
+      click_cfg_.model_path.clear();
+      return {};
+    }
+  }
+
+  YoloConfig click_cfg_;
+  std::unique_ptr<YoloDetector> click_detector_;
   std::unique_ptr<YoloClassifier> classifier_;   // 类别模型 (面板"目标"栏)
   double cls_interval_ = 0.5;
   float last_score_ = 0.f;   // 追踪响应峰值分 (面板 sim/conf)

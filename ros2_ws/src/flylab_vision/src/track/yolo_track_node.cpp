@@ -67,7 +67,7 @@ public:
     tparams.match_thres = static_cast<float>(match_thres);
     tparams.iou_gate = static_cast<float>(iou_gate);
     tparams.max_scan = max_scan;
-    tracker_ = std::make_unique<YoloTracker>(rcfg, tparams);
+    tracker_ = make_tracker(rcfg, tparams);
     RCLCPP_INFO(
       get_logger(),
       "模型加载完成: 检测 %s [%s], 外观 %s [%s], 匹配阈值 %.2f",
@@ -89,12 +89,11 @@ public:
   }
 
 protected:
-  bool is_tracking() const override {return tracking_;}
-
   void stop_tracking() override
   {
-    tracking_ = false;
-    tracker_->reset();
+    TrackNodeBase::stop_tracking();
+    last_name_.clear();
+    last_conf_ = last_sim_ = 0;
   }
 
   /// 框选区内 IoU 最大的检测作目标裁块出外观向量; 区内无检测时直接
@@ -126,7 +125,6 @@ protected:
       }
     }
     if (ok) {
-      tracking_ = true;
       clear_roi();
       track_state_ = "TRACK";
       publish_info(true);
@@ -137,7 +135,7 @@ protected:
 
   void append_info_fields(std::ostringstream & os, bool force) override
   {
-    os << "\"sel\":" << tracking_ << ",\"cls\":\"" << last_name_ << "\","
+    os << "\"cls\":\"" << last_name_ << "\","
        << "\"conf\":" << num(last_conf_, 2) << ","
        << "\"sim\":" << num(last_sim_, 2) << ","
        // force 上屏 = 状态切换 (非逐帧), 检出行归零
@@ -161,44 +159,22 @@ protected:
     if (profile_.changed()) {
       if (previous == TrackProfile::Light || profile_.current == TrackProfile::Light) {
         stop_tracking();
-        last_name_.clear();
-        last_conf_ = last_sim_ = 0;
       }
       tracker_->set_profile(profile_.current);
     }
-    tracker_->begin_frame();
     frame_metrics_.begin();
     frame_detections_ = detector_->detect(bgr);
     frame_metrics_.detected();
     const auto & dets = frame_detections_;
-    consume_begin(bgr);  // 框选初始化复用本帧检测，避免重复推理
     last_count_ = dets.size();
-    bool reset = false;
-    int u = 0, v = 0;
-    if (consume_selection(reset, u, v)) {
-      if (reset) {
-        stop_tracking();
-        clear_roi();
-        last_name_.clear();
-        last_conf_ = last_sim_ = 0;
-      } else if (const auto * hit = target_at(dets, u, v)) {
-        stop_tracking();
-        clear_roi();
-        tracking_ = tracker_->set_target(bgr, hit->box, hit->class_id);
-      }
-    }
+    const auto st = track_frame(bgr, dets, [&]() -> const auto & {return dets;});
     std::string json;
-    if (tracking_) {
-      const auto st = tracker_->update(bgr, dets);
-      track_state_ = st.has ? "TRACK" : (st.searching ? "SEARCH" : "LOST");
+    if (is_tracking()) {
       last_sim_ = st.sim;
       if (st.has) {
-        track_box_ = st.box;
         last_name_ = st.name;
         last_conf_ = st.conf;
       }
-      // 云台伺服 (丢失清零速率) + 反控测量
-      servo_follow(st.box, bgr, st.has);
       // 框上标签 = 类别名 + 检测置信度 (无前缀, 相似度只在右下面板看)
       json = st.has ?
         target_box_json(
@@ -207,8 +183,6 @@ protected:
       publish_info();
     } else {
       // 未追踪: 显示全部检测 + 框选区域, 供用户核对框选
-      track_state_ = has_roi_ ? "SELECTED" : "IDLE";
-      servo_follow(cv::Rect2f(), bgr, false);
       json = browse_annotations(dets);
       publish_info();
     }
@@ -231,8 +205,6 @@ private:
   }
 
   std::unique_ptr<YoloDetector> detector_;
-  std::unique_ptr<YoloTracker> tracker_;
-  bool tracking_ = false;
   // 面板数据快照 (追踪标注路径里随 TrackState 更新)
   std::string last_name_;
   float last_conf_ = 0.f;

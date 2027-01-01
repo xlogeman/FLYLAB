@@ -104,6 +104,8 @@ YoloTracker::YoloTracker(const ReidConfig & reid_cfg, const TrackParams & params
 
 YoloTracker::~YoloTracker() = default;
 
+bool YoloTracker::tracking() const {return impl_->tracking;}
+
 bool YoloTracker::cuda_active() const
 {
   return impl_->cuda_ok;

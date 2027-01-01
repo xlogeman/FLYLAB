@@ -54,3 +54,13 @@ def test_profile_control():
     assert ctrl.box.isHidden()
     panel.deleteLater()
     app.processEvents()
+
+
+def test_template_response():
+    from flylab_gcs.panel_sections import HIDE_ROW, _track_fields
+    data = dict(backend='ortrack', state='TRACK', sim=0.72, sel=1)
+    assert _track_fields(data)['相似度'] is HIDE_ROW
+    assert _track_fields(data)['模板响应'] == '0.72'
+    assert 'ORTrack' in SECTIONS['track']['title_fn'](data)
+    data.update(state='IDLE', sel=0)
+    assert _track_fields(data)['模板响应'] is HIDE_ROW

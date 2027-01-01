@@ -141,11 +141,38 @@ void profile_test(const ReidConfig & cfg)
   check(selection.update(frame, {d}, &click) != nullptr, "model-free selection");
 }
 
+void interface_test(const ReidConfig & cfg, const ORTrackConfig & orcfg)
+{
+  cv::Mat frame(240, 320, CV_8UC3);
+  cv::randu(frame, 0, 255);
+  const YoloDetection d{{90, 60, 60, 90}, 2, "car", 0.9f};
+  TrackParams light;
+  light.profile = TrackProfile::Light;
+  std::vector<std::unique_ptr<ITargetTracker>> engines;
+  engines.push_back(make_tracker({}, light));
+  engines.push_back(make_tracker(cfg, TrackParams{}));
+  engines.push_back(make_tracker(orcfg));
+  for (size_t i = 0; i < engines.size(); ++i) {
+    auto & engine = *engines[i];
+    check(!engine.tracking(), "idle engine");
+    check(engine.select_detection(frame, d) && engine.tracking(), "detection init");
+    engine.begin_frame();
+    const auto st = engine.update(frame, {d});
+    check(st.has && std::string(st.phase()) == "TRACK", "shared result");
+    check(st.detection_index == (i == 2 ? -1 : 0), "template never invents mask index");
+    engine.reset();
+    check(!engine.tracking() && !engine.update(frame, {}).has, "shared reset");
+    check(engine.set_target(frame, d.box), "raw ROI");
+    if (i == 2) {check(engine.update(frame, {}).has, "template without detector");}
+  }
+}
+
 int main(int argc, char ** argv)
 {
-  check(argc == 2, "expected ReID model path");
+  check(argc == 3, "expected ReID model path");
   ReidConfig cfg;
   cfg.model_path = argv[1];
+  interface_test(cfg, ORTrackConfig{argv[2], false});
   motion_test();
   recovery_test(cfg);
   profile_test(cfg);

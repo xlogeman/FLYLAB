@@ -196,8 +196,24 @@ bool ORTracker::initialize(const cv::Mat & bgr, const cv::Rect2f & box)
   return true;
 }
 
+TrackState ORTracker::update(const cv::Mat & bgr, const std::vector<YoloDetection> &)
+{
+  TrackState result;
+  if (!tracking()) {return result;}
+  result.box = impl_->state;
+  if (!bgr.empty()) {
+    result.box = track(bgr);
+    result.has = result.box.area() > 0 && std::isfinite(result.box.area()) &&
+      (result.box & cv::Rect2f(0, 0, bgr.cols, bgr.rows)).area() > 0;
+    result.sim = last_score();
+  }
+  result.lost = !result.has;
+  return result;
+}
+
 void ORTracker::reset()
 {
+  metrics_ = {};
   impl_->z_blob.clear();
   impl_->z_blob.shrink_to_fit();
   impl_->has_state = false;

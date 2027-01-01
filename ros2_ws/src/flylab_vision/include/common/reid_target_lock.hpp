@@ -4,7 +4,7 @@
 #include <memory>
 #include <stdexcept>
 #include "common/target_lock.hpp"
-#include "track/yolo_tracker.hpp"
+#include "track/tracker_factory.hpp"
 
 namespace flylab_vision
 {
@@ -70,7 +70,7 @@ public:
     const auto * hit = click ? target_at(dets, click->x, click->y) : nullptr;
     if (hit && enabled_ && !tracker_) {
       try {
-        tracker_ = std::make_unique<YoloTracker>(cfg_, params_);
+        tracker_ = make_tracker(cfg_, params_);
         if (params_.profile != TrackProfile::Light && cfg_.use_cuda && !tracker_->cuda_active()) {
           warn_("ReID 已回退 CPU: " + tracker_->cuda_error());
         }
@@ -110,7 +110,7 @@ public:
       }
     }
     const auto match = tracker_->update(bgr, boxes);
-    phase_ = match.has ? "TRACK" : (match.searching ? "SEARCH" : "LOST");
+    phase_ = match.phase();
     return match.has ? originals.at(match.detection_index) : nullptr;
   }
 
@@ -121,7 +121,7 @@ private:
   ReidConfig cfg_;
   TrackParams params_;
   Warning warn_;
-  std::unique_ptr<YoloTracker> tracker_;
+  std::unique_ptr<ITargetTracker> tracker_;
   TargetLock<Detection> fallback_;
 };
 }  // namespace flylab_vision
