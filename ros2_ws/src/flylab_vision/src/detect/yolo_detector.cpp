@@ -13,9 +13,8 @@
 #include "detect/yolo_detector.hpp"
 
 #include <algorithm>
-#include <array>
 #include <iomanip>
-#include <onnxruntime_cxx_api.h>
+#include "../common/yolo_session.hpp"
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -25,12 +24,6 @@
 
 namespace flylab_vision
 {
-
-// CUDA EP 的专用注册接口 (GPU 构建的 libonnxruntime 导出; 字符串版
-// AppendExecutionProvider("CUDAExecutionProvider") 不认 CUDA, 会抛
-// "Unknown provider name", 必须走这个 C 接口)
-extern "C" OrtStatus * OrtSessionOptionsAppendExecutionProvider_CUDA(
-  OrtSessionOptions * options, int device_id);
 
 namespace
 {
@@ -51,85 +44,11 @@ const std::vector<std::string> kCocoNames = {
   "refrigerator", "book", "clock", "vase", "scissors", "teddy bear",
   "hair drier", "toothbrush"};
 
-/// 等比缩放 + 灰边填充到 size x size, 返回画布并带回缩放比 / pad
-/// letterbox 的复用缓冲版: 画布由调用方持有 (首次分配, 之后 setTo+ROI 写入,
-/// 免每帧 ~0.9MB 堆分配)
-void letterbox_into(
-  const cv::Mat & bgr, cv::Mat & canvas, int size,
-  float & scale, int & pad_x, int & pad_y)
-{
-  const float r = std::min(size / (float)bgr.rows, size / (float)bgr.cols);
-  const int nh = std::round(bgr.rows * r), nw = std::round(bgr.cols * r);
-  pad_x = (size - nw) / 2;
-  pad_y = (size - nh) / 2;
-  scale = r;
-  if (canvas.size() != cv::Size(size, size) || canvas.type() != CV_8UC3) {
-    canvas.create(size, size, CV_8UC3);
-  }
-  canvas.setTo(cv::Scalar(114, 114, 114));
-  cv::resize(bgr, canvas(cv::Rect(pad_x, pad_y, nw, nh)),
-             cv::Size(nw, nh), 0, 0, cv::INTER_LINEAR);
-}
-
 std::string num(double v, int prec = 1)
 {
   std::ostringstream os;
   os << std::fixed << std::setprecision(prec) << v;
   return os.str();
-}
-
-/// letterbox 画布 -> NCHW float blob (RGB, /255)。
-/// 行级单次遍历手写平面化 (不依赖 dnn 模块, 无中间分配);
-/// 复用缓冲版: blob 由调用方持有 (640 下 ~4.9MB, 首次分配后每帧只重写)
-void make_blob_into(const cv::Mat & canvas, cv::Mat & blob)
-{
-  const int size = canvas.rows;
-  const int plane = size * size;
-  if (blob.total() != static_cast<size_t>(3) * plane || blob.type() != CV_32F) {
-    blob.create(1, 3 * plane, CV_32F);
-  }
-  float * base = blob.ptr<float>();
-  for (int y = 0; y < size; ++y) {
-    const uchar * row = canvas.ptr<uchar>(y);
-    float * dr = base + static_cast<size_t>(y) * size;
-    float * dg = dr + plane;
-    float * db = dg + plane;
-    for (int x = 0; x < size; ++x) {
-      dr[x] = row[3 * x + 2] * (1.f / 255.f);   // R (BGR -> RGB)
-      dg[x] = row[3 * x + 1] * (1.f / 255.f);   // G
-      db[x] = row[3 * x + 0] * (1.f / 255.f);   // B
-    }
-  }
-}
-
-/// 输出张量形状归一化: 去掉首尾的 1 维。
-/// 兼容 [1,84,8400] / [1,8400,84] / 4 维带尾 1 的导出。
-/// channel_major=true 表示类别维在前 (pred[c][a]), 否则 anchor 在前 (pred[a][c])。
-struct Layout
-{
-  int classes = 0;
-  int anchors = 0;
-  bool channel_major = true;
-};
-
-Layout layout_of(const std::vector<int64_t> & shape)
-{
-  std::vector<int64_t> s = shape;
-  while (s.size() > 2 && s.front() == 1) {
-    s.erase(s.begin());
-  }
-  while (s.size() > 2 && s.back() == 1) {
-    s.pop_back();
-  }
-  if (s.size() != 2) {
-    return {};
-  }
-  Layout lay;
-  // 通道维 (类别数+4) 必然小于 anchor 维, 据此判别两种布局
-  lay.channel_major = s[0] < s[1];
-  lay.classes = static_cast<int>(lay.channel_major ? s[0] : s[1]);
-  lay.anchors = static_cast<int>(lay.channel_major ? s[1] : s[0]);
-  return lay;
 }
 
 }  // namespace
@@ -153,62 +72,20 @@ cv::Scalar class_color(int class_id)
 /// pimpl: onnxruntime 对象全部藏在实现里, 头文件不暴露其依赖
 struct YoloDetector::Impl
 {
-  Ort::Env env{ORT_LOGGING_LEVEL_WARNING, "yolo_detector"};
-  std::unique_ptr<Ort::Session> session;
-  Ort::MemoryInfo mem{Ort::MemoryInfo::CreateCpu(
-      OrtArenaAllocator, OrtMemTypeDefault)};
-  std::string input_name, output_name;
-  Layout layout;          // 首次空跑时确定, 之后复用
-  cv::Mat canvas;         // letterbox 画布 (detect 每帧复用, 免重复分配)
-  cv::Mat blob;           // NCHW float 输入 (640 下 ~4.9MB, 同上)
-  bool cuda_ok = false;
-  std::string cuda_err;   // CUDA EP 注册失败原因 (成功则为空)
+  explicit Impl(const YoloConfig & cfg)
+  : session("yolo_detector", cfg.model_path, cfg.input_size, cfg.use_cuda, 1) {}
+
+  yolo::Session session;
+  yolo::Layout layout;
 };
 
 YoloDetector::YoloDetector(const YoloConfig & config)
-: impl_(std::make_unique<Impl>()), config_(config)   // 顺序须与声明一致 (impl_ 在前)
+: impl_(std::make_unique<Impl>(config)), config_(config)
 {
-  if (config_.model_path.empty()) {
-    throw std::runtime_error("YoloDetector: model_path 为空");
-  }
-  Ort::SessionOptions opts;
-  opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-  if (config_.use_cuda) {
-    // 失败 (无显卡 / providers 插件加载不了 / 驱动缺失) 时保留状态串,
-    // 由上层日志暴露并自动回退 CPU; CUDA 不支持的节点 ORT 自动落回 CPU
-    OrtStatus * st = OrtSessionOptionsAppendExecutionProvider_CUDA(opts, 0);
-    if (st != nullptr) {
-      impl_->cuda_err = Ort::GetApi().GetErrorMessage(st);
-      Ort::GetApi().ReleaseStatus(st);
-    } else {
-      impl_->cuda_ok = true;
-    }
-  }
-  impl_->session = std::make_unique<Ort::Session>(
-    impl_->env, config_.model_path.c_str(), opts);
-  {
-    Ort::AllocatorWithDefaultOptions alloc;
-    impl_->input_name = impl_->session->GetInputNameAllocated(0, alloc).get();
-    impl_->output_name =
-      impl_->session->GetOutputNameAllocated(0, alloc).get();
-  }
-
-  // 空跑一次确认模型可用并记录输出布局 (加载失败在这里抛, 不拖到首帧)
-  cv::Mat probe(
-    config_.input_size, config_.input_size, CV_8UC3, cv::Scalar(114, 114, 114));
-  make_blob_into(probe, impl_->blob);
-  const std::array<int64_t, 4> in_shape{
-    1, 3, config_.input_size, config_.input_size};
-  auto in = Ort::Value::CreateTensor<float>(
-    impl_->mem, impl_->blob.ptr<float>(), impl_->blob.total(),
-    in_shape.data(), in_shape.size());
-  const char * in_names[] = {impl_->input_name.c_str()};
-  const char * out_names[] = {impl_->output_name.c_str()};
-  auto outs = impl_->session->Run(
-    Ort::RunOptions{nullptr}, in_names, &in, 1, out_names, 1);
-  impl_->layout = layout_of(
+  auto outs = impl_->session.warmup();
+  impl_->layout = yolo::layout_of(
     outs[0].GetTensorTypeAndShapeInfo().GetShape());
-  if (impl_->layout.classes < 6) {
+  if (impl_->layout.channels < 6) {
     throw std::runtime_error("YoloDetector: 不支持的输出布局");
   }
 }
@@ -217,12 +94,12 @@ YoloDetector::~YoloDetector() = default;
 
 bool YoloDetector::cuda_active() const
 {
-  return impl_->cuda_ok;
+  return impl_->session.cuda_active();
 }
 
 std::string YoloDetector::cuda_error() const
 {
-  return impl_->cuda_err;
+  return impl_->session.cuda_error();
 }
 
 std::vector<YoloDetection> YoloDetector::detect(const cv::Mat & bgr)
@@ -230,24 +107,14 @@ std::vector<YoloDetection> YoloDetector::detect(const cv::Mat & bgr)
   if (bgr.empty()) {
     return {};
   }
-  float scale = 1.f;
-  int pad_x = 0, pad_y = 0;
-  letterbox_into(bgr, impl_->canvas, config_.input_size, scale, pad_x, pad_y);
-  make_blob_into(impl_->canvas, impl_->blob);
-  const std::array<int64_t, 4> in_shape{
-    1, 3, config_.input_size, config_.input_size};
-  auto in = Ort::Value::CreateTensor<float>(
-    impl_->mem, impl_->blob.ptr<float>(), impl_->blob.total(),
-    in_shape.data(), in_shape.size());
-  const char * in_names[] = {impl_->input_name.c_str()};
-  const char * out_names[] = {impl_->output_name.c_str()};
-  auto outs = impl_->session->Run(
-    Ort::RunOptions{nullptr}, in_names, &in, 1, out_names, 1);
-
+  auto outs = impl_->session.run(bgr);
+  const auto & input = impl_->session.input();
+  const float scale = input.scale;
+  const int pad_x = input.pad_x, pad_y = input.pad_y;
   const auto & out = outs[0];
-  const Layout & lay = impl_->layout;
+  const auto & lay = impl_->layout;
   const float * data = out.GetTensorData<float>();
-  const int n_class = lay.classes - 4;
+  const int n_class = lay.channels - 4;
   const int n_anchor = lay.anchors;
 
   // 求 8400 个 anchor 的最优类别。必须沿内存连续方向扫描 (cache 友好):
@@ -266,7 +133,7 @@ std::vector<YoloDetection> YoloDetector::detect(const cv::Mat & bgr)
     }
   } else {
     for (int a = 0; a < n_anchor; ++a) {
-      const float * row = data + static_cast<size_t>(a) * lay.classes + 4;
+      const float * row = data + static_cast<size_t>(a) * lay.channels + 4;
       for (int c = 0; c < n_class; ++c) {
         if (row[c] > best_score[a]) {
           best_score[a] = row[c];
@@ -279,7 +146,7 @@ std::vector<YoloDetection> YoloDetector::detect(const cv::Mat & bgr)
   auto box_at = [&](int c, int a) {
       return lay.channel_major ?
              data[static_cast<size_t>(c) * n_anchor + a] :
-             data[static_cast<size_t>(a) * lay.classes + c];
+             data[static_cast<size_t>(a) * lay.channels + c];
     };
 
   // 置信度过滤 + letterbox 坐标 -> 原图像素左上角 (x, y, w, h)

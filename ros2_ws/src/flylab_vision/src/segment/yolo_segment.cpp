@@ -17,10 +17,9 @@
 #include "segment/yolo_segment.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <iomanip>
-#include <onnxruntime_cxx_api.h>
+#include "../common/yolo_session.hpp"
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -35,71 +34,6 @@ namespace flylab_vision
 
 namespace
 {
-
-/// 等比缩放 + 灰边填充到 size x size, 返回画布并带回缩放比 / pad (同 yolo_detector)
-cv::Mat letterbox(
-  const cv::Mat & bgr, int size, float & scale, int & pad_x, int & pad_y)
-{
-  const float r = std::min(size / (float)bgr.rows, size / (float)bgr.cols);
-  const int nh = std::round(bgr.rows * r), nw = std::round(bgr.cols * r);
-  cv::Mat resized;
-  cv::resize(bgr, resized, cv::Size(nw, nh), 0, 0, cv::INTER_LINEAR);
-  pad_x = (size - nw) / 2;
-  pad_y = (size - nh) / 2;
-  cv::Mat canvas(size, size, CV_8UC3, cv::Scalar(114, 114, 114));
-  resized.copyTo(canvas(cv::Rect(pad_x, pad_y, nw, nh)));
-  scale = r;
-  return canvas;
-}
-
-/// letterbox 画布 -> NCHW float blob (RGB, /255), 行级单次遍历手写平面化
-cv::Mat make_blob(const cv::Mat & canvas)
-{
-  const int size = canvas.rows;
-  const int plane = size * size;
-  cv::Mat blob(1, 3 * plane, CV_32F);
-  float * base = blob.ptr<float>();
-  for (int y = 0; y < size; ++y) {
-    const uchar * row = canvas.ptr<uchar>(y);
-    float * dr = base + static_cast<size_t>(y) * size;
-    float * dg = dr + plane;
-    float * db = dg + plane;
-    for (int x = 0; x < size; ++x) {
-      dr[x] = row[3 * x + 2] * (1.f / 255.f);   // R (BGR -> RGB)
-      dg[x] = row[3 * x + 1] * (1.f / 255.f);   // G
-      db[x] = row[3 * x + 0] * (1.f / 255.f);   // B
-    }
-  }
-  return blob;
-}
-
-/// 检测输出张量形状归一化: 去掉首尾的 1 维 (同 yolo_detector)
-struct Layout
-{
-  int channels = 0;
-  int anchors = 0;
-  bool channel_major = true;
-};
-
-Layout layout_of(const std::vector<int64_t> & shape)
-{
-  std::vector<int64_t> s = shape;
-  while (s.size() > 2 && s.front() == 1) {
-    s.erase(s.begin());
-  }
-  while (s.size() > 2 && s.back() == 1) {
-    s.pop_back();
-  }
-  if (s.size() != 2) {
-    return {};
-  }
-  Layout lay;
-  // 通道维 (类别数+4+系数数) 必然小于 anchor 维, 据此判别两种布局
-  lay.channel_major = s[0] < s[1];
-  lay.channels = static_cast<int>(lay.channel_major ? s[0] : s[1]);
-  lay.anchors = static_cast<int>(lay.channel_major ? s[1] : s[0]);
-  return lay;
-}
 
 std::string num(double v, int prec = 1)
 {
@@ -124,58 +58,21 @@ cv::Scalar seg_class_color(int class_id)
 /// pimpl: onnxruntime 对象全部藏在实现里, 头文件不暴露其依赖
 struct YoloSegmentDetector::Impl
 {
-  Ort::Env env{ORT_LOGGING_LEVEL_WARNING, "yolo_segment"};
-  std::unique_ptr<Ort::Session> session;
-  Ort::MemoryInfo mem{Ort::MemoryInfo::CreateCpu(
-      OrtArenaAllocator, OrtMemTypeDefault)};
-  std::string input_name, det_name, proto_name;
-  Layout layout;          // 检测输出布局, 首次空跑时确定, 之后复用
+  explicit Impl(const YoloSegmentConfig & cfg)
+  : session("yolo_segment", cfg.model_path, cfg.input_size, cfg.use_cuda, 2) {}
+
+  yolo::Session session;
+  yolo::Layout layout;
   int proto_c = 0;        // 原型掩码: 系数通道数 (32)
   int proto_h = 0;        // 原型掩码高 (输入边长 / 4)
   int proto_w = 0;        // 原型掩码宽
-  bool cuda_ok = false;
-  std::string cuda_err;   // CUDA EP 注册失败原因 (成功则为空)
 };
 
 YoloSegmentDetector::YoloSegmentDetector(const YoloSegmentConfig & config)
-: impl_(std::make_unique<Impl>()), config_(config)   // 顺序须与声明一致 (impl_ 在前)
+: impl_(std::make_unique<Impl>(config)), config_(config)
 {
-  if (config_.model_path.empty()) {
-    throw std::runtime_error("YoloSegmentDetector: model_path 为空");
-  }
-  Ort::SessionOptions opts;
-  opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-  if (config_.use_cuda) {
-    OrtStatus * st = OrtSessionOptionsAppendExecutionProvider_CUDA(opts, 0);
-    if (st != nullptr) {
-      impl_->cuda_err = Ort::GetApi().GetErrorMessage(st);
-      Ort::GetApi().ReleaseStatus(st);
-    } else {
-      impl_->cuda_ok = true;
-    }
-  }
-  impl_->session = std::make_unique<Ort::Session>(
-    impl_->env, config_.model_path.c_str(), opts);
-  {
-    Ort::AllocatorWithDefaultOptions alloc;
-    impl_->input_name = impl_->session->GetInputNameAllocated(0, alloc).get();
-    impl_->det_name = impl_->session->GetOutputNameAllocated(0, alloc).get();
-    impl_->proto_name = impl_->session->GetOutputNameAllocated(1, alloc).get();
-  }
-
-  // 空跑一次确认模型可用并记录两个输出的布局 (加载失败在这里抛, 不拖到首帧)
-  cv::Mat probe(
-    config_.input_size, config_.input_size, CV_8UC3, cv::Scalar(114, 114, 114));
-  cv::Mat blob = make_blob(probe);
-  const std::array<int64_t, 4> in_shape{
-    1, 3, config_.input_size, config_.input_size};
-  auto in = Ort::Value::CreateTensor<float>(
-    impl_->mem, blob.ptr<float>(), blob.total(), in_shape.data(), in_shape.size());
-  const char * in_names[] = {impl_->input_name.c_str()};
-  const char * out_names[] = {impl_->det_name.c_str(), impl_->proto_name.c_str()};
-  auto outs = impl_->session->Run(
-    Ort::RunOptions{nullptr}, in_names, &in, 1, out_names, 2);
-  impl_->layout = layout_of(
+  auto outs = impl_->session.warmup();
+  impl_->layout = yolo::layout_of(
     outs[0].GetTensorTypeAndShapeInfo().GetShape());
   const auto proto_shape = outs[1].GetTensorTypeAndShapeInfo().GetShape();
   if (impl_->layout.channels < 7 || proto_shape.size() != 4) {   // 至少 4 坐标 + 1 类 + 2 系数
@@ -190,12 +87,12 @@ YoloSegmentDetector::~YoloSegmentDetector() = default;
 
 bool YoloSegmentDetector::cuda_active() const
 {
-  return impl_->cuda_ok;
+  return impl_->session.cuda_active();
 }
 
 std::string YoloSegmentDetector::cuda_error() const
 {
-  return impl_->cuda_err;
+  return impl_->session.cuda_error();
 }
 
 std::vector<YoloSegmentDetection> YoloSegmentDetector::segment(const cv::Mat & bgr)
@@ -203,24 +100,13 @@ std::vector<YoloSegmentDetection> YoloSegmentDetector::segment(const cv::Mat & b
   if (bgr.empty()) {
     return {};
   }
-  float scale = 1.f;
-  int pad_x = 0, pad_y = 0;
-  const cv::Mat canvas = letterbox(bgr, config_.input_size, scale, pad_x, pad_y);
-  cv::Mat blob = make_blob(canvas);
-  const std::array<int64_t, 4> in_shape{
-    1, 3, config_.input_size, config_.input_size};
-  auto in = Ort::Value::CreateTensor<float>(
-    impl_->mem, blob.ptr<float>(),
-    static_cast<size_t>(3) * config_.input_size * config_.input_size,
-    in_shape.data(), in_shape.size());
-  const char * in_names[] = {impl_->input_name.c_str()};
-  const char * out_names[] = {impl_->det_name.c_str(), impl_->proto_name.c_str()};
-  auto outs = impl_->session->Run(
-    Ort::RunOptions{nullptr}, in_names, &in, 1, out_names, 2);
-
+  auto outs = impl_->session.run(bgr);
+  const auto & input = impl_->session.input();
+  const float scale = input.scale;
+  const int pad_x = input.pad_x, pad_y = input.pad_y;
   const auto & det = outs[0];
   const auto & proto = outs[1];
-  const Layout & lay = impl_->layout;
+  const auto & lay = impl_->layout;
   const float * data = det.GetTensorData<float>();
   const int n_coef = impl_->proto_c;
   const int n_class = lay.channels - 4 - n_coef;
