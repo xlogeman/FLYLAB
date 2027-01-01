@@ -6,6 +6,17 @@
 
 namespace flylab_vision
 {
+enum class TrackProfile {Light, Standard, Stabilized, Enhanced};
+inline const char * profile_name(TrackProfile p)
+{
+  switch (p) {
+    case TrackProfile::Light: return "light";
+    case TrackProfile::Standard: return "standard";
+    case TrackProfile::Stabilized: return "stabilized";
+    default: return "enhanced";
+  }
+}
+
 using TrackClock = std::chrono::steady_clock;
 inline double elapsed_ms(TrackClock::time_point start)
 {
@@ -37,12 +48,14 @@ public:
 
   void detected() {inference_ = elapsed_ms(start_);}
 
-  std::string json(const TrackMetrics & m, bool reid = true) const
+  std::string json(const TrackMetrics & m, bool reid = true,
+    TrackProfile profile = TrackProfile::Enhanced) const
   {
     std::ostringstream out;
     out.precision(5);
     out << ",\"perf\":{\"fps\":" << (interval_ > 0 ? 1 / interval_ : 0)
         << ",\"infer_ms\":" << inference_ << ",\"reid\":" << reid
+        << ",\"profile\":\"" << (reid ? profile_name(profile) : "light") << "\""
         << ",\"reid_ms\":" << m.reid_ms << ",\"motion_ms\":" << m.motion_ms
         << ",\"crops\":" << m.crops << ",\"missed\":" << m.missed
         << ",\"gallery\":" << m.gallery;

@@ -107,6 +107,40 @@ void recovery_test(const ReidConfig & cfg)
   check(!st.has && !st.lost && !st.searching, "idle");
 }
 
+void profile_test(const ReidConfig & cfg)
+{
+  cv::Mat frame(128, 160, CV_8UC3);
+  cv::randu(frame, 0, 255);
+  YoloDetection d{{20, 20, 64, 64}, 1, "a", 0.9f};
+  YoloTracker tracker(cfg);
+  tracker.set_profile(TrackProfile::Standard);
+  check(tracker.set_target(frame, d.box, 1), "standard init");
+  for (int crops : {1, 1, 1, 0, 0, 0, 1}) {
+    tracker.begin_frame();
+    check(tracker.update(frame, {d}).has && tracker.metrics().crops == crops, "cadence");
+  }
+  tracker.begin_frame();
+  check(tracker.update(frame, {d, d}).lost && tracker.metrics().crops == 2, "force verify");
+  for (auto profile : {TrackProfile::Stabilized, TrackProfile::Enhanced}) {
+    tracker.set_profile(profile);
+    for (int i = 0; i < 3; ++i) {
+      tracker.begin_frame();
+      check(tracker.update(frame, {d}).has && tracker.metrics().crops == 1, "keep target");
+    }
+  }
+  tracker.set_profile(TrackProfile::Light);
+  check(!tracker.update(frame, {d}).has, "switch resets");
+  check(tracker.set_target(frame, d.box, 1), "light init");
+  check(tracker.update(frame, {d}).has && tracker.metrics().crops == 0, "light");
+  tracker.set_profile(TrackProfile::Standard);
+  check(!tracker.update(frame, {d}).has, "no stale identities");
+  ReidTargetLock<YoloDetection> selection;
+  selection.configure({}, {}, [](const std::string &) {throw std::runtime_error("load");});
+  selection.set_profile(TrackProfile::Light);
+  const cv::Point click(30, 30);
+  check(selection.update(frame, {d}, &click) != nullptr, "model-free selection");
+}
+
 int main(int argc, char ** argv)
 {
   check(argc == 2, "expected ReID model path");
@@ -114,6 +148,7 @@ int main(int argc, char ** argv)
   cfg.model_path = argv[1];
   motion_test();
   recovery_test(cfg);
+  profile_test(cfg);
   exercise<YoloDetection>(cfg);
   exercise<YoloSegmentDetection>(cfg);
 }

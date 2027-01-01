@@ -30,6 +30,7 @@ struct TrackParams
   float recovery_thres = 0.65f;
   float ambiguity_margin = 0.06f;
   int search_after = 8;
+  TrackProfile profile = TrackProfile::Enhanced;
   bool camera_motion = true;
   int max_scan = 15;             // 全量兜底扫描时按置信度截断的候选数
 };
@@ -61,6 +62,7 @@ public:
   YoloTracker(const ReidConfig & reid_cfg, const TrackParams & params = {});
   ~YoloTracker();
 
+  void set_profile(TrackProfile profile);
   void begin_frame() {metrics_ = {};}
   const TrackMetrics & metrics() const {return metrics_;}
 

@@ -73,6 +73,7 @@ public:
     cfg.iou_thres = static_cast<float>(iou);
     cfg.mask_thres = static_cast<float>(mask_thres);
     cfg.use_cuda = device == "cuda";
+    profile_.subscribe(*this);
     configure_selection(
       *this, selection_, default_model_path("track", "yolo26s-reid.onnx"), cfg.use_cuda);
     if (!classes.empty()) {
@@ -112,6 +113,7 @@ public:
 protected:
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
+    if (profile_.changed()) {selection_.set_profile(profile_.current);}
     frame_metrics_.begin();
     const auto results = detector_->segment(bgr);
     frame_metrics_.detected();
@@ -250,6 +252,7 @@ private:
   }
 
   std::unique_ptr<YoloSegmentDetector> detector_;
+  ProfileControl profile_;
   FrameMetrics frame_metrics_;
   ReidTargetLock<YoloSegmentDetection> selection_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr info_pub_;

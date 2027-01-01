@@ -23,11 +23,25 @@ public:
     enabled_ = true;
   }
 
+  void set_profile(TrackProfile profile)
+  {
+    if (params_.profile == profile) {return;}
+    if (params_.profile == TrackProfile::Light || profile == TrackProfile::Light) {
+      reset();
+      tracker_.reset();
+    } else if (tracker_) {
+      tracker_->set_profile(profile);
+    }
+    params_.profile = profile;
+    params_.camera_motion = profile == TrackProfile::Enhanced || profile == TrackProfile::Stabilized;
+  }
+
   bool locked() const {return enabled_ ? class_id_ >= 0 : fallback_.locked();}
 
   std::string performance(const FrameMetrics & frame) const
   {
-    return frame.json(tracker_ ? tracker_->metrics() : TrackMetrics{}, enabled_);
+    return frame.json(tracker_ ? tracker_->metrics() : TrackMetrics{},
+      enabled_ && params_.profile != TrackProfile::Light, params_.profile);
   }
 
   const char * phase() const
@@ -57,7 +71,7 @@ public:
     if (hit && enabled_ && !tracker_) {
       try {
         tracker_ = std::make_unique<YoloTracker>(cfg_, params_);
-        if (cfg_.use_cuda && !tracker_->cuda_active()) {
+        if (params_.profile != TrackProfile::Light && cfg_.use_cuda && !tracker_->cuda_active()) {
           warn_("ReID 已回退 CPU: " + tracker_->cuda_error());
         }
       } catch (const std::exception & e) {

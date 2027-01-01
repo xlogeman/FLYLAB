@@ -51,16 +51,21 @@ def _performance(data):
         return ''
     fps = f"{p['fps']:.1f} FPS" if p.get('fps') else '— FPS'
     label = '分割' if data.get('src') == 'seg' else '检测'
-    mode = 'ReID' if p.get('reid') else '轻量'
+    mode = {'light': '轻量', 'standard': '标准', 'stabilized': '标准＋补偿',
+            'enhanced': '增强'}.get(p.get('profile'), 'ReID' if p.get('reid') else '轻量')
     lines = [f"{mode}  ·  {fps}  ·  {label} {p['infer_ms']:.1f} ms"]
     if data.get('sel') and p.get('reid'):
-        lines.append(f"外观 {p['reid_ms']:.1f} ms（{p['crops']}框）  ·  运动 {p['motion_ms']:.1f} ms")
+        appearance = (f"外观 {p['reid_ms']:.1f} ms（{p['crops']}框）" if p['crops']
+                      else ('无候选' if p.get('missed') else '运动关联'))
+        lines.append(f"{appearance}  ·  运动 {p['motion_ms']:.1f} ms")
         detail = f"特征库 {p['gallery']}/5"
         if p.get('missed'):
             detail += f"  ·  丢失 {p['missed']} 帧"
         elif p.get('similarity') is not None:
             detail += f"  ·  相似度 {p['similarity']:.2f}"
         lines.append(detail)
+    elif data.get('sel') and p.get('profile') == 'light':
+        lines.append(f"运动 {p['motion_ms']:.1f} ms  ·  丢失 {p['missed']} 帧")
     return '\n'.join(lines)
 
 

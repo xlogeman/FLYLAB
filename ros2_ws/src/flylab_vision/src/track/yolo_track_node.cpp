@@ -62,6 +62,7 @@ public:
     rcfg.model_path = reid_model;
     rcfg.use_cuda = cfg.use_cuda;
     TrackParams tparams;
+    profile_.subscribe(*this);
     configure_motion(*this, tparams);
     tparams.match_thres = static_cast<float>(match_thres);
     tparams.iou_gate = static_cast<float>(iou_gate);
@@ -142,7 +143,8 @@ protected:
        // force 上屏 = 状态切换 (非逐帧), 检出行归零
        << "\"count\":" << (force ? 0 : static_cast<int>(last_count_));
     if (!force) {
-      os << frame_metrics_.json(tracker_->metrics());
+      os << frame_metrics_.json(tracker_->metrics(),
+        profile_.current != TrackProfile::Light, profile_.current);
     }
   }
 
@@ -155,6 +157,15 @@ protected:
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
     takeover_->notify_frame();   // 反控图像断流看门狗喂狗
+    const auto previous = profile_.current;
+    if (profile_.changed()) {
+      if (previous == TrackProfile::Light || profile_.current == TrackProfile::Light) {
+        stop_tracking();
+        last_name_.clear();
+        last_conf_ = last_sim_ = 0;
+      }
+      tracker_->set_profile(profile_.current);
+    }
     tracker_->begin_frame();
     frame_metrics_.begin();
     frame_detections_ = detector_->detect(bgr);
@@ -226,6 +237,7 @@ private:
   std::string last_name_;
   float last_conf_ = 0.f;
   float last_sim_ = 0.f;
+  ProfileControl profile_;
   FrameMetrics frame_metrics_;
   std::vector<YoloDetection> frame_detections_;
   size_t last_count_ = 0;

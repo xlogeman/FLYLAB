@@ -1,10 +1,43 @@
 #pragma once
 
+#include <atomic>
 #include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/string.hpp>
 #include "common/reid_target_lock.hpp"
 
 namespace flylab_vision
 {
+// ROS 回调仅缓存选择，下一帧由推理线程应用。
+class ProfileControl
+{
+public:
+  void subscribe(rclcpp::Node & node)
+  {
+    sub_ = node.create_subscription<std_msgs::msg::String>(
+      "/flylab/track_profile", rclcpp::QoS(1).reliable().transient_local(),
+      [this](const std_msgs::msg::String & msg) {
+        for (auto p : {TrackProfile::Light, TrackProfile::Standard,
+          TrackProfile::Stabilized, TrackProfile::Enhanced})
+        {
+          if (msg.data == profile_name(p)) {requested_.store(p);}
+        }
+      });
+  }
+
+  bool changed()
+  {
+    const auto next = requested_.load();
+    if (next == current) {return false;}
+    current = next;
+    return true;
+  }
+  TrackProfile current = TrackProfile::Enhanced;
+
+private:
+  std::atomic<TrackProfile> requested_{TrackProfile::Enhanced};
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr sub_;
+};
+
 inline void configure_motion(rclcpp::Node & node, TrackParams & p)
 {
   p.camera_motion = node.declare_parameter<bool>("camera_motion", p.camera_motion);

@@ -57,6 +57,7 @@ public:
     cfg.conf_thres = static_cast<float>(conf);
     cfg.iou_thres = static_cast<float>(iou);
     cfg.use_cuda = device == "cuda";
+    profile_.subscribe(*this);
     configure_selection(
       *this, selection_, default_model_path("track", "yolo26s-reid.onnx"), cfg.use_cuda);
     if (!classes.empty()) {
@@ -92,6 +93,7 @@ public:
 protected:
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
+    if (profile_.changed()) {selection_.set_profile(profile_.current);}
     frame_metrics_.begin();
     const auto results = detector_->detect(bgr);
     frame_metrics_.detected();
@@ -125,6 +127,7 @@ protected:
   }
 
 private:
+  ProfileControl profile_;
   FrameMetrics frame_metrics_;
   ReidTargetLock<YoloDetection> selection_;
   /// 面板数据 {"src":"detect", "items":[...]}: ~30Hz 限频 (对齐地面站 33ms

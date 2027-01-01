@@ -61,6 +61,8 @@ struct YoloTracker::Impl
   cv::Rect2f box;              // 目标框 (原图像素, 最后已知位置)
   TargetMotion motion;
   std::deque<std::vector<float>> gallery;
+  int verified = 0, skipped = 0;
+  bool restart_motion = false;
   int misses = 0, stable = 0, class_id = -1;
   bool tracking = false;
 };
@@ -68,6 +70,7 @@ struct YoloTracker::Impl
 YoloTracker::YoloTracker(const ReidConfig & reid_cfg, const TrackParams & params)
 : impl_(std::make_unique<Impl>()), params_(params)
 {
+  if (params.profile == TrackProfile::Light) {return;}
   if (reid_cfg.model_path.empty()) {
     throw std::runtime_error("YoloTracker: reid model_path 为空");
   }
@@ -171,16 +174,37 @@ std::vector<float> YoloTracker::embed_crop(
   return emb;
 }
 
+void YoloTracker::set_profile(TrackProfile profile)
+{
+  if (params_.profile == profile) {return;}
+  if (profile != TrackProfile::Light && !impl_->session) {
+    throw std::logic_error("ReID session required");
+  }
+  if (profile == TrackProfile::Light || params_.profile == TrackProfile::Light) {
+    reset();
+  }
+  params_.profile = profile;
+  params_.camera_motion = profile == TrackProfile::Enhanced || profile == TrackProfile::Stabilized;
+  impl_->restart_motion = true;
+  impl_->verified = impl_->skipped = 0;
+}
+
 bool YoloTracker::set_target(const cv::Mat & bgr, const cv::Rect2f & box, int class_id)
 {
+  const bool light = params_.profile == TrackProfile::Light;
   const auto start = TrackClock::now();
-  const std::vector<float> emb = embed_crop(bgr, box);
-  if (emb.empty()) {
+  std::vector<float> emb;
+  if (!light) {
+    emb = embed_crop(bgr, box);
+    if (emb.empty()) {return false;}
+  } else if (bgr.empty() || box.width < 2 || box.height < 2) {
     return false;
   }
   reset();
-  metrics_.reid_ms = elapsed_ms(start);
-  metrics_.crops = 1;
+  if (!light) {
+    metrics_.reid_ms = elapsed_ms(start);
+    metrics_.crops = 1;
+  }
   impl_->class_id = class_id;
   impl_->motion.start(bgr, box, params_.camera_motion);
   impl_->target = emb;
@@ -192,6 +216,8 @@ bool YoloTracker::set_target(const cv::Mat & bgr, const cv::Rect2f & box, int cl
 void YoloTracker::reset()
 {
   metrics_ = {};
+  impl_->verified = impl_->skipped = 0;
+  impl_->restart_motion = false;
   impl_->gallery.clear();
   impl_->misses = impl_->stable = 0;
   impl_->class_id = -1;
@@ -209,6 +235,10 @@ TrackState YoloTracker::update(
   st.box = impl_->box;
   auto & t = *impl_;
   const auto start = TrackClock::now();
+  if (t.restart_motion) {
+    t.motion.start(bgr, t.box, params_.camera_motion);
+    t.restart_motion = false;
+  }
   const auto prediction = t.motion.predict(bgr);
   metrics_.motion_ms = elapsed_ms(start);
   metrics_.gallery = static_cast<int>(t.gallery.size());
@@ -219,6 +249,20 @@ TrackState YoloTracker::update(
     if (t.class_id >= 0 && t.class_id != d.class_id) {continue;}
     const bool near = !search && box_iou(prediction, d.box) >= params_.iou_gate;
     (near ? local : remote).push_back(static_cast<int>(i));
+  }
+
+  const bool light = params_.profile == TrackProfile::Light;
+  // 标准档连续三帧通过外观验证后，最多跳过三帧。邻近干扰、低置信度和丢失均强制验证。
+  bool skip = !light && params_.profile != TrackProfile::Enhanced &&
+    !t.misses && t.verified >= 3 && t.skipped < 3 && local.size() == 1;
+  if (skip) {
+    const auto & d = dets[local.front()];
+    const cv::Rect2f guard(prediction.x - prediction.width / 2,
+      prediction.y - prediction.height / 2, prediction.width * 2, prediction.height * 2);
+    skip = d.conf >= 0.6f && box_iou(prediction, d.box) >= 0.65f &&
+      std::none_of(remote.begin(), remote.end(), [&](int i) {
+        return (guard & dets[i].box).area() > 0;
+      });
   }
 
   struct Match
@@ -238,6 +282,18 @@ TrackState YoloTracker::update(
     }
     for (int i : ids) {
       const auto & box = dets[i].box;
+      if (light || skip) {
+        const float overlap = box_iou(prediction, box);
+        if (overlap < (t.misses ? 0.3f : 0.1f)) {continue;}
+        if (overlap > best.score) {
+          second = best.score;
+          best.index = i;
+          best.score = overlap;
+        } else {
+          second = std::max(second, overlap);
+        }
+        continue;
+      }
       const auto crop_start = TrackClock::now();
       auto feature = embed_crop(bgr, box);
       metrics_.reid_ms += elapsed_ms(crop_start);
@@ -272,6 +328,7 @@ TrackState YoloTracker::update(
   const float margin = best.score - second;
   st.sim = best.sim;
   if (best.index < 0 || margin < params_.ambiguity_margin) {
+    t.verified = t.skipped = 0;
     t.stable = 0;
     st.lost = true;
     st.missed = ++t.misses;
@@ -281,13 +338,20 @@ TrackState YoloTracker::update(
   }
 
   const auto & d = dets[best.index];
+  if (skip) {
+    ++t.skipped;
+  } else {
+    t.skipped = 0;
+    t.verified = !light && !global && !t.misses && best.sim >= recovery &&
+      margin >= 0.12f ? std::min(3, t.verified + 1) : 0;
+  }
   if (global || t.misses) {
     t.motion.start(bgr, d.box, params_.camera_motion);
     t.stable = 0;
   } else {
     t.motion.correct(d.box);
     // 始终保留初始模板，只吸收稳定且无明显竞争的高质量样本。
-    if (++t.stable >= 5 && d.conf >= 0.6f && best.anchor >= 0.7f &&
+    if (!light && !skip && ++t.stable >= 5 && d.conf >= 0.6f && best.anchor >= 0.7f &&
       margin >= 0.12f && best.sim < 0.99f)
     {
       if (t.gallery.size() >= 5) {t.gallery.pop_front();}
@@ -295,7 +359,7 @@ TrackState YoloTracker::update(
       t.stable = 0;
     }
   }
-  metrics_.similarity = best.sim;
+  if (!light && !skip) {metrics_.similarity = best.sim;}
   metrics_.gallery = static_cast<int>(t.gallery.size());
   t.misses = 0;
   t.class_id = d.class_id;

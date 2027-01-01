@@ -90,6 +90,7 @@ TRACK_STATUS_TOPIC = '/flylab/track_status'
 # 目标追踪反控机头跟随开关 (云台面板"跟随"按钮在反控中复用为该开关):
 # latched Bool 发给追踪节点, True=机头跟随视线方向 (默认) / False=机头
 # 保持航向, 仅云台伺服转 (目标仍居中, 云台偏航 ±45° 限位内)
+TRACK_PROFILE_TOPIC = '/flylab/track_profile'
 TRACK_FOLLOW_TOPIC = '/flylab/track_follow'
 # 目标追踪俯视角度同步 (算法信息"俯视角度"输入框): latched Float64 发给
 # 追踪节点 (度, 向下为正)。反控接管中设置后, 节点高度环控制飞机升降,

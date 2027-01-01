@@ -431,6 +431,8 @@ class AlgoOutputPanel(QGroupBox):
             for p in LATCHED_PARAMS:
                 if p.kind is not None:
                     row.addWidget(self._controls[p.key].box, p.stretch)
+        # 有效期与 GCS 发布器一致，新启动的算法也会收到当前档位。
+        publish_param('track_profile', self._controls['track_profile'].param.default)
         self._top_row = top
         self._update_top_visibility([])   # 初始无分组, 整行隐藏
 

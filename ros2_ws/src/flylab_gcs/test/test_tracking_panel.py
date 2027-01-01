@@ -32,3 +32,25 @@ def test_tracking_metrics():
         assert section._perf_label.isHidden()
         section.deleteLater()
     app.processEvents()
+
+
+def test_profile_control():
+    from PyQt5.QtWidgets import QComboBox
+    from flylab_gcs.algo_output_panel import AlgoOutputPanel
+    app = QApplication.instance() or QApplication([])
+    events = []
+    panel = AlgoOutputPanel(lambda: {}, lambda k, v: events.append((k, v)))
+    assert ('track_profile', 'standard') in events
+    ctrl = panel._controls['track_profile']
+    combo = ctrl.box.findChild(QComboBox)
+    assert combo.currentText() == '标准'
+    for src in ('detect', 'seg', 'track'):
+        panel.set_active([src])
+        assert not ctrl.box.isHidden()
+    for value, label in ctrl.param.choices.items():
+        combo.activated[str].emit(label)
+        assert events[-1] == ('track_profile', value)
+    panel.set_active([])
+    assert ctrl.box.isHidden()
+    panel.deleteLater()
+    app.processEvents()
