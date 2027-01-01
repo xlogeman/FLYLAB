@@ -25,7 +25,7 @@ namespace flylab_vision
 {
 
 // CUDA EP 的专用注册接口 (GPU 构建的 libonnxruntime 导出, 同
-// yolo_detector.cpp; 字符串版 AppendExecutionProvider 不认 CUDA)
+// common/yolo_session.cpp; 字符串版 AppendExecutionProvider 不认 CUDA)
 extern "C" OrtStatus * OrtSessionOptionsAppendExecutionProvider_CUDA(
   OrtSessionOptions * options, int device_id);
 

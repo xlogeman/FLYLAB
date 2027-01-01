@@ -1,6 +1,7 @@
 #include "detect/yolo_detector.hpp"
 #include "segment/mask_hit.hpp"
 #include "track/target_selection.hpp"
+#include "track/tracking_status.hpp"
 #include <stdexcept>
 #include <type_traits>
 #include "track/target_motion.hpp"

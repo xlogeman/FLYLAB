@@ -25,7 +25,7 @@
 namespace flylab_vision
 {
 
-// CUDA EP 的专用注册接口 (同 yolo_detector.cpp, 字符串版接口不认 CUDA)
+// CUDA EP 的专用注册接口 (同 common/yolo_session.cpp, 字符串版接口不认 CUDA)
 extern "C" OrtStatus * OrtSessionOptionsAppendExecutionProvider_CUDA(
   OrtSessionOptions * options, int device_id);
 

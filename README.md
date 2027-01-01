@@ -148,7 +148,7 @@ flylab_vision/
 
 ### 5.2 头文件迁移
 
-下表中的旧路径保留为转发头文件。新代码直接包含右列路径。旧类名 `ReidTargetLock<T>` 在兼容头中作为 `TargetSelection<T>` 的别名保留。
+已移除下表左列的转发头和 `ReidTargetLock<T>` 别名。旧调用方请改用右列头文件及 `TargetSelection<T>`，直接调用 `make_tracker` 时还需包含 `track/tracker_factory.hpp`。自定义追踪器的 `update` 覆盖方法需改用 `TrackCandidates` 参数并重新编译。
 
 | 旧路径 | 当前路径 |
 |---|---|

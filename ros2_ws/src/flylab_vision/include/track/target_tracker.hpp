@@ -1,8 +1,6 @@
 #pragma once
 
 #include <string>
-#include <vector>
-#include "track/tracking_status.hpp"
 #include "track/track_candidates.hpp"
 #include "track/track_metrics.hpp"
 

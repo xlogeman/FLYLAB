@@ -43,7 +43,7 @@ target_include_directories(vision_common PUBLIC
   $<INSTALL_INTERFACE:include>)
 target_link_libraries(vision_common ${OpenCV_LIBS} flylab_control::flylab_control)
 # flylab_control 随 vision_common 传递 (gcs_topics.hpp 引用 cbf_topics.hpp,
-# 仅引头文件常量; 各节点统一经 add_vision_exec 链 vision_common 获得该 include 路径)
+# 仅引头文件常量; 各节点统一经 flylab_node 链 vision_common 获得该 include 路径)
 ament_target_dependencies(vision_common sensor_msgs ament_index_cpp)
 
 # ---------- 算法库模板: add_library + 头文件路径 + ort 头 + rpath ----------
@@ -177,7 +177,7 @@ install(TARGETS vision_common
   RUNTIME DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
 
-# ---------- 单元测试 (target_lock 目标选择/关联模板) ----------
+# ---------- 单元测试与 ROS 节点回归测试 ----------
 if(BUILD_TESTING)
   enable_testing()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
