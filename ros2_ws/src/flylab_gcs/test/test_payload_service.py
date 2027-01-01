@@ -1,7 +1,9 @@
 """仅用模拟 RPC 测试数据订阅，不创建应用或设备面板。"""
+import time
 import unittest
 from unittest.mock import Mock, patch
 
+from flylab_gcs.payload import service as service_module
 from flylab_gcs.payload.service import PayloadService
 from flylab_gcs.payload.subscriptions import DEVICE_PROPERTIES, TYPE_PROPERTIES
 
@@ -25,3 +27,29 @@ class SubscriptionTests(unittest.TestCase):
         for slot in (passive, unknown):
             self.assertNotIn('_properties', slot)
             self.assertNotIn('_capabilities', slot)
+
+
+class FastPollTests(unittest.TestCase):
+    def test_needs_fast_poll(self):
+        needs = PayloadService._needs_fast_poll
+        self.assertFalse(needs(None))
+        self.assertFalse(needs([]))
+        # 枪械连射 (active) 触发快速轮询；idle、灯具 active、旧服务端
+        # 缺 state 字段均不触发。
+        self.assertTrue(needs([dict(mounted=True, instance_id='a',
+                                    type='gun', state='active')]))
+        self.assertFalse(needs([dict(mounted=True, instance_id='a',
+                                     type='gun', state='idle')]))
+        self.assertFalse(needs([dict(mounted=True, instance_id='a',
+                                     type='light', state='active')]))
+        self.assertFalse(needs([dict(mounted=True, instance_id='a', type='gun')]))
+
+    def test_action_boosts_polling(self):
+        service = PayloadService(Mock(), '', 0, None)
+        client = Mock()
+        client.simExecutePayloadAction.return_value = {}
+        with patch.object(service_module.airsim, 'MultirotorClient',
+                          return_value=client):
+            service._execute('a', 'fire', {})
+        client.simExecutePayloadAction.assert_called_once_with('PX4', 'a', 'fire', {})
+        self.assertGreater(service._boost_until, time.monotonic())

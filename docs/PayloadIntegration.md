@@ -28,7 +28,9 @@
 
 显示名、槽位名和型号都不能代替实例 ID 写属性。换装、分离或重建后重新查询槽位。遇到 `STALE_INSTANCE` 时丢弃旧请求，不向新实例重放。分离接口按槽位寻址，和属性操作分开处理。
 
-枪械类别 `gun` 对应 `UPayloadGunDevice` 和 `GunPanel`。类别公共行为包含无参动作 `fire`/`reload` 与只读属性 `ammo`（0..弹容，AK-47 为 30），型号 `ak47` 由 `CreateAk47` 创建 `UPayloadAk47Device` 并全部继承，地面站优先匹配 `Ak47Panel`。地面站按类别订阅 `ammo` 遥测并显示弹药，提供开火/换弹按钮：空仓时本地禁用开火，绕过 UI 的请求由服务端以 `DEVICE_BUSY` 拒绝。
+枪械类别 `gun` 对应 `UPayloadGunDevice` 和 `GunPanel`。类别公共行为包含无参动作 `fire`/`fire_stop`/`reload`、只读属性 `ammo`（0..弹容，AK-47 为 30）与可写属性 `fire_mode`（`single` 单发 / `burst` 连发 / `hold` 全自动（按住连射），默认 `single`，白名单外取值或类型错误返回 `INVALID_PARAMETER`）。型号差异（弹容、射速 `SecondsPerRound`、点射弹数 `BurstRounds`）在子类覆盖 `GunProfile` 写死，型号 `ak47` 由 `CreateAk47` 创建 `UPayloadAk47Device` 并全部继承，地面站优先匹配 `Ak47Panel`。
+
+`fire` 的行为随模式变化：单发同步打一发；burst 按射速打 `BurstRounds` 发后自停；hold 持续连射直到 `fire_stop` 或空仓。连射中重复 `fire` 返回 `DEVICE_BUSY`；`fire_stop` 幂等，未射击时调用无害。连射中换弹或切换模式先静默停射再执行；分离视为松开扳机，同样停射。地面站按类别订阅 `ammo` 遥测并显示弹药，模式按钮点击循环切换、以属性回读为准，开火按钮单发/burst 点击触发、hold 按下触发并在松开时发 `fire_stop`；空仓时本地禁用开火，绕过 UI 的请求由服务端以 `DEVICE_BUSY` 拒绝。未声明 `fire_mode` 的旧服务端隐藏模式按钮。
 
 通用灯具只提供开关和亮度，分别由 `SwitchAccess` 和 `Intensity.Access` 控制。默认 `Writable` 可写，`ReadOnly` 只读，`Unsupported` 不注册并使用固定值。类别 `light` 自动订阅并使用 `LightPanel`。手电筒型号 `flashlight` 使用 `FlashlightPanel`，额外提供光锥角和色温。
 

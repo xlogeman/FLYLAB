@@ -17,6 +17,8 @@ except ImportError:
 
 VEHICLE = 'PX4'          # 与 vehicle_control 同一目标机
 POLL_INTERVAL = 1.0      # 轮询周期 (s)
+FAST_POLL_INTERVAL = 0.1  # 连射/动作收尾后的快速轮询周期 (s)
+BOOST_SECONDS = 1.5      # 动作收尾后快速轮询的持续时间 (s)
 RPC_TIMEOUT = 2.0        # 客户端短超时, 断连快速失败
 
 
@@ -36,6 +38,7 @@ class PayloadService(QObject):
         self._revisions = {}
         self._read_errors = set()
         self._capabilities = {}
+        self._boost_until = 0.0   # 动作收尾后的快速轮询截止时刻 (monotonic)
 
     def start(self):
         threading.Thread(target=self._run, daemon=True).start()
@@ -60,6 +63,16 @@ class PayloadService(QObject):
             self._writes.setdefault(instance, {}).update(changes)
             self._revisions[instance] = revision
             self._wake.set()
+
+    @staticmethod
+    def _needs_fast_poll(slots):
+        # 枪械连射期间设备工作状态为 active (旧服务端无 state 字段则退回
+        # 动作收尾加速)，用短周期轮询让弹药遥测接近实时；灯具等其他设备
+        # 的 active 不触发，避免常态加速。
+        if not slots:
+            return False
+        return any(s.get('mounted') and s.get('type') == 'gun'
+                   and s.get('state') == 'active' for s in slots)
 
     def _snapshot(self, client):
         # 单一线程串行写入和回读。先核对实例，已换装的请求直接丢弃。
@@ -122,8 +135,12 @@ class PayloadService(QObject):
                     if not online:
                         self.log.info(f'外设面板: 已连接 AirSim {self.host}:{self.port}')
                         online = True
-                    # 剩余间隔用 Event.wait 睡眠, stop() 可即刻唤醒退出
-                    self._wake.wait(max(0, POLL_INTERVAL - (time.monotonic() - start)))
+                    # 连射中或动作收尾后用短周期刷新遥测，其余按正常周期；
+                    # Event.wait 保证 stop() 可即刻唤醒退出
+                    fast = (time.monotonic() < self._boost_until
+                            or self._needs_fast_poll(slots))
+                    interval = FAST_POLL_INTERVAL if fast else POLL_INTERVAL
+                    self._wake.wait(max(0, interval - (time.monotonic() - start)))
             except Exception as exc:
                 self._capabilities.clear()
                 with self._lock:
@@ -156,6 +173,10 @@ class PayloadService(QObject):
         except Exception as exc:
             self.log.error(f'外设 {instance}: 动作 {action} 请求失败: {exc}')
         finally:
+            # 动作收尾后短暂加速轮询并提前唤醒，让弹药等遥测尽快反映
+            # 本次动作 (单发/连发结束后立即回读，不等下一秒)。
+            self._boost_until = time.monotonic() + BOOST_SECONDS
+            self._wake.set()
             self.action_finished.emit(instance, action)
             if client is not None:
                 client.client.close()

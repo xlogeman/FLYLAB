@@ -1,7 +1,7 @@
 """枪械面板与动作链路，使用内存中的模拟 AirSim。"""
 import os
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, patch, call
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt5.QtWidgets import QApplication
@@ -14,7 +14,8 @@ from flylab_gcs.payload.service import PayloadService
 
 def capabilities(vehicle, instance):
     return dict(actions={}, properties=dict(
-        ammo=dict(type='int32', default=30, min=0, max=30, writable=False)))
+        ammo=dict(type='int32', default=30, min=0, max=30, writable=False),
+        fire_mode=dict(type='string', default='single', writable=True)))
 
 
 class GunTests(unittest.TestCase):
@@ -29,12 +30,15 @@ class GunTests(unittest.TestCase):
         self.client = Mock()
         self.client.simGetPayloadCapabilities.side_effect = capabilities
         self.ammo = {'left': 30, 'right': 30}
+        self.modes = {'left': 'single', 'right': 'single'}
         self.calls = []
         self.client.simGetPayloadSlots.side_effect = lambda vehicle: [
             dict(name='socket_' + key, instance_id=key, mounted=True,
                  device_id='ak47', type='gun', display_name='AK-47') for key in self.ammo]
-        self.client.simGetPayloadProperties.side_effect = lambda v, k: {'ammo': self.ammo[k]}
+        self.client.simGetPayloadProperties.side_effect = lambda v, k: {
+            'ammo': self.ammo[k], 'fire_mode': self.modes[k]}
         self.client.simExecutePayloadAction.side_effect = self._act
+        self.client.simSetPayloadProperties.side_effect = self._set_props
         # _execute/_snapshot 经 service._connect() 建客户端，注入模拟实现。
         patcher = patch.object(service_module.airsim, 'MultirotorClient',
                                return_value=self.client)
@@ -55,6 +59,15 @@ class GunTests(unittest.TestCase):
             self.ammo[instance] -= 1
         elif action == 'reload':
             self.ammo[instance] = 30
+        return {}
+
+    def _set_props(self, vehicle, instance, props):
+        # 模拟服务端白名单校验：非法模式拒绝并保留原值。
+        if 'fire_mode' in props:
+            if props['fire_mode'] not in ('single', 'burst', 'hold'):
+                raise service_module.airsim.PayloadError(
+                    dict(error_code='INVALID_PARAMETER', message='mode'))
+            self.modes[instance] = props['fire_mode']
         return {}
 
     def refresh(self):
@@ -87,11 +100,11 @@ class GunTests(unittest.TestCase):
     def test_pending_buttons(self):
         d = self.device
         self.service.execute_action = Mock()
-        d.fire.click()
+        d.fire.pressed.emit()                            # 开火按钮即扳机：按下触发
         self.service.execute_action.assert_called_once_with('left', 'fire', {})
         self.assertFalse(d.fire.isEnabled())      # 在途禁用
         self.assertTrue(d.reload_button.isEnabled())
-        d.fire.click()                            # 在途重复点击被拦截
+        d.fire.pressed.emit()                            # 在途重复点击被拦截
         self.service.execute_action.assert_called_once()
         self.service.action_finished.emit('left', 'fire')
         self.assertTrue(d.fire.isEnabled())
@@ -149,3 +162,73 @@ class GunTests(unittest.TestCase):
         self.assertEqual(d.ammo_label.text(), '弹药 --')
         self.assertTrue(d.fire.isEnabled())
         self.assertTrue(d.reload_button.isEnabled())
+
+    def test_single_mode_trigger(self):
+        # 单发：按下即触发，松开不发 fire_stop。
+        d = self.device
+        self.service.execute_action = Mock()
+        d.fire.pressed.emit()
+        self.service.execute_action.assert_called_once_with('left', 'fire', {})
+        d.fire.released.emit()
+        self.service.execute_action.assert_called_once()
+
+    def test_fire_mode_cycle_and_sync(self):
+        # 模式按钮循环提交下一档，文案以服务端回读为准。
+        d = self.device
+        self.assertTrue(d.mode_button.isVisibleTo(d))
+        self.assertEqual(d.mode_button.text(), '单发')
+        d.mode_button.click()                     # single -> burst
+        self.assertEqual(self.service._writes['left'], {'fire_mode': 'burst'})
+        self.refresh()                            # _snapshot 执行写入并回读
+        self.assertEqual(d.mode_button.text(), '连发')
+        d.mode_button.click()                     # burst -> hold
+        self.refresh()
+        self.assertEqual(d.mode_button.text(), '全自动')
+        d.mode_button.click()                     # hold -> single（循环）
+        self.refresh()
+        self.assertEqual(d.mode_button.text(), '单发')
+
+    def test_fire_mode_reject_falls_back(self):
+        # 服务端拒绝写入时文案回落到回读值，不做本地乐观更新。
+        d = self.device
+        self.modes['left'] = 'burst'
+        self.refresh()
+        self.assertEqual(d.mode_button.text(), '连发')
+
+        def reject(vehicle, instance, props):
+            raise service_module.airsim.PayloadError(
+                dict(error_code='INVALID_PARAMETER', message='mode'))
+        self.client.simSetPayloadProperties.side_effect = reject
+        d.mode_button.click()                     # burst -> hold 提交被拒
+        self.refresh()
+        self.assertEqual(d.mode_button.text(), '连发')
+
+    def test_hold_mode_trigger(self):
+        # 全自动：按下 fire 开始连射，松开补发 fire_stop。
+        d = self.device
+        self.modes['left'] = 'hold'
+        self.refresh()
+        self.service.execute_action = Mock()
+        d.fire.pressed.emit()
+        d.fire.released.emit()
+        self.assertEqual(self.service.execute_action.call_args_list,
+                         [call('left', 'fire', {}), call('left', 'fire_stop', {})])
+
+    def test_gun_without_fire_mode(self):
+        # 旧服务端未声明 fire_mode：隐藏模式按钮，开火退化为单发扳机。
+        def caps(vehicle, instance):
+            c = capabilities(vehicle, instance)
+            if instance == 'left':
+                del c['properties']['fire_mode']
+            return c
+        self.client.simGetPayloadCapabilities.side_effect = caps
+        self.client.simGetPayloadProperties.side_effect = lambda v, k: {'ammo': self.ammo[k]}
+        self.service._capabilities.clear()
+        self.refresh()
+        d = self.device
+        self.assertFalse(d.mode_button.isVisibleTo(d))
+        self.service.execute_action = Mock()
+        d.fire.pressed.emit()
+        self.service.execute_action.assert_called_once_with('left', 'fire', {})
+        d.fire.released.emit()
+        self.service.execute_action.assert_called_once()
