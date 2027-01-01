@@ -129,7 +129,7 @@ protected:
 
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
-    takeover_->notify_frame();   // 反控图像断流看门狗喂狗
+    control_.notify_frame();   // 反控图像断流看门狗喂狗
     const auto st = track_frame(bgr, {}, [&]() {return click_candidates(bgr);});
     last_score_ = st.sim;
     if (st.has) {classify_target(bgr, st.box);}

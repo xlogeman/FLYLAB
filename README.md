@@ -114,7 +114,10 @@ flylab_vision/
 ├── include/marker/                # ArUco 检测 + IPPE_SQUARE 位姿
 ├── include/detect/               # 检测接口与 COCO 类别表
 ├── include/segment/              # 分割接口与掩膜命中判断
-├── include/track/                # 追踪接口、目标选择、档位、面板状态与节点基类
+├── include/track/                # 追踪会话、目标选择、档位与节点基类
+│   ├── track_request.hpp         # 框选请求的校验与跨线程交接
+│   ├── track_panel.hpp           # 面板 JSON、缺失值和限频
+│   └── track_control_bridge.hpp  # 云台和飞行控制适配
 ├── src/common/                   # 图像转换、检测与分割共用的 YOLO 推理会话
 ├── src/marker/                    # aruco_node（检测展示）+ marker_landing_node（降落状态机）
 ├── src/<task>/                   # detect、segment、track 等任务的算法实现与展示节点

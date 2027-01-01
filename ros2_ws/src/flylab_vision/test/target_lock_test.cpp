@@ -2,6 +2,62 @@
 #include "detect/yolo_detector.hpp"
 #include "segment/mask_hit.hpp"
 #include "common/yolo_panel.hpp"
+#include "track/track_panel.hpp"
+#include "track/track_request.hpp"
+
+void request_test()
+{
+  using namespace flylab_vision;
+  TrackRequest requests;
+  requests.submit(R"({"roi":[1,2,3,4]})", 1);
+  requests.submit(R"({"roi": [5.5,6,7,8]})", 2);
+  for (const auto * bad : {R"({"roi":[0,0,1,2]})", R"({"roi":[0,0,3,4,5]})",
+    R"({"roi":[0,0,3]})", R"({"roi":[nan,0,3,4]})"})
+  {
+    if (requests.submit(bad, 2)) {throw std::runtime_error("invalid ROI accepted");}
+  }
+  const auto latest = requests.consume();
+  if (!latest.begin || latest.roi != cv::Rect2f(5.5f, 6, 7, 8)) {
+    throw std::runtime_error("latest valid ROI lost");
+  }
+  requests.begin();
+  const auto retry = requests.consume();
+  if (!retry.begin || retry.roi) {throw std::runtime_error("begin replayed ROI");}
+  requests.submit(R"({"roi":[1,2,3,4]})", 1);
+  requests.submit(R"({"reset":true})", 1);
+  const auto clear = requests.consume();
+  const auto empty = requests.consume();
+  if (clear.begin || !clear.roi || !clear.roi->empty() || empty.begin || empty.roi) {
+    throw std::runtime_error("reset must supersede ROI exactly once");
+  }
+}
+
+void track_panel_test()
+{
+  using namespace flylab_vision;
+  using namespace std::chrono_literals;
+  TrackPanel panel;
+  const auto t = TrackPanel::Clock::time_point{} + 1s;
+  if (!panel.due(false, t) || panel.due(false, t + 32ms) || !panel.due(true, t + 32ms) ||
+    panel.due(false, t + 33ms) || !panel.due(false, t + 65ms))
+  {
+    throw std::runtime_error("track panel throttle");
+  }
+  const auto fields = [](std::ostringstream & os) {os << R"("count":2)";};
+  const auto lost = TrackPanel::json("track", {true, "LOST"}, 10, 20, {}, fields);
+  if (lost != R"({"src":"track","sel":1,"track_state":"LOST","state":"LOST","count":2,)"
+    R"("w":10,"h":20,"follow":0,"pitch":null,"dist":null,"dist_h":null,"tlat":null,"tlon":null})")
+  {
+    throw std::runtime_error("track panel missing measurements: " + lost);
+  }
+  const auto active = TrackPanel::json("track", {true, "TRACK"}, 10, 20,
+    {true, 1.5, 10, 8, 20.123456, -30.25}, fields);
+  if (active.find(R"("follow":1,"pitch":1.5,"dist":10.0,"dist_h":8.0,)"
+    R"("tlat":20.123456,"tlon":-30.250000})") == std::string::npos)
+  {
+    throw std::runtime_error("track panel precision: " + active);
+  }
+}
 
 void panel_test()
 {
@@ -39,6 +95,8 @@ void panel_test()
 int main()
 {
   panel_test();
+  request_test();
+  track_panel_test();
   using namespace flylab_vision;
   std::vector<YoloDetection> boxes(2);
   boxes[0].box = {0, 0, 40, 40};

@@ -15,6 +15,14 @@ ctest --test-dir build/flylab_vision --output-on-failure
 ROS 测试串行运行，限定本机并使用 ROS 域 103。运行时请确保这个域没有其他飞行或视觉节点。
 只跑节点测试可加 `-R '^(selection_|missing_reid_|light_start)'`。
 
+## 框选与追踪面板
+
+`target_lock` 中的 `request_test` 检查 `TrackRequest` 如何处理连续框选、无效输入、
+单独开始请求和清除请求。框选话题的 `reset` 清除待用框，画面点选话题的 `reset`
+才会取消当前锁定。`track_panel_test` 使用指定时刻检查 `TrackPanel` 的 33 ms
+限频和强制刷新，并校验状态兼容字段、测量缺失时的空值及显示精度。
+这些测试不发送飞行控制命令。
+
 ## 重构前的行为基线
 
 `selection_ros.py` 在临时目录生成输出固定目标的 ONNX 模型，逐帧驱动真实节点。

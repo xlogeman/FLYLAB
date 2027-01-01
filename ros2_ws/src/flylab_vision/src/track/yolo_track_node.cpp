@@ -141,7 +141,7 @@ protected:
 
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
-    takeover_->notify_frame();   // 反控图像断流看门狗喂狗
+    control_.notify_frame();   // 反控图像断流看门狗喂狗
     frame_metrics_.begin();
     frame_detections_ = detector_->detect(bgr);
     frame_metrics_.detected();
