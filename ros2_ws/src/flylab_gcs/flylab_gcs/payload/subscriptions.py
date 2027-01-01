@@ -2,7 +2,7 @@
 
 # 型号可显式设为 False，覆盖所属类别的订阅。未知设备只读槽位状态。
 DEVICE_PROPERTIES = {'flashlight': True}
-TYPE_PROPERTIES = {'light': True}
+TYPE_PROPERTIES = {'light': True, 'gun': True}   # gun: 弹药遥测 + 面板门控
 
 
 def resolve_entry(slot, by_device, by_type, default):

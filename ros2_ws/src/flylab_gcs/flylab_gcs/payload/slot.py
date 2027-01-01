@@ -82,12 +82,14 @@ class _SlotHeader(QHBoxLayout):
 class PayloadSlotWidget(QWidget):
     properties_requested = pyqtSignal(str, dict)
     detach_requested = pyqtSignal(str)
+    action_requested = pyqtSignal(str, str, dict)  # (instance, action, params)
 
     def __init__(self, name, parent):
         super().__init__(parent)
         self.name = name
         self.device = None
         self._identity = None
+        self._instance = None
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         side = _SLOT_NAME_ZH.get(name, name)
@@ -127,6 +129,12 @@ class PayloadSlotWidget(QWidget):
         self.footer.setDirection(QBoxLayout.LeftToRight)
         self.device = None
         self._identity = None
+        self._instance = None
+
+    def on_action_finished(self, instance, action):
+        # 动作收尾按实例广播，槽位已换装则不再转发给新设备。
+        if self._instance == instance and self.device is not None:
+            self.device.on_action_finished(action)
 
     def _sync_device(self, slot, min_revision):
         # 旧设备可能没有实例 ID，此时用资产名辅助识别。
@@ -136,9 +144,12 @@ class PayloadSlotWidget(QWidget):
             self.clear_device()
             self.device = resolve_panel(slot)(self)
             instance = slot.get('instance_id')
+            self._instance = instance
             if instance:
                 self.device.properties_requested.connect(
                     lambda changes: self.properties_requested.emit(instance, changes))
+                self.device.action_requested.connect(
+                    lambda action, params: self.action_requested.emit(instance, action, params))
             self._identity = identity
             if self.device.actions_on_right:
                 self.body.setDirection(QBoxLayout.LeftToRight)

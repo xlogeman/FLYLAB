@@ -74,6 +74,7 @@ usbipd attach --busid 1-8 --wsl ubuntu-22.04
 | `camera_widget.py` | 源菜单 + 播放控制条 + 云台方向键 |
 | `video_label.py` | 等比显示 / 深度伪彩 / 拖拽框选 / 标注叠加 |
 | `overlay.py` | 标注 schema 与分组解析 |
+| `payload/` | 外设面板：挂架/挂载/分离 + 属性订阅（灯具/枪械）+ 一次性动作（开火/换弹等），RPC 走独立服务线程 |
 
 **工具栏**（下拉交互：点选项生效、再点取消）：
 - **视频源**：UE 相机 / 本机摄像头 / 视频文件，展开菜单时重扫（热插拔可见）
@@ -198,7 +199,7 @@ wsl -d ubuntu-22.04
 
 ## BeimingSim 外设 SDK v1
 
-新增设备请参阅[外设接入规范](docs/PayloadIntegration.md)，其中包含两端注册步骤、手电筒示例和验收清单。
+新增设备请参阅[外设接入规范](docs/PayloadIntegration.md)，其中包含两端注册步骤、手电筒/枪械示例和验收清单。地面站外设面板已接入：挂载/分离管理、按类别订阅属性（灯具、枪械弹药遥测）与一次性动作按钮（开火/换弹，在途禁用、服务端 `DEVICE_BUSY` 兜底），动作/属性通道经 `PayloadService` 串行执行。
 
 使用本仓库的 `Cosys-AirSim/PythonClient/cosysairsim`。
 - 挂架管理接口负责查询、挂载和分离。调用 `simGetPayloadSlots(vehicle_name)` 直接取得挂架列表。旧服务端或未初始化的挂架可能缺少实例 ID，SDK 会补为空字符串，此时跳过设备控制。

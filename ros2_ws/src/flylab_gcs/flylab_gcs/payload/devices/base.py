@@ -7,6 +7,8 @@ class DevicePanel(QWidget):
     """子类向 content 添加控件，向 actions 添加按钮。分离由槽位负责。"""
 
     properties_requested = pyqtSignal(dict)
+    # 一次性动作请求 (动作名, 参数)。实例绑定由槽位完成，面板内不碰 RPC。
+    action_requested = pyqtSignal(str, dict)
     actions_on_right = False
 
     def __init__(self, parent):
@@ -23,6 +25,9 @@ class DevicePanel(QWidget):
 
     def update_properties(self, properties, capabilities):
         """同步实际值和本次挂载的能力声明，查询失败时对应参数为 None。"""
+
+    def on_action_finished(self, action):
+        """动作 RPC 收尾 (无论成败)，子类在此释放在途状态。"""
 
     def set_online(self, online):
         self.setEnabled(online)

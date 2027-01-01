@@ -19,9 +19,11 @@ from flylab_gcs.payload.subscriptions import needs_properties
 class Service(QObject):
     status = pyqtSignal(object)
     finished = pyqtSignal(str)
+    action_finished = pyqtSignal(str, str)
 
     def start(self):
         self.requests = []
+        self.actions = []
         self.stopped = False
 
     def stop(self):
@@ -29,6 +31,9 @@ class Service(QObject):
 
     def detach(self, name):
         self.requests.append(name)
+
+    def execute_action(self, instance, action, params=None):
+        self.actions.append((instance, action, params))
 
 
 class SamplePanel(DevicePanel):
@@ -63,7 +68,8 @@ class GunRegistryTests(unittest.TestCase):
         slot = mounted(type='gun', device_id='ak47')
         self.assertIs(resolve_panel(slot), Ak47Panel)
         self.assertTrue(issubclass(Ak47Panel, GunPanel))
-        self.assertFalse(needs_properties(slot))
+        # gun 类别订阅弹药遥测，供面板做空仓门控。
+        self.assertTrue(needs_properties(slot))
         self.assertIs(resolve_panel(dict(slot, device_id='other')), GunPanel)
 
 
@@ -73,8 +79,8 @@ class PayloadTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        for registry, entries in [(DEVICE_PANELS, {'model': ModelPanel}),
-                                  (TYPE_PANELS, {'sample': SamplePanel})]:
+        for registry, entries in [(DEVICE_PANELS, {'model': ModelPanel, 'ak47': GunPanel}),
+                                  (TYPE_PANELS, {'sample': SamplePanel, 'gun': GunPanel})]:
             ctx = patch.dict(registry, entries, clear=True)
             ctx.start()
             self.addCleanup(ctx.stop)
@@ -161,6 +167,33 @@ class PayloadTests(unittest.TestCase):
         self.service.finished.emit(LEFT)
         self.send([mounted()])
         self.assertTrue(self.panel._slots[LEFT].detach_button.isEnabled())
+
+    def test_action_round_trip(self):
+        self.send([mounted(type='gun', device_id='ak47')])
+        d = self.left.device
+        self.assertIsInstance(d, GunPanel)
+        # 手动同步在线态与弹药，脱离假 service 的属性通道。
+        d.update_properties({'ammo': 30}, {'properties': {'ammo': {
+            'type': 'int32', 'default': 30, 'min': 0, 'max': 30, 'writable': False}}})
+        self.app.processEvents()
+        self.assertTrue(d.fire.isEnabled())
+        d.fire.click()
+        self.assertEqual(self.service.actions, [(LEFT, 'fire', {})])
+        self.assertFalse(d.fire.isEnabled())     # 在途禁用
+        d.fire.click()                            # 在途重复点击被拦截
+        self.assertEqual(len(self.service.actions), 1)
+        self.service.action_finished.emit(LEFT, 'fire')
+        self.assertTrue(d.fire.isEnabled())
+        self.assertTrue(d.reload_button.isEnabled())
+        # 换实例后旧实例的收尾不转发，新实例的收尾正常释放。
+        self.send([mounted(instance_id='new', type='gun', device_id='ak47')])
+        new = self.left.device
+        self.assertIsNot(new, d)
+        new._pending.add('reload')
+        self.service.action_finished.emit(LEFT, 'reload')
+        self.assertIn('reload', new._pending)
+        self.service.action_finished.emit('new', 'reload')
+        self.assertNotIn('reload', new._pending)
 
     def test_stop(self):
         self.send([mounted()])

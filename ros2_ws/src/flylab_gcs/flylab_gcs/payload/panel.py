@@ -25,6 +25,7 @@ class PayloadPanel(QGroupBox):
         self._service = service
         service.status.connect(self._on_status)
         service.finished.connect(self._on_finished)
+        service.action_finished.connect(self._on_action_finished)
         service.start()
 
     def stop(self):
@@ -56,6 +57,7 @@ class PayloadPanel(QGroupBox):
             if widget is None:
                 widget = PayloadSlotWidget(name, self)
                 widget.properties_requested.connect(self._write)
+                widget.action_requested.connect(self._on_action)
                 widget.detach_requested.connect(self._on_detach)
             self._slots[name] = widget
             self._lay.addWidget(widget, 1)
@@ -69,6 +71,11 @@ class PayloadPanel(QGroupBox):
             revision = self._revisions.get(instance, 0) + 1
             self._revisions[instance] = revision
             self._service.write_properties(instance, changes, revision)
+
+    def _on_action(self, instance, action, params):
+        # 在途按钮的禁用与释放由设备面板自理，这里只做停止后的拦截。
+        if not self._stopped:
+            self._service.execute_action(instance, action, params)
 
     @pyqtSlot(object)
     def _on_status(self, slots):
@@ -95,3 +102,9 @@ class PayloadPanel(QGroupBox):
     def _on_finished(self, name):
         # 请求结束不代表仍挂载，等下一帧在线快照再决定能否分离。
         self._pending.discard(name)
+
+    @pyqtSlot(str, str)
+    def _on_action_finished(self, instance, action):
+        if not self._stopped:
+            for widget in self._slots.values():
+                widget.on_action_finished(instance, action)

@@ -23,6 +23,7 @@ RPC_TIMEOUT = 2.0        # 客户端短超时, 断连快速失败
 class PayloadService(QObject):
     status = pyqtSignal(object)   # 槽位列表 (在线) / None (离线), panel 据此切换占位显示
     finished = pyqtSignal(str)    # 分离 RPC 收尾 (无论成败), panel 释放该槽位在途标记
+    action_finished = pyqtSignal(str, str)  # (instance, action) 动作 RPC 收尾, panel 释放在途按钮
 
     def __init__(self, log, host, port, parent):
         super().__init__(parent)
@@ -43,6 +44,11 @@ class PayloadService(QObject):
         # 已停止后不再受理分离 (轮询线程已退, 分离结果也无 GUI 可投递)
         if not self._stopped.is_set():
             threading.Thread(target=self._detach, args=(name,), daemon=True).start()
+
+    def execute_action(self, instance, action, params=None):
+        # 动作是一次性操作, 与分离同样走一次性线程, 完成后发 action_finished
+        if not self._stopped.is_set():
+            threading.Thread(target=self._execute, args=(instance, action, params), daemon=True).start()
 
     def stop(self):
         # 置位 Event 即通知轮询线程退出 (含等待中), 线程自身收尾关闭连接
@@ -136,6 +142,23 @@ class PayloadService(QObject):
 
     def _connect(self):
         return airsim.MultirotorClient(ip=self.host, port=self.port, timeout_value=RPC_TIMEOUT)
+
+    def _execute(self, instance, action, params):
+        # 一次性线程: 业务拒绝 (空仓开火等) 经 PayloadError 按错误码记日志,
+        # 传输异常单独报错; 无论成败都发 action_finished 让面板释放在途按钮
+        client = None
+        try:
+            client = self._connect()
+            client.simExecutePayloadAction(VEHICLE, instance, action, params or {})
+            self.log.info(f'外设 {instance}: 动作 {action} 已执行')
+        except airsim.PayloadError as exc:
+            self.log.warning(f'外设 {instance}: 动作 {action} 被拒绝 ({exc.error_code})')
+        except Exception as exc:
+            self.log.error(f'外设 {instance}: 动作 {action} 请求失败: {exc}')
+        finally:
+            self.action_finished.emit(instance, action)
+            if client is not None:
+                client.client.close()
 
     def _detach(self, name):
         # 一次性线程: 按 simDetachPayload 返回值区分已分离/未分离 (原实现
