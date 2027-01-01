@@ -147,6 +147,7 @@ public:
             }
             cam_infos_.push_back(info);
             cam_info_valid_.push_back(valid);
+            empty_warned_.push_back(false);
             if (valid) {
                 publish_camera_tf(name, info);
             }
@@ -260,12 +261,19 @@ private:
                 // (订阅端 depth_image_proc 等要求同帧配对), 零尺寸元数据单独
                 // 发出去还会让 GCS 传感心跳误判"相机在线"
                 if (resp.image_data_float.empty() && resp.image_data_uint8.empty()) {
-                    RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 2000,
-                                         "相机 %s 返回空图像 (相机已移除或深度类"
-                                         " pixels_as_float 未开启?), camera_info 同步跳过",
-                                         camera_names_[i].c_str());
+                    // 只在首次告警: 4+ 个相机 × 2s 节流也会刷满 GCS 日志,
+                    // 空响应是持续性状态 (settings 移除/深度未开启), 打一次够定位
+                    if (!empty_warned_[i]) {
+                        empty_warned_[i] = true;
+                        RCLCPP_WARN(this->get_logger(),
+                                    "相机 %s 返回空图像 (相机已移除或深度类"
+                                    " pixels_as_float 未开启?), camera_info 同步跳过"
+                                    " (后续不再重复打印)",
+                                    camera_names_[i].c_str());
+                    }
                     continue;
                 }
+                empty_warned_[i] = false;   // 恢复出图后重新允许下次告警
 
                 // camera_info 与图像同戳同帧发布 (订阅端 depth_image_proc
                 // 等要求两者成对; FOV 元数据未就绪时跳过, 下轮补齐)
@@ -304,6 +312,7 @@ private:
     std::vector<rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr> info_pubs_;
     std::vector<msr::airlib::CameraInfo> cam_infos_;    // 各相机安装位姿+FOV (RPC 查询)
     std::vector<bool> cam_info_valid_;
+    std::vector<bool> empty_warned_;    // 空图像告警每相机只打一次 (恢复出图复位)
     std::unique_ptr<tf2_ros::StaticTransformBroadcaster> tf_pub_;
     rclcpp::TimerBase::SharedPtr fov_timer_;
     rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr sub_offset_;

@@ -9,13 +9,15 @@
 #   深度为 DepthPlanar (z 深度, 米): 节点针孔反投影 y=(u-cu)*d/fx 语义匹配
 # 权重约束: saved/epoch50.pth 训练于 6m/s 速度域 + 固定相机俯角, 机型/相机须匹配
 
-goal: [10.0, 0.0, 2.0]                             # 初始目标兜底 (仅首帧里程计前生效; 等待模式下种子点 = 机头前方 5m, 由首帧里程计覆盖)
+goal: [10.0, 0.0, 2.0]                             # 初始目标兜底 (仅等待首个掩膜期间应急, 正常由分割掩膜+深度反推覆盖)
 env: simulation                                    # 深度单位 ('simulation'=米 scale 1.0 / '435'=毫米 scale 0.001)
 pitch_angle_deg: 0                                 # 相机下俯角 (负为上仰), 与 settings.json 相机 Pitch 严格一致
 odom_topic: /airsim/odom                           # 真值里程计 (sensors.launch.py 常驻发布)
 depth_topic: /airsim/cam/uast_cam/depth_image      # DepthPlanar 32FC1 米 (sensors.launch.py uast 深度实例, remap 独立话题)
-rgb_topic: /airsim/cam/uast_cam/image_raw          # 彩色 bgr8 (目标反投影/可视化, 同相机与深度像素级对齐)
-target_topic: /airsim/target/odom                  # 目标里程计 (仅用于设置初始 goal; 暂无发布方, 初始目标走上面 goal)
+rgb_topic: /airsim/cam/uast_cam/image_raw          # 彩色 bgr8 (掩膜轮廓可视化, 同相机与深度像素级对齐)
+mask_topic: /flylab/seg_target_mask                # 目标实例掩膜 (flylab_vision yolo_segment_node 分割点选, mono8 原图分辨率;
+                                                   #   断流 >0.5s 或全零帧视为丢失 -> 悬停; 选定须与深度同相机源且分辨率一致)
+target_topic: /airsim/target/odom                  # 目标里程计 (可选 goal 覆盖源; 暂无发布方, 目标位置走掩膜反推)
 ctrl_topic: /planning/pos_cmd                      # flylab_flight tracker_mavros/tracker_uxrce 订阅
 plan_from_reference: false                         # 从里程计实测状态起规划 (非参考状态)
 verbose: false                                     # 打印分段耗时

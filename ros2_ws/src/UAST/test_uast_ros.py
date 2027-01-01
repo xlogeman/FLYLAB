@@ -1,5 +1,6 @@
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy
 from geometry_msgs.msg import TransformStamped
 from tf2_ros import TransformBroadcaster
 import std_msgs.msg
@@ -31,181 +32,6 @@ try:
 except ImportError:
     print("tensorrt not found.")
 
-# 添加生成球体点云的函数
-def generate_sphere_pointcloud(center, radius, num_points=1000):
-    """生成球体点云"""
-    points = []
-    for _ in range(num_points):
-        phi = np.random.uniform(0, 2 * np.pi)
-        theta = np.random.uniform(0, np.pi)
-        x = center[0] + radius * np.sin(theta) * np.cos(phi)
-        y = center[1] + radius * np.sin(theta) * np.sin(phi)
-        z = center[2] + radius * np.cos(theta)
-        points.append([x, y, z])
-    return np.array(points)
-
-# 添加生成四旋翼无人机点云的函数
-def generate_quadcopter_pointcloud(center, num_points=6000):
-    """生成四旋翼无人机点云模型"""
-    points = []
-    
-    # 无人机结构参数
-    body_size = 0.4  # 机身尺寸
-    arm_length = 0.7  # 机臂长度
-    propeller_radius = 0.2  # 螺旋桨半径
-    
-    # 1. 生成机身点云 (立方体)
-    body_points = int(num_points * 0.15)  # 15%点用于机身
-    for _ in range(body_points):
-        x = center[0] + np.random.uniform(-body_size/2, body_size/2)
-        y = center[1] + np.random.uniform(-body_size/2, body_size/2)
-        z = center[2] + np.random.uniform(-body_size/2, body_size/2)
-        points.append([x, y, z])
-    
-    # 2. 生成机臂点云 (四个方向的长方体)
-    arm_points = int(num_points * 0.3)  # 30%点用于机臂
-    arm_points_per_arm = arm_points // 4
-    
-    # 前、后、左、右四个机臂方向
-    arm_directions = [
-        (1, 0),  # 前 (x轴正方向)
-        (-1, 0), # 后 (x轴负方向)
-        (0, 1),  # 右 (y轴正方向)
-        (0, -1)  # 左 (y轴负方向)
-    ]
-    
-    for dx, dy in arm_directions:
-        for _ in range(arm_points_per_arm):
-            # 机臂上的点
-            arm_pos = np.random.uniform(0, arm_length)
-            x = center[0] + dx * (body_size/2 + arm_pos)
-            y = center[1] + dy * (body_size/2 + arm_pos)
-            z = center[2] + np.random.uniform(-0.05, 0.05)  # 机臂厚度
-            points.append([x, y, z])
-    
-    # 3. 生成螺旋桨点云 (四个螺旋桨)
-    prop_points = int(num_points * 0.55)  # 55%点用于螺旋桨
-    prop_points_per_prop = prop_points // 4
-    
-    for i, (dx, dy) in enumerate(arm_directions):
-        # 螺旋桨中心位置
-        prop_center_x = center[0] + dx * (body_size/2 + arm_length)
-        prop_center_y = center[1] + dy * (body_size/2 + arm_length)
-        prop_center_z = center[2]
-        
-        for _ in range(prop_points_per_prop):
-            # 生成螺旋桨圆盘上的点 (极坐标)
-            theta = np.random.uniform(0, 2 * np.pi)
-            r = np.random.uniform(0, propeller_radius)
-            x = prop_center_x + r * np.cos(theta)
-            y = prop_center_y + r * np.sin(theta)
-            z = prop_center_z + np.random.uniform(-0.02, 0.02)  # 螺旋桨厚度
-            points.append([x, y, z])
-    
-    return np.array(points)
-
-# 添加生成人物模型点云的函数
-def generate_human_pointcloud(center, num_points=3000):
-    """生成人物模型点云模型，center表示人物头顶的位置"""
-    points = []
-
-    temp_dis = 1
-    
-    # 人物结构参数 (假设平均身高1.7m)
-    height = 1.7
-    head_radius = 0.12  # 头部半径
-    torso_width = 0.4   # 躯干宽度
-    torso_depth = 0.2   # 躯干深度
-    arm_length = 0.4    # 手臂长度
-    arm_radius = 0.04   # 手臂粗细
-    leg_length = 0.8    # 腿部长度
-    leg_radius = 0.05    # 腿部粗细
-    
-    # 计算各部位中心位置 (相对于头顶center)
-    head_center = np.array([center[0], center[1], center[2] - head_radius + temp_dis])
-    torso_center = np.array([center[0], center[1], center[2] - 2*head_radius - height*0.2 + temp_dis])
-    
-    # 1. 生成头部点云 (球体)
-    head_points = int(num_points * 0.1)
-    for _ in range(head_points):
-        phi = np.random.uniform(0, 2 * np.pi)
-        theta = np.random.uniform(0, np.pi)
-        r = np.random.uniform(0, head_radius)
-        x = head_center[0] + r * np.sin(theta) * np.cos(phi)
-        y = head_center[1] + r * np.sin(theta) * np.sin(phi)
-        z = head_center[2] + r * np.cos(theta)
-        points.append([x, y, z])
-    
-    # 2. 生成躯干点云 (长方体)
-    torso_points = int(num_points * 0.3)
-    for _ in range(torso_points):
-        x = torso_center[0] + np.random.uniform(-torso_width/2, torso_width/2)
-        y = torso_center[1] + np.random.uniform(-torso_depth/2, torso_depth/2)
-        z = torso_center[2] + np.random.uniform(-height*0.3, height*0.1)
-        points.append([x, y, z])
-    
-    # 3. 生成手臂点云 (左右手臂)
-    arm_points = int(num_points * 0.15 * 2)  # 15%每只手臂
-    arm_points_per_arm = arm_points // 2
-    
-    # 左侧手臂
-    left_arm_center = np.array([torso_center[0] - torso_width/2 - arm_radius,
-                               torso_center[1],
-                               torso_center[2] + height*0.05])
-    for _ in range(arm_points_per_arm):
-        # 手臂圆柱体
-        theta = np.random.uniform(0, 2 * np.pi)
-        r = np.random.uniform(0, arm_radius)
-        arm_pos = np.random.uniform(0, arm_length)
-        x = left_arm_center[0] + r * np.cos(theta)
-        y = left_arm_center[1] + r * np.sin(theta)
-        z = left_arm_center[2] - arm_pos
-        points.append([x, y, z])
-    
-    # 右侧手臂
-    right_arm_center = np.array([torso_center[0] + torso_width/2 + arm_radius,
-                                torso_center[1],
-                                torso_center[2] - height*0.1])
-    for _ in range(arm_points_per_arm):
-        theta = np.random.uniform(0, 2 * np.pi)
-        r = np.random.uniform(0, arm_radius)
-        arm_pos = np.random.uniform(0, arm_length)
-        x = right_arm_center[0] + r * np.cos(theta)
-        y = right_arm_center[1] + r * np.sin(theta)
-        z = right_arm_center[2] - arm_pos
-        points.append([x, y, z])
-    
-    # 4. 生成腿部点云 (左右腿)
-    leg_points = int(num_points * 0.2 * 2)  # 20%每条腿
-    leg_points_per_leg = leg_points // 2
-    
-    # 左腿
-    left_leg_center = np.array([torso_center[0] - torso_width*0.2,
-                              torso_center[1]- torso_width*0.2,
-                              torso_center[2] - height*0.8])
-    for _ in range(leg_points_per_leg):
-        theta = np.random.uniform(0, 2 * np.pi)
-        r = np.random.uniform(0, leg_radius)
-        leg_pos = np.random.uniform(0, leg_length)
-        x = left_leg_center[0] + r * np.cos(theta)
-        y = left_leg_center[1] + r * np.sin(theta)
-        z = left_leg_center[2] + leg_pos
-        points.append([x, y, z])
-    
-    # 右腿
-    right_leg_center = np.array([torso_center[0] + torso_width*0.2,
-                               torso_center[1]+ torso_width*0.2,
-                               torso_center[2] - height*0.8])
-    for _ in range(leg_points_per_leg):
-        theta = np.random.uniform(0, 2 * np.pi)
-        r = np.random.uniform(0, leg_radius)
-        leg_pos = np.random.uniform(0, leg_length)
-        x = right_leg_center[0] + r * np.cos(theta)
-        y = right_leg_center[1] + r * np.sin(theta)
-        z = right_leg_center[2] + leg_pos
-        points.append([x, y, z])
-    
-    return np.array(points)
 
 class UASTNet(Node):
     def __init__(self, config, weight):
@@ -240,9 +66,8 @@ class UASTNet(Node):
         self.ctrl_time = None
         self.desire_init = False
         self.arrive = False
-        self.wait_mode = True   # 等待模式: 起飞后原地悬停 (不飞向 goal), 人形点云
-                                # 种子置于机头前方 5m (首帧里程计后设置), 目标穿过
-                                # 种子附近且深度为真实几何时才转入跟踪; 期间不进搜索
+        self.wait_mode = True   # 等待模式: 起飞后原地悬停, 直到地面站分割
+                                # 点选生效 (首个有效掩膜) 才转入跟踪
         self.desire_pos = None
         self.desire_vel = None
         self.desire_acc = None
@@ -262,27 +87,19 @@ class UASTNet(Node):
         self.time_interpolation = 0.0
         self.time_visualize = 0.0
         self.count = 0
-        self.pos = self.goal * 1.0   
-        self.noisy_goal = self.goal * 1.0 
+        self.pos = self.goal * 1.0
+        self.noisy_goal = self.goal * 1.0
 
-        # 添加目标球体参数
-        self.target_sphere_radius = 0.3  # 球体半径
-        self.target_sphere_points = None  # 球体点云
-        self.target_sphere_center = self.goal  # 球体中心初始化为目标位置
-        # 预生成球体相对坐标点（中心在原点），只生成一次
-        # self.target_sphere_relative_points = generate_sphere_pointcloud([0, 0, 0], self.target_sphere_radius)
-        self.target_sphere_relative_points = generate_human_pointcloud([0, 0, 0])
-        # self.target_sphere_relative_points = generate_quadcopter_pointcloud([0, 0, 0])
-        # 计算初始世界坐标点云（相对坐标 + 中心位置）
-        self.target_sphere_points = self.target_sphere_relative_points + self.target_sphere_center
-
-        # 添加RGB图像相关变量
-        self.rgb_image = None
-        self.sphere_uv = None  # 保存球体投影坐标 (u, v)
-        self.sphere_uv_lock = Lock()  # 线程安全锁
+        # 目标掩膜 (地面站 yolo_segment_node 分割点选输出, /flylab/seg_target_mask):
+        # 替代原人形种子注入 + RGB 认人 —— 掩膜即目标区域, 配合干净深度
+        # 反推目标世界坐标; 断流 > mask_timeout 或全零帧视为丢失
+        self.seg_mask = None            # 最新掩膜 (mono8, 原图分辨率)
+        self.seg_mask_time = 0.0        # 最新掩膜到达时间 (time.time)
+        self.last_mask_time = 0.0       # 最近一次"有效非零掩膜"时间 (丢失判定)
+        self.mask_timeout = 0.5         # 丢失判定窗口 (秒)
+        self.mask_lock = Lock()
         self.depth_share = None
         self.depth_mask = None
-        self.depth_clean = None
         self.depth_share_lock = Lock()
 
         if self.use_trt:
@@ -308,12 +125,18 @@ class UASTNet(Node):
         self.odom_sub = self.create_subscription(Odometry, self.config['odom_topic'], self.callback_odometry, 1)
         self.depth_sub = self.create_subscription(Image, self.config['depth_topic'], self.callback_depth, 1)
         self.rgb_sub = self.create_subscription(Image, self.config['rgb_topic'], self.callback_rgb, 1)
+        # 目标实例掩膜 (地面站分割点选, flylab_vision yolo_segment_node 发布)。
+        # QoS 必须 best_effort: 发布端是 KeepLast(1) best_effort 传感器流,
+        # 默认 reliable 会 RELIABILITY 不兼容被拒收 (两端互发警告且收不到帧)
+        self.mask_sub = self.create_subscription(
+            Image, self.config['mask_topic'], self.callback_target_mask,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
         # self.goal_sub = self.create_subscription(PoseStamped, "/move_base_simple/goal", self.callback_set_goal_point, 1)
         self.goal_sub = self.create_subscription(Odometry, self.config['target_topic'], self.callback_set_goal, 1)
         self.fov_pub = self.create_publisher(PointCloud2, "/sensor_fov", 1)
         # 添加目标点发布器
         self.goal_point_pub = self.create_publisher(PointStamped, "/uast/goal_point", 1)
-        
+
         # 初始化可视化的FoV
         self.init_fov_visual()
 
@@ -325,41 +148,11 @@ class UASTNet(Node):
         self.filtered_odom_first_pub = False
         self.position_threshold = 0.5  # 距离阈值，单位：米
 
-        # 初始化卡尔曼滤波器参数
-        # self.initialize_kalman_filter()
-        
-        # 记录上次看到目标的时间
-        self.last_seen_time = self.get_clock().now()
-        self.is_target_visible = False
-
-        # 2D地图参数，搜索时才需要
-        self.map_resolution = 0.5  # 地图分辨率，单位：米/格
-        self.map_size = 200  # 地图大小，单位：格，即200x200格的地图,100mx100m
-        self.map_origin = np.array([-self.map_size/2 * self.map_resolution, -self.map_size/2 * self.map_resolution])  # 地图原点（左下）
-        # 初始化2D voxel map，0表示未知，1表示障碍物
-        self.voxel_map = np.zeros((self.map_size, self.map_size), dtype=np.uint8)
-        # 用于可视化2D地图的publisher
-        self.map_pub = self.create_publisher(Image, "/uast/map_2d", 1)
-
-        # 添加搜索相关参数
-        self.search_mode = False  # 搜索模式标志
-        self.last_search_time = self.get_clock().now()
-        self.search_interval = 2.0  # 搜索目标更新间隔（秒）
-        self.search_radius = 25.0  # 搜索半径（米）
-        self.exploration_direction = 0  # 探索方向（角度）
-        self.exploration_step = 45  # 每步探索旋转角度（度）
-
-        self.search_count = 0
-        self.track_count = 0
-        self.dis_count = 0
-
-
         self.Rotation_wc = None
 
         # ros timer
         time.sleep(1.0)  # wait connection...
         self.timer_ctrl = self.create_timer(self.ctrl_dt, lambda: self.control_pub(None))
-        self.map_ctrl = self.create_timer(0.1, lambda: self.publish_2d_map(None))
         self.create_timer(0.1, lambda: self.pub_goal_point(None))
         print("UAST Net Node Ready!")
         try:
@@ -425,151 +218,6 @@ class UASTNet(Node):
         # ROS 发布器
         self.fov_visual_pub = self.create_publisher(MarkerArray, "/sensor_fov_visual", 1)
     
-    def initialize_kalman_filter(self):
-        """初始化卡尔曼滤波器参数，使用匀速运动模型"""
-        # 状态向量: [x, y, z, vx, vy, vz]^T
-        self.kalman_state = np.zeros(6)
-        # 初始化位置为目标初始位置
-        self.kalman_state[0:3] = self.goal
-        
-        # 状态协方差矩阵，反映我们对状态估计的不确定性
-        self.kalman_P = np.eye(6) * 0.1  # 初始不确定性
-        
-        # 状态转移矩阵，基于匀速运动模型
-        dt = self.ctrl_dt  # 控制周期
-        self.kalman_F = np.eye(6)
-        self.kalman_F[0, 3] = dt  # x = x + vx*dt
-        self.kalman_F[1, 4] = dt  # y = y + vy*dt
-        self.kalman_F[2, 5] = dt  # z = z + vz*dt
-        
-        # 过程噪声协方差矩阵，反映模型不确定性
-        process_noise = 0.01  # 过程噪声大小
-        self.kalman_Q = np.eye(6) * process_noise
-        self.kalman_Q[3:6, 3:6] *= 2  # 速度的过程噪声稍大
-        
-        # 观测矩阵，我们只观测位置，不直接观测速度
-        self.kalman_H = np.zeros((3, 6))
-        self.kalman_H[0, 0] = 1
-        self.kalman_H[1, 1] = 1
-        self.kalman_H[2, 2] = 1
-        
-        # 观测噪声协方差矩阵
-        measurement_noise = 0.05  # 观测噪声大小
-        self.kalman_R = np.eye(3) * measurement_noise
-        
-        # 时间戳，用于计算实际的时间间隔
-        self.last_kalman_time = self.get_clock().now()
-    
-    def kalman_predict(self, dt=None):
-        """卡尔曼滤波器预测步骤"""
-        # 使用实际的时间间隔，而不是固定的控制周期
-        if dt is None:
-            current_time = self.get_clock().now()
-            dt = (current_time - self.last_kalman_time).nanoseconds * 1e-9
-            self.last_kalman_time = current_time
-        
-        # 更新状态转移矩阵中的时间间隔
-        F = np.copy(self.kalman_F)
-        F[0, 3] = dt
-        F[1, 4] = dt
-        F[2, 5] = dt
-        
-        # 预测状态
-        self.kalman_state = F @ self.kalman_state
-        
-        # 预测协方差
-        self.kalman_P = F @ self.kalman_P @ F.T + self.kalman_Q
-        
-        # 更新noisy_goal为预测的位置
-        self.noisy_goal = self.kalman_state[0:3].copy()
-        print("self.noisy_goal:",self.noisy_goal)
-
-    def kalman_update(self, measurement):
-        """卡尔曼滤波器更新步骤"""
-        # 计算卡尔曼增益
-        S = self.kalman_H @ self.kalman_P @ self.kalman_H.T + self.kalman_R
-        K = self.kalman_P @ self.kalman_H.T @ np.linalg.inv(S)
-        
-        # 更新状态
-        residual = measurement - self.kalman_H @ self.kalman_state
-        self.kalman_state = self.kalman_state + K @ residual
-        
-        # 更新协方差
-        I = np.eye(6)
-        self.kalman_P = (I - K @ self.kalman_H) @ self.kalman_P
-        
-        # 更新noisy_goal为估计的位置
-        self.noisy_goal = self.kalman_state[0:3].copy()
-        
-        # 更新目标可见状态
-        self.is_target_visible = True
-    
-    # 边界探索算法
-    def search_for_target(self):
-        """基于边界探索的目标搜索算法"""
-        current_time = self.get_clock().now()
-        
-        # 定期更新搜索目标
-        # 检查是否到达当前搜索目标
-        drone_pos = np.array([self.odom.pose.pose.position.x, 
-                             self.odom.pose.pose.position.y, 
-                             self.odom.pose.pose.position.z])
-        
-        # 计算到当前目标点的距离
-        distance_to_goal = np.linalg.norm(drone_pos[:2] - self.noisy_goal[:2])
-        
-        # 如果距离小于阈值，认为已到达目标点，需要更新下一个目标
-        if distance_to_goal < 5.0:  # 3米的到达阈值
-            self.last_search_time = current_time
-            
-            # 查找未被探索的区域作为目标点
-            unexplored_points = np.argwhere(self.voxel_map == 0)
-            
-            if len(unexplored_points) > 0:
-                # 转换为世界坐标
-                drone_pos = np.array([self.odom.pose.pose.position.x, self.odom.pose.pose.position.y])
-                
-                # 计算每个未探索点到无人机当前位置的距离
-                unexplored_world = []
-                for point in unexplored_points:
-                    map_y, map_x = point
-                    world_x = self.map_origin[0] + map_x * self.map_resolution
-                    world_y = self.map_origin[1] + map_y * self.map_resolution
-                    unexplored_world.append((world_x, world_y))
-                
-                unexplored_world = np.array(unexplored_world)
-                distances = np.linalg.norm(unexplored_world - drone_pos, axis=1)
-                
-                # 筛选距离在搜索半径内的点
-                valid_indices = np.where(distances <= self.search_radius)[0]
-                
-                if len(valid_indices) > 0:
-                    # 按距离排序，优先选择较远的点进行探索
-                    sorted_indices = valid_indices[np.argsort(distances[valid_indices])[-min(10, len(valid_indices)):]]
-                    
-                    # 随机选择一个点作为目标
-                    selected_idx = np.random.choice(sorted_indices)
-                    target_x, target_y = unexplored_world[selected_idx]
-                    
-                    # 设置新的搜索目标
-                    self.noisy_goal = np.array([target_x, target_y, self.pos[2]])
-                    # print(f"设置新的搜索目标: ({target_x:.2f}, {target_y:.2f})")
-                    return
-            
-            # 如果没有合适的未探索区域，使用螺旋探索策略
-            self.exploration_direction = (self.exploration_direction + self.exploration_step) % 360
-            angle_rad = np.radians(self.exploration_direction)
-            
-            # 计算螺旋搜索点
-            search_x = self.pos[0] + self.search_radius * np.cos(angle_rad)
-            search_y = self.pos[1] + self.search_radius * np.sin(angle_rad)
-            
-            # 设置新的螺旋搜索目标
-            self.noisy_goal = np.array([search_x, search_y, self.pos[2]])
-            print(f"使用螺旋搜索: 方向={self.exploration_direction}度")
-
-
-
     def pub_fov_visual(self):
         if not self.odom_init:
             return
@@ -601,12 +249,6 @@ class UASTNet(Node):
     def callback_set_goal(self, data):
         # self.goal = np.asarray([data.pose.pose.position.x, data.pose.pose.position.y, 1])
         self.goal = np.asarray([data.pose.pose.position.x, data.pose.pose.position.y, data.pose.pose.position.z])
-        # 更新球体中心为新目标位置
-        self.target_sphere_center = self.goal
-        # 仅平移预生成的相对坐标点，避免重新生成球体
-        self.target_sphere_points = self.target_sphere_relative_points + self.target_sphere_center
-        
-        
         # 修改：降低触发到达状态的距离阈值，从4.5米改为2米
         if np.linalg.norm(self.pos - self.noisy_goal) > 4.0:
             self.arrive = False
@@ -631,19 +273,6 @@ class UASTNet(Node):
             ypr = R.from_quat([self.odom.pose.pose.orientation.x, self.odom.pose.pose.orientation.y,
                                self.odom.pose.pose.orientation.z, self.odom.pose.pose.orientation.w]).as_euler('ZYX', degrees=False)
             self.last_yaw = ypr[0]
-            # 等待模式: 人形种子点置于机头前方 5m、高于机体 1m (脚部/躯干射线
-            # 在裸地上的回波距离与预期人形差 >0.6m, 不触发误锁定), 覆盖人走过
-            # 的通道; 覆盖配置 goal (yaml 的 goal 仅在首帧里程计前兜底)
-            if self.wait_mode:
-                Rwb = R.from_quat([self.odom.pose.pose.orientation.x, self.odom.pose.pose.orientation.y,
-                                   self.odom.pose.pose.orientation.z, self.odom.pose.pose.orientation.w]).as_matrix()
-                seed = np.array([self.odom.pose.pose.position.x, self.odom.pose.pose.position.y,
-                                 self.odom.pose.pose.position.z]) + Rwb @ np.array([5.0, 0.0, 0.0])
-                seed[2] += 1.0
-                self.goal = seed
-                self.noisy_goal = seed
-                self.target_sphere_center = seed
-                self.target_sphere_points = self.target_sphere_relative_points + seed
         self.odom_init = True
 
         self.pos = np.array((self.odom.pose.pose.position.x, self.odom.pose.pose.position.y, self.odom.pose.pose.position.z))
@@ -743,31 +372,6 @@ class UASTNet(Node):
         # 5. 发布点云
         self.fov_pub.publish(point_cloud_msg)
 
-        if self.search_mode:    # search 模式下才对地图进行更新
-            # 4. 转换到世界坐标系
-            drone_position = np.array([self.odom.pose.pose.position.x,
-                                        self.odom.pose.pose.position.y,
-                                        self.odom.pose.pose.position.z])
-            points_world = np.dot(self.Rotation_wc, points_camera.T).T + drone_position   # 世界坐标系中的目标位置
-            # # 过滤高度在0.2-0.5米之间的点
-            # height_mask = np.logical_and(points_world[:, 2] >= 1, points_world[:, 2] <= 1.5)
-            # points_world = points_world[height_mask]
-
-            # 6. 更新2D voxel map
-            if len(points_world) > 0:
-                # 将世界坐标转换为地图坐标
-                map_x = ((points_world[:, 0] - self.map_origin[0]) / self.map_resolution).astype(int)
-                map_y = ((points_world[:, 1] - self.map_origin[1]) / self.map_resolution).astype(int)
-                
-                # 过滤地图范围内的点
-                valid_map_coords = np.logical_and.reduce((map_x >= 0, map_x < self.map_size, 
-                                                        map_y >= 0, map_y < self.map_size))
-                map_x = map_x[valid_map_coords]
-                map_y = map_y[valid_map_coords]
-                
-                # 更新地图（将对应格子标记为已经探索过）
-                self.voxel_map[map_y, map_x] = 1  # 标记为障碍物
-
     # 添加发布2D地图的方法
     @staticmethod
     def _cv2_to_imgmsg(img, encoding, stamp, frame_id):
@@ -787,17 +391,74 @@ class UASTNet(Node):
         msg.data = img.tobytes()
         return msg
 
-    def publish_2d_map(self, _timer):
-        """将2D voxel map转换为图像并发布"""
-        # 将地图转换为图像（0=黑色，1=白色）
-        map_image = np.uint8(self.voxel_map * 255)  # 0=未知(黑色), 255=障碍物(白色)
+    def callback_target_mask(self, data):
+        """地面站分割目标掩膜 (yolo_segment_node /flylab/seg_target_mask):
+        mono8 原图分辨率, 255=目标。丢失帧为全零, 未选定时不发布 (断流) ——
+        两者都按丢失处理 (见 target_locked)。"""
+        try:
+            mask = self.bridge.imgmsg_to_cv2(data, "mono8")
+        except Exception:
+            return
+        with self.mask_lock:
+            self.seg_mask = mask
+            self.seg_mask_time = time.time()
 
-        # 创建ROS图像消息
-        map_msg = self._cv2_to_imgmsg(map_image, "mono8",
-                                      self.get_clock().now().to_msg(), "world")
+    def target_locked(self):
+        """目标是否处于有效锁定: 掩膜流在线 (断流 < mask_timeout, 覆盖
+        "未选定不发" 与 "节点崩溃停发"), 且用于跟踪的最新掩膜有效非零
+        (节点丢失时发全零帧)。"""
+        if self.wait_mode or self.last_mask_time <= 0.0:
+            return False
+        return (time.time() - self.last_mask_time) < self.mask_timeout
 
-        # 发布地图
-        self.map_pub.publish(map_msg)
+    def get_target_mask(self):
+        """取当前帧可用的目标掩膜: 新鲜 (< mask_timeout) 且非零。
+        @return (mask|None): None = 本帧无有效目标 (丢失/断流/未选定)"""
+        with self.mask_lock:
+            mask, t = self.seg_mask, self.seg_mask_time
+        if mask is None or (time.time() - t) > self.mask_timeout:
+            return None
+        if not np.any(mask):   # 节点丢失帧: 全零
+            return None
+        return mask
+
+    def update_target_goal(self, depth, depth_mask):
+        """掩膜区域 + 干净深度反推目标世界坐标 (替代原 RGB "深度吻合" 认人):
+        掩膜即分割真值区域, 深度取掩膜内中值抗噪; 按 callback_depth_pointcloud
+        同款 u/v 翻转约定反投影。驱动网络的 goal 输入与 arrive 重臂。"""
+        ys, xs = np.nonzero(depth_mask > 0.5)
+        d = depth[ys, xs]
+        valid = np.isfinite(d) & (d > self.min_dis) & (d < self.max_dis)
+        if np.count_nonzero(valid) < 30:
+            return   # 掩膜内深度无效 (目标 mesh 未渲染/超远), 放弃本帧
+        dist = float(np.median(d[valid]))
+        # 图像坐标 -> 相机坐标: 本链路深度图约定 u/v 双翻转 (同点云生成)
+        u = (self.width - 1 - xs[valid]).astype(np.float32)
+        v = (self.height - 1 - ys[valid]).astype(np.float32)
+        uc, vc = float(u.mean()), float(v.mean())
+        fx, fy = self.cfg['camera']['fx'], self.cfg['camera']['fy']
+        cx, cy = self.cfg['camera']['cx'], self.cfg['camera']['cy']
+        target_camera = np.array([dist, (uc - cx) * dist / fx, (vc - cy) * dist / fy])
+        drone_position = np.array([self.odom.pose.pose.position.x,
+                                   self.odom.pose.pose.position.y,
+                                   self.odom.pose.pose.position.z])
+        # 世界->相机旋转: 本函数在 process_odom (网络推理阶段) 之前调用,
+        # 不能依赖那里的 self.Rotation_wc 赋值 (首帧为 None 会崩), 此处
+        # 直接按当前姿态实时计算
+        Rotation_wb = R.from_quat([self.odom.pose.pose.orientation.x, self.odom.pose.pose.orientation.y,
+                                   self.odom.pose.pose.orientation.z, self.odom.pose.pose.orientation.w]).as_matrix()
+        Rotation_wc = np.dot(Rotation_wb, self.Rotation_bc)
+        target_world = np.dot(Rotation_wc, target_camera) + drone_position
+        self.noisy_goal = target_world
+        self.last_mask_time = time.time()
+        # 到达重臂: 原版 arrive 触发 (<5m) 后无人再解除, 目标走远也不会
+        # 恢复跟随 —— 距离拉远 (>4m) 即重新进入跟踪, 与 4m/5m 构成滞后带
+        if np.linalg.norm(self.pos - self.noisy_goal) > 4.0:
+            self.arrive = False
+        if self.wait_mode:
+            self.wait_mode = False
+            self.arrive = False
+            print("目标掩膜生效, 等待悬停 -> 跟踪")
 
     @torch.inference_mode()
     def callback_depth(self, data):
@@ -813,97 +474,49 @@ class UASTNet(Node):
         if depth.shape[0] != self.height or depth.shape[1] != self.width:
             depth = cv2.resize(depth, (self.width, self.height), interpolation=cv2.INTER_NEAREST)
         depth = np.minimum(depth * self.scale, self.max_dis)
-        depth_mask =  np.zeros_like(depth, dtype=np.float32)
-        depth_clean = depth.copy()  # 注入人形深度前的干净深度 (认人判据用,
-                                    # depth_share 会被球体投影覆写不可用于认人)
 
-        # 将目标球体点云投影到深度图
-        if self.target_sphere_points is not None and self.odom_init:
-            # 获取相机参数
-            fx = self.cfg['camera']['fx']
-            fy = self.cfg['camera']['fy']
-            cx = self.cfg['camera']['cx']
-            cy = self.cfg['camera']['cy']
-            
-            # 计算旋转矩阵(世界坐标系到相机坐标系)
-            Rotation_wb = R.from_quat([self.odom.pose.pose.orientation.x, self.odom.pose.pose.orientation.y,
-                                      self.odom.pose.pose.orientation.z, self.odom.pose.pose.orientation.w]).as_matrix()
-            Rotation_wc = np.dot(Rotation_wb, self.Rotation_bc)  # 世界到相机的旋转矩阵
-            Rotation_cw = Rotation_wc.T  # 相机到世界的旋转矩阵
-            
-            # 无人机位置
-            drone_position = np.array([self.odom.pose.pose.position.x, 
-                                      self.odom.pose.pose.position.y, 
-                                      self.odom.pose.pose.position.z])
-            
-            # 将球体点云从世界坐标系转换到相机坐标系
-            sphere_points_world = self.target_sphere_points
-            sphere_points_camera = np.dot(Rotation_cw, (sphere_points_world - drone_position).T).T
-            
-            # 过滤相机前方的点(x > 0)
-            valid_indices = sphere_points_camera[:, 0] > 0
-            sphere_points_camera = sphere_points_camera[valid_indices]
-            
-            # 将3D点投影到2D图像平面
-            u = (sphere_points_camera[:, 1] * fx / sphere_points_camera[:, 0]) + cx
-            v = (sphere_points_camera[:, 2] * fy / sphere_points_camera[:, 0]) + cy
-            u = (self.width - 1 - u)   # 翻转u坐标（图像宽度方向）
-            v = self.height - 1 - v  # 翻转v坐标（图像高度方向）
-            
-            # 创建有效的坐标掩码（仅保留图像范围内的点）
-            valid_mask = (u >= 0) & (u < self.width) & (v >= 0) & (v < self.height)
-            # 应用掩码过滤所有相关数组
-            u = u[valid_mask].astype(int)
-            v = v[valid_mask].astype(int)
-            sphere_points_camera = sphere_points_camera[valid_mask]
-            # 初始化可见性掩码 (标记哪些球体像素实际可见)
-            visibility_mask = np.zeros_like(u, dtype=bool)
-            
-            # 更新深度图，添加球体的深度信息（向量化优化）
-            indices = v * self.width + u
-            depth_flat = depth.ravel()
-            # 创建更新掩码：只更新NaN区域或比现有深度更近的点
-            mask = np.isnan(depth_flat[indices]) | (depth_flat[indices] > sphere_points_camera[:, 0])
-            # 应用深度更新
-            depth_flat[indices[mask]] = sphere_points_camera[mask, 0]
-            # 将展平数组重塑并写回原始深度图
-            depth = depth_flat.reshape(depth.shape)
-            # 更新可见性掩码
-            visibility_mask[mask] = True
-
-            # 仅绘制可见的球体像素（应用可见性掩码过滤遮挡像素）
-            depth_mask[v[visibility_mask], u[visibility_mask]] = 1 # 表示该区域有球体投影
-            
-            # 保存球体投影坐标用于RGB绘制 (使用线程锁确保安全)
-            # 附带每像素预期深度 (sphere_points_camera[:,0], 沿光轴距离),
-            # 供 RGB 回调做 "深度吻合" 认人判据: 天空/地面虽可见 (无遮挡) 但
-            # 距离与人形不符, 不能算命中目标
-            with self.sphere_uv_lock:
-                self.sphere_uv = (u, v, visibility_mask, sphere_points_camera[:, 0])
+        # 2. 目标掩膜 (地面站分割点选输出, 与深度同相机像素对齐):
+        #    resize 到深度帧尺寸并二值化, 替代原人形种子投影注入
+        seg = self.get_target_mask()
+        depth_mask = np.zeros_like(depth, dtype=np.float32)
+        mask_valid = False
+        if seg is not None:
+            if seg.shape[0] != self.height or seg.shape[1] != self.width:
+                seg = cv2.resize(seg, (self.width, self.height), interpolation=cv2.INTER_NEAREST)
+            depth_mask = (seg > 127).astype(np.float32)
+            mask_valid = np.any(depth_mask > 0.5)
+        if mask_valid:
+            self.update_target_goal(depth, depth_mask)
 
         with self.depth_share_lock:
             self.depth_share = depth * 1.0
             self.depth_mask = depth_mask * 1.0
-            self.depth_clean = depth_clean
 
-        depth = depth / self.max_dis
+        # 发布可视化 (RGB 回调同源): 掩膜可视化始终发布, 丢失帧为全零
+        mask_msg = self._cv2_to_imgmsg(depth_mask, "32FC1",
+                                       data.header.stamp, "uast")
+        self.mask_vis_target_pub.publish(mask_msg)
 
-        # interpolated the nan value (experiment shows that treating nan directly as 0 produces similar results)
-        nan_mask = np.isnan(depth) | (depth < self.min_dis / self.max_dis)
-        interpolated_image = cv2.inpaint(np.uint8(depth * 255), np.uint8(nan_mask), 1, cv2.INPAINT_NS)
+        # 深度归一化 + nan 修补 (网络输入格式不变)
+        depth_norm = depth / self.max_dis
+        nan_mask = np.isnan(depth_norm) | (depth_norm < self.min_dis / self.max_dis)
+        interpolated_image = cv2.inpaint(np.uint8(depth_norm * 255), np.uint8(nan_mask), 1, cv2.INPAINT_NS)
         interpolated_image = interpolated_image.astype(np.float32) / 255.0
-        depth = interpolated_image.reshape([1, 1, self.height, self.width])
-        depth_mask = cv2.resize(depth_mask, (self.mask_height, self.mask_width), interpolation=cv2.INTER_NEAREST)
-        depth_mask = depth_mask.reshape([1, 1, self.mask_height, self.mask_width])
-        # print("depth_ min:", np.min(depth), "max:", np.max(depth))
-        # cv2.imshow("1", depth[0][0])
-        # cv2.waitKey(1)
+        depth_norm = interpolated_image.reshape([1, 1, self.height, self.width])
 
-        # 2. UAST Network Inference
-        # input prepare
+        # 3. 丢失帧: 只更新深度共享/点云/可视化, 不推理不更新轨迹
+        #    (控制层 target_locked 超时后转原地悬停)
+        if not mask_valid:
+            self.callback_depth_pointcloud()
+            return
+
+        depth_mask_input = cv2.resize(depth_mask, (self.mask_height, self.mask_width), interpolation=cv2.INTER_NEAREST)
+        depth_mask_input = depth_mask_input.reshape([1, 1, self.mask_height, self.mask_width])
+
+        # 4. UAST Network Inference
         time1 = time.time()
-        depth_input = torch.from_numpy(depth).to(self.device, non_blocking=True)  # (non_blocking: copying speed 3x)
-        depth_mask_input = torch.from_numpy(depth_mask).to(self.device, non_blocking=True)  # (non_blocking: copying speed 3x)
+        depth_input = torch.from_numpy(depth_norm).to(self.device, non_blocking=True)  # (non_blocking: copying speed 3x)
+        depth_mask_input = torch.from_numpy(depth_mask_input).to(self.device, non_blocking=True)  # (non_blocking: copying speed 3x)
         obs_norm = self.process_odom()
         obs_input = self.state_transform.prepare_input(obs_norm)
         obs_input = obs_input.to(self.device, non_blocking=True)
@@ -952,118 +565,59 @@ class UASTNet(Node):
                   f"visualize-trajectory: {1000 * self.time_visualize / self.count:.2f}ms")
 
     def callback_rgb(self, data):
-        """RGB图像回调函数,复用球体投影坐标绘制红色球体"""
+        """RGB 回调: 仅做可视化 (叠加目标掩膜轮廓), 认人/定位已由
+        callback_depth 的 update_target_goal (分割掩膜+深度) 取代。"""
         if not self.odom_init:
             return
-            
-        # 获取保存的球体投影坐标
-        with self.sphere_uv_lock:
-            if self.sphere_uv is None:
-                return
-            u, v, visibility_mask, expected_depth = self.sphere_uv
-        
+
         with self.depth_share_lock:
             if self.depth_share is None:
                 return
-        
+            depth_share = self.depth_share
+
         # 转换RGB图像
         try:
             rgb_image = self.bridge.imgmsg_to_cv2(data, "8UC3")
         except Exception as e:
             self.get_logger().error(f"RGB图像转换错误: {e}")
             return
-            
-        # 调整RGB图像尺寸以匹配投影坐标
+
         if rgb_image.shape[0] != self.height or rgb_image.shape[1] != self.width:
             rgb_image = cv2.resize(rgb_image, (self.width, self.height), interpolation=cv2.INTER_NEAREST)
-        
-        # 仅绘制可见的球体像素（应用可见性掩码过滤遮挡像素
-        visible_u = u[visibility_mask]
-        visible_v = v[visibility_mask]
-        rgb_image[visible_v, visible_u] = [0, 0, 255]  # BGR格式红色
 
-        # 卡尔曼滤波预测目标位置
-        # self.is_target_visible = False
-        # self.kalman_predict() 
+        # 叠加当前目标掩膜轮廓 (红), 便于核对掩膜与画面目标是否对齐
+        seg = self.get_target_mask()
+        if seg is not None:
+            if seg.shape[0] != self.height or seg.shape[1] != self.width:
+                seg = cv2.resize(seg, (self.width, self.height), interpolation=cv2.INTER_NEAREST)
+            contours, _ = cv2.findContours(seg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cv2.drawContours(rgb_image, contours, -1, (0, 0, 255), 2)
 
-        # 从深度图中获取目标的深度值
-        target_depth = self.depth_clean[visible_v, visible_u]  # 干净深度 (未注入人形)
-        # 认人判据: 像素深度与该像素预期人形距离吻合 (±0.6m) 才算命中目标 ——
-        # 天空 (钳位 20m)/地面等虽无遮挡但距离不符, 避免把场景几何误当目标
-        # (种子点抬高 1m 后光脚/躯干射线在裸地上均不吻合)
-        target_depth_valid_mask = np.abs(target_depth - expected_depth[visibility_mask]) < 0.6
-        if np.sum(target_depth_valid_mask) > 8:
-            target_u = visible_u[target_depth_valid_mask]
-            target_v = visible_v[target_depth_valid_mask]
-            target_u = self.width - 1 - target_u   # 翻转u坐标（图像宽度方向）
-            target_v = self.height - 1 - target_v  # 翻转v坐标（图像高度方向）
-            target_depth = target_depth[target_depth_valid_mask]
-
-            # 获得相机坐标系下的可见目标的3D点
-            fx, fy = self.cfg['camera']['fx'], self.cfg['camera']['fy']
-            cx, cy = self.cfg['camera']['cx'], self.cfg['camera']['cy']
-            target_x = target_depth
-            target_y = (target_u - cx) * target_depth / fx
-            target_z = (target_v - cy) * target_depth / fy
-
-            target_camera = np.array([target_x.mean(), target_y.mean(), target_z.mean()])  # 相机坐标系中的目标位置
-
-            # 4. 将目标从相机坐标系转换到世界坐标系
-            drone_position = np.array([self.odom.pose.pose.position.x,
-                                        self.odom.pose.pose.position.y,
-                                        self.odom.pose.pose.position.z])
-            target_world = (np.dot(self.Rotation_wc, target_camera.T) + drone_position.T).T  # 世界坐标系中的目标位置
-            self.noisy_goal = target_world
-            # 目标位置添加高斯白噪声
-            # goal_noise_sigma = 0.2  # 噪声标准差，可根据需要调整
-            # self.noisy_goal = target_world + np.random.normal(0, goal_noise_sigma, size=self.goal.shape)
-            self.last_seen_time = self.get_clock().now()
-            # 等待模式: 真实目标进入种子区域, 转入跟踪 (解除原地悬停)
-            if self.wait_mode:
-                self.wait_mode = False
-                self.arrive = False
-                print("目标进入视野 (种子区域命中真实几何), 等待悬停 -> 跟踪")
-            #  # 使用卡尔曼滤波器更新状态
-            # self.kalman_update(target_world)  # 更新
-            if self.search_mode:
-                print("目标重新可见，退出搜索模式.")
-                self.search_mode = False  # 目标可见，退出搜索模式
-        else:
-            # 检查是否需要进入搜索模式 (等待模式不搜索, 保持原地悬停)
-            current_time = self.get_clock().now()
-            if (current_time - self.last_seen_time).nanoseconds * 1e-9 > 2.0 \
-                    and not self.search_mode and not self.wait_mode:
-                self.search_mode = True
-                self.voxel_map *= 0  # 重置地图
-                print("进入搜索模式...")                                
-        
-        # 发布带球体的RGB图像
+        # 发布带掩膜轮廓的RGB图像
         rgb_msg = self._cv2_to_imgmsg(rgb_image, "bgr8", data.header.stamp, "uast")
         self.rgb_vis_target_pub.publish(rgb_msg)
 
-        # 发布带球体的深度图像
-        depth_msg = self._cv2_to_imgmsg(self.depth_share, "32FC1", data.header.stamp, "uast")
+        # 发布深度图 (干净深度, 已无注入)
+        depth_msg = self._cv2_to_imgmsg(depth_share, "32FC1", data.header.stamp, "uast")
         self.depth_vis_target_pub.publish(depth_msg)
 
-        # 发布带球体的掩膜图像
-        mask_msg = self._cv2_to_imgmsg(self.depth_mask, "32FC1", data.header.stamp, "uast")
-        self.mask_vis_target_pub.publish(mask_msg)
+    def current_yaw(self):
+        """当前实测航向 (odom 四元数 -> ENU yaw, 弧度)。悬停的航向保持
+        每周期回读实测值 (同 tracker_mavros sendHover 的 currentYaw 语义):
+        用节点启动时冻结的 last_yaw 时, 若与当前航向有偏差或初始帧姿态
+        异常, PX4 会持续朝一个旧航向修正甚至来回打摆。"""
+        q = self.odom.pose.pose.orientation
+        return float(R.from_quat([q.x, q.y, q.z, q.w]).as_euler('ZYX')[0])
 
     def control_pub(self, _timer):
-        if self.ctrl_time is None or self.ctrl_time > self.traj_time:
-            return
-
-        # 在搜索模式下，更新搜索目标
-        if self.search_mode:
-            self.search_for_target()
-            # self.search_count += 1
-        # else:
-        #     # self.track_count += 1
-
-        # print(f"search_count: {self.search_count}, track_count: {self.track_count}, all_count: {self.search_count + self.track_count}")
-
-        # 等待模式: 原地悬停 (保持当前位姿与航向), 等目标穿过种子区域
-        if self.wait_mode:
+        # 未选定目标 (等待首个掩膜) 或掩膜丢失 (断流 >0.5s 或全零帧):
+        # 持续发悬停指令 (丢失时朝最后已知目标方向)。悬停不依赖轨迹
+        # 多项式, 须在下面的多项式有效性检查之前 —— 否则尚无规划
+        # (ctrl_time None) 或 rollout 播完时悬停停发, tracker 只能保持
+        # 最后一个目标点, 丢失朝向也不更新
+        if self.wait_mode or not self.target_locked():
+            if not self.odom_init:
+                return
             self.desire_init = False   # ready for next rollout
             control_msg = PositionCommand()
             control_msg.header.stamp = self.get_clock().now().to_msg()
@@ -1071,8 +625,17 @@ class UASTNet(Node):
             control_msg.position.x = self.odom.pose.pose.position.x
             control_msg.position.y = self.odom.pose.pose.position.y
             control_msg.position.z = self.odom.pose.pose.position.z
-            control_msg.yaw = float(self.last_yaw)
+            if self.wait_mode:
+                control_msg.yaw = self.current_yaw()   # 保持当前航向 (实测回读)
+            else:
+                goal_dir = self.noisy_goal - np.array([control_msg.position.x,
+                                                       control_msg.position.y,
+                                                       control_msg.position.z])
+                control_msg.yaw = float(np.arctan2(goal_dir[1], goal_dir[0]))
             self.ctrl_pub.publish(control_msg)
+            return
+
+        if self.ctrl_time is None or self.ctrl_time > self.traj_time:
             return
 
         if self.arrive and self.last_control_msg is not None:
@@ -1231,7 +794,8 @@ def main():
                 'target_topic': '/airsim/target/odom',              # 目标里程计 (仅用于设置初始 goal)
                 'odom_topic': '/airsim/odom',                       # 本机真值里程计 (常驻传感层)
                 'depth_topic': '/airsim/cam/uast_cam/depth_image',  # 深度图 (DepthPlanar 32FC1 米, uast 深度实例 remap)
-                'rgb_topic': '/airsim/cam/uast_cam/image_raw',      # RGB (目标反投影/可视化, 同相机像素级对齐)
+                'rgb_topic': '/airsim/cam/uast_cam/image_raw',      # RGB (掩膜轮廓可视化, 同相机像素级对齐)
+                'mask_topic': '/flylab/seg_target_mask',            # 目标实例掩膜 (地面站分割点选, flylab_vision)
                 'ctrl_topic': '/planning/pos_cmd',                  # flylab_flight tracker 订阅
                 'plan_from_reference': False,   # 从参考状态规划？位置控制器: True, 神经网络直接控制: False
                 'verbose': False,               # 打印耗时？
