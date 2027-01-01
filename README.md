@@ -106,6 +106,8 @@ usbipd attach --busid 1-8 --wsl ubuntu-22.04
 
 视觉算法库使用 OpenCV 和 ONNX Runtime，ROS 2 展示节点通过 `DisplayVisionNode` 处理图像、启停和标注。检测与分割共用 `YoloResultNode`，YOLO 追踪与 ORTrack 共用 `TrackNodeBase`。
 
+四类节点各自持有独立的 `TrackingSession`（`include/track/tracking_session.hpp`），统一管理追踪器加载、选定、更新、重置和档位切换。检测与分割通过 `TargetSelection<T>` 保留原始实例索引，点选帧直接返回命中实例。追踪节点在选定后继续更新当前帧。ReID 加载失败时，检测和分割回退轻量档，YOLO 追踪拒绝本次锁定并报告错误。ORTrack 在启动时注入模板追踪器，不响应 YOLO 档位。详见[回归测试说明](ros2_ws/src/flylab_vision/test/README.md)。
+
 ```
 flylab_vision/
 ├── include/common/               # DisplayVisionNode 基类 + 公共工具

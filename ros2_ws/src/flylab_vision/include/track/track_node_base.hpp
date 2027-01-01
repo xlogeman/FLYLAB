@@ -16,7 +16,7 @@
 
 #include "common/display_vision_node.hpp"
 #include "common/target_hit.hpp"
-#include "track/target_tracker.hpp"
+#include "track/tracking_session.hpp"
 #include "track/tracking_status.hpp"
 #include <flylab_control/common/gcs_topics.hpp>
 #include <flylab_control/track/gimbal_servo.hpp>
@@ -81,12 +81,12 @@ public:
 
 protected:
   // ---------- 子类差异点 ----------
-  std::unique_ptr<ITargetTracker> tracker_;
-  bool is_tracking() const {return tracker_ && tracker_->tracking();}
+  TrackingSession session_;
+  bool is_tracking() const {return session_.locked();}
   /// 复位内部追踪器与追踪标志 (consume_begin 换目标时调用)
   virtual void stop_tracking()
   {
-    if (tracker_) {tracker_->reset();}
+    session_.reset();
     track_box_ = {};
     track_state_ = "IDLE";
   }
@@ -96,7 +96,7 @@ protected:
   TrackState track_frame(
     const cv::Mat & bgr, const std::vector<YoloDetection> & dets, Candidates candidates)
   {
-    if (tracker_) {tracker_->begin_frame();}
+    session_.begin_frame();
     consume_begin(bgr);
     bool reset = false;
     int u = 0, v = 0;
@@ -109,20 +109,19 @@ protected:
         if (const auto * hit = target_at(choices, u, v)) {
           stop_tracking();
           clear_roi();
-          if (prepare_tracker() && !tracker_->select_detection(bgr, *hit)) {
+          if (!session_.select(bgr, hit->box, hit->class_id)) {
             RCLCPP_WARN(get_logger(), "点选目标初始化失败");
           }
         }
       }
     }
-    const auto st = tracker_ ? tracker_->update(bgr, dets) : TrackState{};
+    const auto st = session_.update(bgr, dets);
     track_state_ = !is_tracking() && has_roi_ ? "SELECTED" : st.phase();
     if (st.has) {track_box_ = st.box;}
     servo_follow(st.box, bgr, st.has);
     return st;
   }
   /// 开始追踪 (调用方保证 has_roi_): 用当前帧锁定框选区域内的目标
-  virtual bool prepare_tracker() {return true;}
   virtual void begin_tracking(const cv::Mat & bgr) = 0;
   /// 面板差异字段 (cls/conf/sim[/count]); 前后无逗号要求:
   /// 基类在 "state", 之后与 ,"w" 之前留空位
@@ -154,7 +153,7 @@ protected:
       if (is_tracking()) {
         stop_tracking();
       }
-      if (prepare_tracker()) {begin_tracking(bgr);} else {clear_roi();}
+      if (session_.prepare()) {begin_tracking(bgr);} else {clear_roi();}
     }
   }
 

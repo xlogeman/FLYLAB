@@ -23,7 +23,6 @@
 #include <vector>
 
 #include "track/track_node_base.hpp"
-#include "track/tracker_factory.hpp"
 #include "detect/yolo_detector.hpp"
 #include "track/yolo_tracker.hpp"
 
@@ -55,10 +54,20 @@ public:
     cfg.iou_thres = static_cast<float>(iou);
     cfg.use_cuda = device == "cuda";
     detector_ = std::make_unique<YoloDetector>(cfg);
-    reid_.model_path = reid_model;
-    reid_.use_cuda = cfg.use_cuda;
+    ReidConfig reid;
+    reid.model_path = reid_model;
+    reid.use_cuda = cfg.use_cuda;
     profile_.subscribe(*this);
-    configure_tracking(*this, params_);
+    TrackParams params;
+    configure_tracking(*this, params);
+    session_.configure_yolo(
+      reid, params, TrackingSession::LoadFailure::RejectSelection,
+      [logger = get_logger()](const std::string & msg) {
+        RCLCPP_WARN(logger, "%s", msg.c_str());
+      },
+      [logger = get_logger()](const std::string & msg) {
+        RCLCPP_ERROR(logger, "Tracker initialization failed: %s", msg.c_str());
+      });
     if (cfg.use_cuda && !detector_->cuda_active()) {
       RCLCPP_WARN(
         get_logger(), "检测 CUDA EP 注册失败, 已回退 CPU: %s",
@@ -68,21 +77,6 @@ public:
   }
 
 protected:
-  bool prepare_tracker() override
-  {
-    if (tracker_) {return true;}
-    try {
-      tracker_ = make_tracker(reid_, params_);
-    } catch (const std::exception & e) {
-      RCLCPP_ERROR(get_logger(), "Tracker initialization failed: %s", e.what());
-      return false;
-    }
-    if (params_.profile != TrackProfile::Light && reid_.use_cuda && !tracker_->cuda_active()) {
-      RCLCPP_WARN(get_logger(), "ReID CUDA fallback: %s", tracker_->cuda_error().c_str());
-    }
-    return true;
-  }
-
   void stop_tracking() override
   {
     TrackNodeBase::stop_tracking();
@@ -106,14 +100,14 @@ protected:
     }
     bool ok = false;
     if (best != nullptr) {
-      ok = tracker_->set_target(bgr, best->box, best->class_id);
+      ok = session_.select(bgr, best->box, best->class_id);
       if (ok) {
         RCLCPP_INFO(
           get_logger(), "目标已锁定: %s (%.2f), IoU %.2f",
           best->name.c_str(), best->conf, best_iou);
       }
     } else {
-      ok = tracker_->set_target(bgr, roi_);
+      ok = session_.select(bgr, roi_);
       if (ok) {
         RCLCPP_INFO(get_logger(), "框选区内无检测, 以框选区域外观直接锁定");
       }
@@ -135,7 +129,7 @@ protected:
        // force 上屏 = 状态切换 (非逐帧), 检出行归零
        << "\"count\":" << (force ? 0 : static_cast<int>(last_count_));
     if (!force) {
-      os << frame_metrics_.json(tracker_ ? tracker_->metrics() : TrackMetrics{}, params_.profile);
+      os << session_.performance(frame_metrics_);
     }
   }
 
@@ -154,15 +148,7 @@ protected:
     const auto & dets = frame_detections_;
     last_count_ = frame_detections_.size();
     if (!profile_.ready()) {return browse_annotations(frame_detections_);}
-    if (profile_.changed()) {
-      if (requires_reselection(params_.profile, profile_.current)) {
-        stop_tracking();
-        tracker_.reset();
-      } else if (tracker_) {
-        tracker_->set_profile(profile_.current);
-      }
-      params_.profile = profile_.current;
-    }
+    if (profile_.changed() && session_.set_profile(profile_.current)) {stop_tracking();}
     const auto st = track_frame(bgr, dets, [&]() -> const auto & {return dets;});
     std::string json;
     if (is_tracking()) {
@@ -205,8 +191,6 @@ private:
   std::string last_name_;
   float last_conf_ = 0.f;
   float last_sim_ = 0.f;
-  ReidConfig reid_;
-  TrackParams params_;
   ProfileControl profile_;
   FrameMetrics frame_metrics_;
   std::vector<YoloDetection> frame_detections_;

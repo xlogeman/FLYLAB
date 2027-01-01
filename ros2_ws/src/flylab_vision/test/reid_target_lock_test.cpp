@@ -235,12 +235,41 @@ void interface_test(const ReidConfig & cfg, const ORTrackConfig & orcfg)
   }
 }
 
+void session_test(const ORTrackConfig & config)
+{
+  cv::Mat frame(200, 320, CV_8UC3);
+  cv::randu(frame, 0, 255);
+  const cv::Rect2f left(20, 40, 60, 80), right(200, 40, 60, 80);
+  TrackingSession session;
+  session.configure_fixed(make_tracker(config));
+  check(session.select(frame, left) && session.locked(), "template session select");
+  check(!session.set_profile(TrackProfile::Enhanced) && session.locked(),
+    "YOLO profiles must not reset template tracking");
+  session.reset();
+  check(!session.locked() && std::string(session.phase()) == "IDLE", "template reset");
+  check(session.select(frame, right), "reselect template");
+  const auto result = session.update(frame, {});
+  check(result.has && result.box.x > frame.cols / 2 && result.detection_index == -1,
+    "new template must replace the previous one");
+
+  int errors = 0;
+  session.configure_yolo({}, {}, TrackingSession::LoadFailure::RejectSelection, {},
+    [&](const std::string &) {++errors;});
+  check(!session.locked() && !errors, "reconfigure drops target without eager loading");
+  check(!session.select(frame, left) && !session.locked() && errors == 1,
+    "reject missing ReID without fallback");
+  check(session.set_profile(TrackProfile::Light) && session.select(frame, right),
+    "light selection after rejection");
+  check(!session.select(frame, {}) && !session.locked(), "invalid replacement clears target");
+}
+
 int main(int argc, char ** argv)
 {
   check(argc == 3, "expected ReID model path");
   ReidConfig cfg;
   cfg.model_path = argv[1];
   interface_test(cfg, ORTrackConfig{argv[2], false});
+  session_test(ORTrackConfig{argv[2], false});
   profile_contract_test();
   motion_test();
   light_paths_test<YoloDetection>();

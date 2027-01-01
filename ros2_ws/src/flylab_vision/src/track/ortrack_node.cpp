@@ -55,18 +55,19 @@ public:
     ORTrackConfig cfg;
     cfg.model_path = model;
     cfg.use_cuda = device == "cuda";
-    tracker_ = make_tracker(cfg);
+    auto tracker = make_tracker(cfg);
     click_cfg_.model_path = declare_parameter<std::string>(
       "click_model", default_model_path("detect", "yolo26s.onnx"));
     click_cfg_.use_cuda = cfg.use_cuda;
     RCLCPP_INFO(
       get_logger(), "模型加载完成: %s [%s]",
-      model.c_str(), tracker_->cuda_active() ? "cuda" : "cpu");
-    if (cfg.use_cuda && !tracker_->cuda_active()) {
+      model.c_str(), tracker->cuda_active() ? "cuda" : "cpu");
+    if (cfg.use_cuda && !tracker->cuda_active()) {
       RCLCPP_WARN(
         get_logger(), "CUDA EP 注册失败, 已回退 CPU: %s",
-        tracker_->cuda_error().c_str());
+        tracker->cuda_error().c_str());
     }
+    session_.configure_fixed(std::move(tracker));
     // 类别模型 (ORTrack 无类别输出): 追踪框裁块跑 YOLO cls, 结果上面板
     ClsConfig ccfg;
     ccfg.model_path = cls_model;
@@ -99,7 +100,7 @@ protected:
   /// 框选区域即目标, 当前帧裁模板锁定
   void begin_tracking(const cv::Mat & bgr) override
   {
-    if (tracker_->set_target(bgr, roi_)) {
+    if (session_.select(bgr, roi_)) {
       // 换目标清类别快照, 立即重分类新目标
       cls_name_.clear();
       cls_conf_ = 0.f;
