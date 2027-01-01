@@ -2,6 +2,7 @@
 #include "common/reid_target_lock.hpp"
 #include <stdexcept>
 #include <type_traits>
+#include "../src/track/target_motion.hpp"
 
 using namespace flylab_vision;
 
@@ -54,11 +55,58 @@ void exercise(const ReidConfig & cfg)
   check(fallback.update(frame, dets) == &dets[0] && warnings == 1, "fallback update");
 }
 
+void motion_test()
+{
+  cv::Mat frame(200, 320, CV_8UC3);
+  cv::randu(frame, 0, 255);
+  cv::Mat moved;
+  const cv::Mat shift = (cv::Mat_<double>(2, 3) << 1, 0, 8, 0, 1, 3);
+  cv::warpAffine(frame, moved, shift, frame.size());
+  TargetMotion motion;
+  motion.start(frame, {60, 50, 30, 40}, true);
+  auto box = motion.predict(moved);
+  check(std::abs(box.x - 68) < 1 && std::abs(box.y - 53) < 1, "background motion");
+  motion.start(frame, {60, 50, 30, 40}, false);
+  for (int i = 1; i <= 5; ++i) {
+    motion.predict(frame);
+    motion.correct({60.f + 4 * i, 50, 30, 40});
+  }
+  check(std::abs(motion.predict(frame).x - 84) < 2, "constant velocity");
+}
+
+void recovery_test(const ReidConfig & cfg)
+{
+  TrackParams params;
+  params.match_thres = params.recovery_thres = 0.995f;
+  params.search_after = 2;
+  params.camera_motion = false;
+  YoloTracker tracker(cfg, params);
+  cv::Mat frame(96, 288, CV_8UC3);
+  cv::randu(frame, 0, 255);
+  YoloDetection left{{0, 0, 96, 96}, 1, "a", 0.9f};
+  YoloDetection right{{192, 0, 96, 96}, 1, "b", 0.8f};
+  check(tracker.set_target(frame, left.box, 1), "initialize");
+  frame(cv::Rect(0, 0, 96, 96)).copyTo(frame(cv::Rect(192, 0, 96, 96)));
+  frame(cv::Rect(0, 0, 96, 96)).setTo(0);
+  check(tracker.update(frame, {left, right}).detection_index == 1, "local fail global hit");
+  auto st = tracker.update(frame, {right, right});
+  check(st.lost && !st.searching && !st.has && st.missed == 1, "ambiguous");
+  st = tracker.update(frame, {});
+  check(st.searching && st.lost && st.detection_index == -1, "search");
+  st = tracker.update(frame, {right});
+  check(st.has && !st.searching && !st.missed, "recover");
+  tracker.reset();
+  st = tracker.update(frame, {right});
+  check(!st.has && !st.lost && !st.searching, "idle");
+}
+
 int main(int argc, char ** argv)
 {
   check(argc == 2, "expected ReID model path");
   ReidConfig cfg;
   cfg.model_path = argv[1];
+  motion_test();
+  recovery_test(cfg);
   exercise<YoloDetection>(cfg);
   exercise<YoloSegmentDetection>(cfg);
 }

@@ -13,6 +13,9 @@
 
 #include <algorithm>
 #include <array>
+#include <numeric>
+#include <deque>
+#include "target_motion.hpp"
 #include <cmath>
 #include <stdexcept>
 
@@ -56,6 +59,9 @@ struct YoloTracker::Impl
   // 跟踪状态
   std::vector<float> target;   // 目标外观向量 (L2 归一化), 空 = 未跟踪
   cv::Rect2f box;              // 目标框 (原图像素, 最后已知位置)
+  TargetMotion motion;
+  std::deque<std::vector<float>> gallery;
+  int misses = 0, stable = 0, class_id = -1;
   bool tracking = false;
 };
 
@@ -165,12 +171,15 @@ std::vector<float> YoloTracker::embed_crop(
   return emb;
 }
 
-bool YoloTracker::set_target(const cv::Mat & bgr, const cv::Rect2f & box)
+bool YoloTracker::set_target(const cv::Mat & bgr, const cv::Rect2f & box, int class_id)
 {
   const std::vector<float> emb = embed_crop(bgr, box);
   if (emb.empty()) {
     return false;
   }
+  reset();
+  impl_->class_id = class_id;
+  impl_->motion.start(bgr, box, params_.camera_motion);
   impl_->target = emb;
   impl_->box = box;
   impl_->tracking = true;
@@ -179,6 +188,9 @@ bool YoloTracker::set_target(const cv::Mat & bgr, const cv::Rect2f & box)
 
 void YoloTracker::reset()
 {
+  impl_->gallery.clear();
+  impl_->misses = impl_->stable = 0;
+  impl_->class_id = -1;
   impl_->target.clear();
   impl_->tracking = false;
 }
@@ -191,61 +203,95 @@ TrackState YoloTracker::update(
     return st;
   }
   st.box = impl_->box;
-  if (dets.empty()) {
+  auto & t = *impl_;
+  const auto prediction = t.motion.predict(bgr);
+  const bool search = t.misses >= std::max(1, params_.search_after);
+  std::vector<int> local, remote;
+  for (size_t i = 0; i < dets.size(); ++i) {
+    const auto & d = dets[i];
+    if (t.class_id >= 0 && t.class_id != d.class_id) {continue;}
+    const bool near = !search && box_iou(prediction, d.box) >= params_.iou_gate;
+    (near ? local : remote).push_back(static_cast<int>(i));
+  }
+
+  struct Match
+  {
+    int index = -1;
+    float score = -1, sim = 0, anchor = 0;
+    std::vector<float> feature;
+  } best;
+  float second = -1;
+  const float recovery = std::max(params_.match_thres, params_.recovery_thres);
+  auto scan = [&](std::vector<int> & ids, bool global) {
+    std::stable_sort(ids.begin(), ids.end(), [&](int a, int b) {
+      return dets[a].conf > dets[b].conf;
+    });
+    if (ids.size() > static_cast<size_t>(std::max(1, params_.max_scan))) {
+      ids.resize(std::max(1, params_.max_scan));
+    }
+    for (int i : ids) {
+      const auto & box = dets[i].box;
+      auto feature = embed_crop(bgr, box);
+      if (feature.size() != t.target.size()) {continue;}
+      auto cosine = [&](const std::vector<float> & ref) {
+        return std::inner_product(feature.begin(), feature.end(), ref.begin(), 0.f);
+      };
+      const float anchor = cosine(t.target);
+      float peak = anchor;
+      for (const auto & ref : t.gallery) {
+        peak = std::max(peak, cosine(ref));
+      }
+      const float sim = 0.4f * anchor + 0.6f * peak;
+      if (sim < ((global || t.misses) ? recovery : params_.match_thres)) {continue;}
+      const float shape = std::min(box.width, prediction.width) /
+        std::max(box.width, prediction.width) * std::min(box.height, prediction.height) /
+        std::max(box.height, prediction.height);
+      const float score = global ? sim :
+        0.72f * sim + 0.20f * box_iou(prediction, box) + 0.08f * shape;
+      if (score > best.score) {
+        second = best.score;
+        best = {i, score, sim, anchor, std::move(feature)};
+      } else {
+        second = std::max(second, score);
+      }
+    }
+  };
+  scan(local, false);
+  const bool global = best.index < 0;
+  if (global) {scan(remote, true);}
+  const float margin = best.score - second;
+  st.sim = best.sim;
+  if (best.index < 0 || margin < params_.ambiguity_margin) {
+    t.stable = 0;
     st.lost = true;
+    st.missed = ++t.misses;
+    st.searching = t.misses >= std::max(1, params_.search_after);
     return st;
   }
-  // 候选筛选: 优先上一框邻域 (IoU 达门槛, 通常 1~3 个, 省裁块算力);
-  // 邻域无候选 (目标快速移动/检测抖动) 回退全量, 按置信度截断
-  std::vector<const YoloDetection *> cands;
-  for (const auto & d : dets) {
-    if (box_iou(impl_->box, d.box) >= params_.iou_gate) {
-      cands.push_back(&d);
+
+  const auto & d = dets[best.index];
+  if (global || t.misses) {
+    t.motion.start(bgr, d.box, params_.camera_motion);
+    t.stable = 0;
+  } else {
+    t.motion.correct(d.box);
+    // 始终保留初始模板，只吸收稳定且无明显竞争的高质量样本。
+    if (++t.stable >= 5 && d.conf >= 0.6f && best.anchor >= 0.7f &&
+      margin >= 0.12f && best.sim < 0.99f)
+    {
+      if (t.gallery.size() >= 5) {t.gallery.pop_front();}
+      t.gallery.push_back(std::move(best.feature));
+      t.stable = 0;
     }
   }
-  if (cands.empty()) {
-    std::vector<const YoloDetection *> all;
-    for (const auto & d : dets) {
-      all.push_back(&d);
-    }
-    std::sort(all.begin(), all.end(),
-      [](const YoloDetection * a, const YoloDetection * b) {
-        return a->conf > b->conf;
-      });
-    const size_t n = std::min(all.size(),
-      static_cast<size_t>(std::max(1, params_.max_scan)));
-    cands.assign(all.begin(), all.begin() + static_cast<long>(n));
-  }
-  // 余弦相似度最高者胜出 (向量已归一化, 相似度 = 点积)
-  const YoloDetection * best = nullptr;
-  float best_sim = -1.f;
-  for (const auto * d : cands) {
-    const std::vector<float> emb = embed_crop(bgr, d->box);
-    if (emb.empty() || emb.size() != impl_->target.size()) {
-      continue;
-    }
-    float sim = 0.f;
-    for (size_t i = 0; i < emb.size(); ++i) {
-      sim += emb[i] * impl_->target[i];
-    }
-    if (sim > best_sim) {
-      best_sim = sim;
-      best = d;
-    }
-  }
-  if (best == nullptr || best_sim < params_.match_thres) {
-    st.lost = true;
-    st.sim = std::max(0.f, best_sim);
-    return st;
-  }
-  impl_->box = best->box;
+  t.misses = 0;
+  t.class_id = d.class_id;
+  t.box = d.box;
   st.has = true;
-  st.lost = false;
-  st.detection_index = static_cast<int>(best - dets.data());
-  st.box = best->box;
-  st.sim = best_sim;
-  st.name = best->name;
-  st.conf = best->conf;
+  st.detection_index = best.index;
+  st.box = d.box;
+  st.name = d.name;
+  st.conf = d.conf;
   return st;
 }
 

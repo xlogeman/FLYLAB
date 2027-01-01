@@ -18,6 +18,7 @@
 ///   ros2 run flylab_vision yolo_track_node --ros-args
 ///       -p model:=/path/to/xx.onnx -p device:=cuda -p match_thres:=0.35
 #include "common/target_lock.hpp"
+#include "common/reid_selection.hpp"
 #include <memory>
 #include <string>
 #include <vector>
@@ -61,6 +62,7 @@ public:
     rcfg.model_path = reid_model;
     rcfg.use_cuda = cfg.use_cuda;
     TrackParams tparams;
+    configure_motion(*this, tparams);
     tparams.match_thres = static_cast<float>(match_thres);
     tparams.iou_gate = static_cast<float>(iou_gate);
     tparams.max_scan = max_scan;
@@ -110,7 +112,7 @@ protected:
     }
     bool ok = false;
     if (best != nullptr) {
-      ok = tracker_->set_target(bgr, best->box);
+      ok = tracker_->set_target(bgr, best->box, best->class_id);
       if (ok) {
         RCLCPP_INFO(
           get_logger(), "目标已锁定: %s (%.2f), IoU %.2f",
@@ -164,13 +166,13 @@ protected:
       } else if (const auto * hit = target_at(dets, u, v)) {
         stop_tracking();
         clear_roi();
-        tracking_ = tracker_->set_target(bgr, hit->box);
+        tracking_ = tracker_->set_target(bgr, hit->box, hit->class_id);
       }
     }
     std::string json;
     if (tracking_) {
       const auto st = tracker_->update(bgr, dets);
-      track_state_ = st.has ? "TRACK" : "LOST";
+      track_state_ = st.has ? "TRACK" : (st.searching ? "SEARCH" : "LOST");
       last_sim_ = st.sim;
       if (st.has) {
         track_box_ = st.box;
@@ -183,7 +185,7 @@ protected:
       json = st.has ?
         target_box_json(
         st.box, std::string(st.name) + " " + num(st.conf, 2), false) :
-        target_box_json(st.box, "目标丢失", true);
+        target_box_json(st.box, st.searching ? "重新搜索" : "目标丢失", true);
       publish_info();
     } else {
       // 未追踪: 显示全部检测 + 框选区域, 供用户核对框选

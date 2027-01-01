@@ -125,12 +125,9 @@ install(DIRECTORY include/
         DESTINATION include/
 )
 
-# install the launch file
-install(DIRECTORY
-        launch
-        config
-        DESTINATION share/${PROJECT_NAME}/
-)
+# FlyLab provides fly_super.launch.py in flylab_flight.
+install(DIRECTORY config DESTINATION share/${PROJECT_NAME}/)
+install(DIRECTORY launch DESTINATION share/${PROJECT_NAME}/ OPTIONAL)
 
 
 ament_package()

@@ -149,6 +149,7 @@ private:
     std::ostringstream os;
     // count = 全部检出数 (可能 > 3, 不能用 len(items) 代替, 面板汇总行用)
     os << "{\"src\":\"detect\",\"count\":" << results.size()
+       << ",\"track_state\":\"" << selection_.phase() << "\""
        << ",\"sel\":" << selection_.locked() << ",\"items\":[";
     for (size_t i = 0; i < n; ++i) {
       const auto & d = *sorted[i];

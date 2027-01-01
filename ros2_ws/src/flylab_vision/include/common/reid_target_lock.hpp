@@ -8,7 +8,7 @@
 
 namespace flylab_vision
 {
-// 只在首次命中时创建推理会话。浏览时不推理, 取消后复用会话。
+// 只在首次命中时创建推理会话。浏览时不推理，取消后复用会话。
 template<class Detection>
 class ReidTargetLock
 {
@@ -25,8 +25,16 @@ public:
 
   bool locked() const {return enabled_ ? class_id_ >= 0 : fallback_.locked();}
 
+  const char * phase() const
+  {
+    if (!locked()) {return "IDLE";}
+    if (!enabled_) {return fallback_.state().has ? "TRACK" : "LOST";}
+    return phase_;
+  }
+
   void reset()
   {
+    phase_ = "IDLE";
     class_id_ = -1;
     fallback_.reset();
     if (tracker_) {
@@ -34,7 +42,7 @@ public:
     }
   }
 
-  // 返回原候选的指针, 仅当前帧有效。空白点击保留原选定。
+  // 返回原候选的指针，仅当前帧有效。空白点击保留原选定。
   const Detection * update(
     const cv::Mat & bgr, const std::vector<Detection> & dets,
     const cv::Point * click = nullptr)
@@ -48,7 +56,7 @@ public:
         }
       } catch (const std::exception & e) {
         enabled_ = false;
-        warn_(std::string("ReID 加载失败, 本节点改用轻量关联: ") + e.what());
+        warn_(std::string("ReID 加载失败，本节点改用轻量关联: ") + e.what());
       }
     }
     if (!enabled_) {
@@ -59,11 +67,12 @@ public:
       return fallback_.update(dets).det;
     }
     if (hit) {
-      if (!tracker_->set_target(bgr, hit->box)) {
+      if (!tracker_->set_target(bgr, hit->box, hit->class_id)) {
         reset();
-        warn_("目标裁块无效, 已取消选定");
+        warn_("目标裁块无效，已取消选定");
         return nullptr;
       }
+      phase_ = "TRACK";
       class_id_ = hit->class_id;
       return hit;
     }
@@ -71,7 +80,7 @@ public:
       return nullptr;
     }
 
-    // 仅复制框和元数据, 不再次运行检测器, 不按框坐标猜测掩膜归属。
+    // 仅复制框和元数据，不再次运行检测器，不按框坐标猜测掩膜归属。
     std::vector<YoloDetection> boxes;
     std::vector<const Detection *> originals;
     for (const auto & d : dets) {
@@ -81,10 +90,12 @@ public:
       }
     }
     const auto match = tracker_->update(bgr, boxes);
+    phase_ = match.has ? "TRACK" : (match.searching ? "SEARCH" : "LOST");
     return match.has ? originals.at(match.detection_index) : nullptr;
   }
 
 private:
+  const char * phase_ = "IDLE";
   bool enabled_ = false;
   int class_id_ = -1;
   ReidConfig cfg_;

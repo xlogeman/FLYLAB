@@ -9,7 +9,7 @@
 ///   4. 面板数据: {"src":"seg", ...} 发 /flylab/algo_info (~30Hz 限频,
 ///      摘要 = 实例数 + 主目标 [最高置信度] 的类别/位置/尺寸/掩码占比)
 ///   5. 画面点选 (通用, 基类统一订阅 /flylab/vision_select): 单击画面
-///      锁定命中实例, 默认 ReID 外观匹配同类候选 (use_reid:=false 用
+///      锁定命中实例，默认用 ReID 匹配同类候选 (use_reid:=false 使用
 ///      轻量关联), 选定后画面/面板只显示该实例, 并持续发布其实例掩码到
 ///      flylab_control::topics::SEG_TARGET_MASK_TOPIC (mono8 原图尺寸,
 ///      255=目标; 丢失帧发全零, 未选定不发布) —— 下游用户: UAST 掩膜
@@ -213,6 +213,7 @@ private:
     // count = 全部检出数 (可能 > 3, 不能用 len(items) 代替, 面板汇总行用);
     // sel = 选定锁定态 (地面站据此切换右栏"取消选定"按钮的可用性)
     os << "{\"src\":\"seg\",\"count\":" << last_count_
+       << ",\"track_state\":\"" << selection_.phase() << "\""
        << ",\"sel\":" << (selection_.locked() ? 1 : 0) << ",\"items\":[";
     for (size_t i = 0; i < n; ++i) {
       const auto & d = *sorted[i];

@@ -49,6 +49,7 @@ _TRACK_STATE_TEXT = {
     'SELECTED': '已框选',
     'TRACK': '追踪中',
     'LOST': '目标丢失',
+    'SEARCH': '重新搜索',
 }
 
 # 降落状态机 -> 界面文案
@@ -193,7 +194,7 @@ def _track_fields(data):
     if data.get('cls'):
         out['目标'] = f"{data['cls']} {data.get('conf', 0.0):.2f}"
     sim = data.get('sim')
-    if sim is not None and data.get('state') in ('TRACK', 'LOST'):
+    if sim is not None and data.get('state') in ('TRACK', 'LOST', 'SEARCH'):
         out['相似度'] = f'{sim:.2f}'
     # 当前目标距离 (米): 直线距 dist = 高度/sin视线俯角 (沿视线到目标),
     # 水平距 dist_h = 高度/tan视线俯角; 视线俯角与飞控位置都有效时节点
@@ -325,6 +326,11 @@ SECTIONS = {
     },
     'seg': {
         'title': '实例分割',
+        # 点选锁定态随 track_state 动态显示在分组标题里 (同 track 分组;
+        # IDLE=未选目标, SEARCH=重新搜索)
+        'title_fn': lambda d: (
+            '实例分割 · ' + _TRACK_STATE_TEXT.get(
+                d.get('track_state', 'IDLE'), '未选目标')) if d else '实例分割',
         # 表格模式: 前 3 个实例并列成列 (节点端按置信度降序), 目标数不足整列隐藏;
         # 检出数为汇总行, 置于表格上方跨全部列
         'table': 3,
@@ -384,6 +390,11 @@ SECTIONS = {
     },
     'detect': {
         'title': '目标检测',
+        # 点选锁定态随 track_state 动态显示在分组标题里 (同 track 分组;
+        # IDLE=未选目标, SEARCH=重新搜索)
+        'title_fn': lambda d: (
+            '目标检测 · ' + _TRACK_STATE_TEXT.get(
+                d.get('track_state', 'IDLE'), '未选目标')) if d else '目标检测',
         # 表格模式: 前 3 个目标并列成列 (节点端按置信度降序), 目标数不足
         # 整列隐藏; 检出数为汇总行置于表格上方跨全部列 (多类别, 有类别行)
         'table': 3,

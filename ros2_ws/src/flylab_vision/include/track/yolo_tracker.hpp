@@ -25,7 +25,11 @@ struct ReidConfig
 struct TrackParams
 {
   float match_thres = 0.30f;     // 余弦相似度匹配阈值, 低于视为丢失
-  float iou_gate = 0.10f;        // 上一框邻域候选门槛 (邻域外不裁块省算力)
+  float iou_gate = 0.10f;        // 预测框邻域门槛
+  float recovery_thres = 0.65f;
+  float ambiguity_margin = 0.06f;
+  int search_after = 8;
+  bool camera_motion = true;
   int max_scan = 15;             // 全量兜底扫描时按置信度截断的候选数
 };
 
@@ -35,10 +39,12 @@ float box_iou(const cv::Rect2f & a, const cv::Rect2f & b);
 /// 单帧跟踪状态
 struct TrackState
 {
+  bool searching = false;
+  int missed = 0;
   bool has = false;              // 本帧锁定到目标 (box/sim 有效)
   bool lost = false;             // 追踪中但本帧无匹配 (box = 最后已知位置)
   cv::Rect2f box;                // 目标框 (原图像素)
-  int detection_index = -1;      // 本帧输入候选的索引, 保留对应实例掩膜
+  int detection_index = -1;      // 本帧输入候选的索引，保留对应实例掩膜
   float sim = 0.f;               // 与目标外观的余弦相似度 0~1
   std::string name;              // 匹配检测的类别名
   float conf = 0.f;              // 匹配检测的置信度
@@ -46,7 +52,7 @@ struct TrackState
 
 /// 单目标跟踪器 —— 检测框 + ReID 外观匹配 (检测由 YoloDetector 负责,
 /// 本类只做身份关联): 目标框裁块出 512 维嵌入向量, 逐帧在检测候选里找
-/// 余弦相似度最高者续跟。纯算法, 不含 ROS / 窗口显示; 单实例单线程使用。
+/// 外观与运动一致的候选续跟。纯算法, 不含 ROS / 窗口显示; 单实例单线程使用。
 class YoloTracker
 {
 public:
@@ -56,15 +62,13 @@ public:
 
   /// 锁定目标: 从图内 box 裁块提取外观向量, 开始跟踪
   /// (区域越界/退化裁不出有效块时返回 false)
-  bool set_target(const cv::Mat & bgr, const cv::Rect2f & box);
+  bool set_target(const cv::Mat & bgr, const cv::Rect2f & box, int class_id = -1);
 
   /// 取消跟踪 (清外观向量, 回到未跟踪态)
   void reset();
 
   /// 逐帧更新: 在检测结果里续跟目标。
-  /// 候选优先取上一框邻域 (IoU >= iou_gate, 通常 1~3 个, 裁块省算力),
-  /// 邻域无候选 (目标快速移动) 回退全量并按置信度截断 max_scan 个;
-  /// 最佳余弦相似度 >= match_thres 续跟, 否则本帧丢失 (box 保持末位置)
+  /// 运动预测与外观联合匹配，局部失败时全局重搜。
   TrackState update(const cv::Mat & bgr, const std::vector<YoloDetection> & dets);
 
   /// CUDA EP 是否真正生效 (use_cuda=true 但注册失败时为 false, 已回退 CPU)
