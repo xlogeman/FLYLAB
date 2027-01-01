@@ -128,6 +128,17 @@ void profile_test(const ReidConfig & cfg)
       check(tracker.update(frame, {d}).has && tracker.metrics().crops == 1, "keep target");
     }
   }
+  TrackParams motion;
+  for (auto mode : {TrackProfile::Light, TrackProfile::Standard,
+    TrackProfile::Stabilized, TrackProfile::Enhanced})
+  {
+    motion.profile = mode;
+    motion.camera_motion = true;
+    check(motion.use_camera_motion() ==
+      (mode == TrackProfile::Stabilized || mode == TrackProfile::Enhanced), "motion profile");
+    motion.camera_motion = false;
+    check(!motion.use_camera_motion(), "explicit motion disable");
+  }
   tracker.set_profile(TrackProfile::Light);
   check(!tracker.update(frame, {d}).has, "switch resets");
   check(tracker.set_target(frame, d.box, 1), "light init");

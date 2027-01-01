@@ -50,7 +50,7 @@ public:
     const auto iou_gate = declare_parameter<double>("iou_gate", 0.10);
     const auto max_scan = declare_parameter<int>("max_scan", 15);
 
-    // ---------- 模型 (启动即加载, 失败抛异常直接终止暴露配置问题) ----------
+    // ---------- 模型 ----------
     YoloConfig cfg;
     cfg.model_path = model;
     cfg.input_size = input_size;
@@ -58,37 +58,37 @@ public:
     cfg.iou_thres = static_cast<float>(iou);
     cfg.use_cuda = device == "cuda";
     detector_ = std::make_unique<YoloDetector>(cfg);
-    ReidConfig rcfg;
-    rcfg.model_path = reid_model;
-    rcfg.use_cuda = cfg.use_cuda;
-    TrackParams tparams;
+    reid_.model_path = reid_model;
+    reid_.use_cuda = cfg.use_cuda;
     profile_.subscribe(*this);
-    configure_motion(*this, tparams);
-    tparams.match_thres = static_cast<float>(match_thres);
-    tparams.iou_gate = static_cast<float>(iou_gate);
-    tparams.max_scan = max_scan;
-    tracker_ = make_tracker(rcfg, tparams);
-    RCLCPP_INFO(
-      get_logger(),
-      "模型加载完成: 检测 %s [%s], 外观 %s [%s], 匹配阈值 %.2f",
-      model.c_str(), detector_->cuda_active() ? "cuda" : "cpu",
-      reid_model.c_str(), tracker_->cuda_active() ? "cuda" : "cpu",
-      tparams.match_thres);
+    configure_motion(*this, params_);
+    params_.match_thres = static_cast<float>(match_thres);
+    params_.iou_gate = static_cast<float>(iou_gate);
+    params_.max_scan = max_scan;
     if (cfg.use_cuda && !detector_->cuda_active()) {
       RCLCPP_WARN(
         get_logger(), "检测 CUDA EP 注册失败, 已回退 CPU: %s",
         detector_->cuda_error().c_str());
     }
-    if (cfg.use_cuda && !tracker_->cuda_active()) {
-      RCLCPP_WARN(
-        get_logger(), "外观 CUDA EP 注册失败, 已回退 CPU: %s",
-        tracker_->cuda_error().c_str());
-    }
-
     log_ready("目标追踪");
   }
 
 protected:
+  bool prepare_tracker() override
+  {
+    if (tracker_) {return true;}
+    try {
+      tracker_ = make_tracker(reid_, params_);
+    } catch (const std::exception & e) {
+      RCLCPP_ERROR(get_logger(), "Tracker initialization failed: %s", e.what());
+      return false;
+    }
+    if (params_.profile != TrackProfile::Light && reid_.use_cuda && !tracker_->cuda_active()) {
+      RCLCPP_WARN(get_logger(), "ReID CUDA fallback: %s", tracker_->cuda_error().c_str());
+    }
+    return true;
+  }
+
   void stop_tracking() override
   {
     TrackNodeBase::stop_tracking();
@@ -141,7 +141,7 @@ protected:
        // force 上屏 = 状态切换 (非逐帧), 检出行归零
        << "\"count\":" << (force ? 0 : static_cast<int>(last_count_));
     if (!force) {
-      os << frame_metrics_.json(tracker_->metrics(),
+      os << frame_metrics_.json(tracker_ ? tracker_->metrics() : TrackMetrics{},
         profile_.current != TrackProfile::Light, profile_.current);
     }
   }
@@ -155,18 +155,22 @@ protected:
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
     takeover_->notify_frame();   // 反控图像断流看门狗喂狗
-    const auto previous = profile_.current;
-    if (profile_.changed()) {
-      if (previous == TrackProfile::Light || profile_.current == TrackProfile::Light) {
-        stop_tracking();
-      }
-      tracker_->set_profile(profile_.current);
-    }
     frame_metrics_.begin();
     frame_detections_ = detector_->detect(bgr);
     frame_metrics_.detected();
     const auto & dets = frame_detections_;
-    last_count_ = dets.size();
+    last_count_ = frame_detections_.size();
+    if (!profile_.ready()) {return browse_annotations(frame_detections_);}
+    const auto previous = profile_.current;
+    if (profile_.changed()) {
+      if (previous == TrackProfile::Light || profile_.current == TrackProfile::Light) {
+        stop_tracking();
+        tracker_.reset();
+      } else if (tracker_) {
+        tracker_->set_profile(profile_.current);
+      }
+      params_.profile = profile_.current;
+    }
     const auto st = track_frame(bgr, dets, [&]() -> const auto & {return dets;});
     std::string json;
     if (is_tracking()) {
@@ -209,6 +213,8 @@ private:
   std::string last_name_;
   float last_conf_ = 0.f;
   float last_sim_ = 0.f;
+  ReidConfig reid_;
+  TrackParams params_;
   ProfileControl profile_;
   FrameMetrics frame_metrics_;
   std::vector<YoloDetection> frame_detections_;

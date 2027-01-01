@@ -33,7 +33,6 @@ public:
       tracker_->set_profile(profile);
     }
     params_.profile = profile;
-    params_.camera_motion = profile == TrackProfile::Enhanced || profile == TrackProfile::Stabilized;
   }
 
   bool locked() const {return enabled_ ? class_id_ >= 0 : fallback_.locked();}

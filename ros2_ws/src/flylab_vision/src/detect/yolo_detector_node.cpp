@@ -93,11 +93,12 @@ public:
 protected:
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
-    if (profile_.changed()) {selection_.set_profile(profile_.current);}
     frame_metrics_.begin();
     const auto results = detector_->detect(bgr);
     frame_metrics_.detected();
     last_count_ = results.size();
+    if (!profile_.ready()) {return to_annotations_json(results, algo_group());}
+    if (profile_.changed()) {selection_.set_profile(profile_.current);}
     bool reset = false;
     cv::Point point;
     const bool event = consume_selection(reset, point.x, point.y);

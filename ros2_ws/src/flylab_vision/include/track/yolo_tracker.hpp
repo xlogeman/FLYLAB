@@ -32,6 +32,11 @@ struct TrackParams
   int search_after = 8;
   TrackProfile profile = TrackProfile::Enhanced;
   bool camera_motion = true;
+  bool use_camera_motion() const
+  {
+    return camera_motion &&
+           (profile == TrackProfile::Enhanced || profile == TrackProfile::Stabilized);
+  }
   int max_scan = 15;             // 全量兜底扫描时按置信度截断的候选数
 };
 

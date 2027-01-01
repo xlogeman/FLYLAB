@@ -19,9 +19,23 @@ public:
         for (auto p : {TrackProfile::Light, TrackProfile::Standard,
           TrackProfile::Stabilized, TrackProfile::Enhanced})
         {
-          if (msg.data == profile_name(p)) {requested_.store(p);}
+          if (msg.data == profile_name(p)) {
+            requested_.store(p);
+            received_.store(true);
+            break;
+          }
         }
       });
+  }
+
+  // Latched ROI and profile are delivered independently. Keep pending selections
+  // until the first profile arrives, with a bounded grace period for standalone use.
+  bool ready()
+  {
+    if (received_.load()) {return true;}
+    const auto now = TrackClock::now();
+    if (first_frame_ == TrackClock::time_point{}) {first_frame_ = now;}
+    return now - first_frame_ >= std::chrono::milliseconds(500);
   }
 
   bool changed()
@@ -34,6 +48,8 @@ public:
   TrackProfile current = TrackProfile::Enhanced;
 
 private:
+  TrackClock::time_point first_frame_{};
+  std::atomic<bool> received_{false};
   std::atomic<TrackProfile> requested_{TrackProfile::Enhanced};
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr sub_;
 };

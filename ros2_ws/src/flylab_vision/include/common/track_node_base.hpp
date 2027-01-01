@@ -6,6 +6,8 @@
 #include <cmath>
 #include <iomanip>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 
@@ -83,7 +85,7 @@ protected:
   /// 复位内部追踪器与追踪标志 (consume_begin 换目标时调用)
   virtual void stop_tracking()
   {
-    tracker_->reset();
+    if (tracker_) {tracker_->reset();}
     track_box_ = {};
     track_state_ = "IDLE";
   }
@@ -93,7 +95,7 @@ protected:
   TrackState track_frame(
     const cv::Mat & bgr, const std::vector<YoloDetection> & dets, Candidates candidates)
   {
-    tracker_->begin_frame();
+    if (tracker_) {tracker_->begin_frame();}
     consume_begin(bgr);
     bool reset = false;
     int u = 0, v = 0;
@@ -106,19 +108,20 @@ protected:
         if (const auto * hit = target_at(choices, u, v)) {
           stop_tracking();
           clear_roi();
-          if (!tracker_->select_detection(bgr, *hit)) {
+          if (prepare_tracker() && !tracker_->select_detection(bgr, *hit)) {
             RCLCPP_WARN(get_logger(), "点选目标初始化失败");
           }
         }
       }
     }
-    const auto st = tracker_->update(bgr, dets);
+    const auto st = tracker_ ? tracker_->update(bgr, dets) : TrackState{};
     track_state_ = !is_tracking() && has_roi_ ? "SELECTED" : st.phase();
     if (st.has) {track_box_ = st.box;}
     servo_follow(st.box, bgr, st.has);
     return st;
   }
   /// 开始追踪 (调用方保证 has_roi_): 用当前帧锁定框选区域内的目标
+  virtual bool prepare_tracker() {return true;}
   virtual void begin_tracking(const cv::Mat & bgr) = 0;
   /// 面板差异字段 (cls/conf/sim[/count]); 前后无逗号要求:
   /// 基类在 "state", 之后与 ,"w" 之前留空位
@@ -129,15 +132,28 @@ protected:
   /// (复位后重新锁定; 锁定需要当前帧, 故不在 ROS 回调里直接做)
   void consume_begin(const cv::Mat & bgr)
   {
-    if (!begin_req_) {
-      return;
+    std::optional<cv::Rect2f> pending;
+    bool begin;
+    {
+      std::lock_guard<std::mutex> guard(request_mutex_);
+      pending = pending_roi_;
+      pending_roi_.reset();
+      begin = begin_req_;
+      begin_req_ = false;
     }
-    begin_req_ = false;
-    if (has_roi_) {
+    if (pending) {
+      if (pending->empty()) {
+        clear_roi();
+        return;
+      }
+      roi_ = *pending;
+      has_roi_ = true;
+    }
+    if (begin && has_roi_) {
       if (is_tracking()) {
         stop_tracking();
       }
-      begin_tracking(bgr);
+      if (prepare_tracker()) {begin_tracking(bgr);} else {clear_roi();}
     }
   }
 
@@ -260,14 +276,9 @@ private:
     // {"reset":true} 清除框选 (追踪算法停止时地面站发, latched 话题上的
     // 旧 ROI 不再投递给重连的节点)
     if (msg.data.find("\"reset\"") != std::string::npos) {
-      if (has_roi_) {
-        clear_roi();
-        if (!is_tracking()) {
-          track_state_ = "IDLE";
-          publish_info(true);
-        }
-        RCLCPP_INFO(get_logger(), "框选区域已清除");
-      }
+      std::lock_guard<std::mutex> guard(request_mutex_);
+      pending_roi_ = cv::Rect2f{};
+      begin_req_ = false;
       return;
     }
     // {"roi":[x,y,w,h]} (显示帧像素, 与转发帧同一坐标系); 手写提取数字
@@ -302,22 +313,18 @@ private:
       RCLCPP_WARN(get_logger(), "框选区域无效: %s", msg.data.c_str());
       return;
     }
-    roi_ = cv::Rect2f(
+    std::lock_guard<std::mutex> guard(request_mutex_);
+    pending_roi_ = cv::Rect2f(
       static_cast<float>(v[0]), static_cast<float>(v[1]),
       static_cast<float>(v[2]), static_cast<float>(v[3]));
-    has_roi_ = true;
-    // 松开即开始: 帧上下文里锁定 (不依赖后续 begin; 追踪中即换目标)
     begin_req_ = true;
-    RCLCPP_INFO(
-      get_logger(), "收到目标框选区域: (%.0f, %.0f, %.0fx%.0f)",
-      roi_.x, roi_.y, roi_.width, roi_.height);
-    publish_info(true);
   }
 
   void on_ctl(const std_msgs::msg::String & msg)
   {
     if (msg.data == "track_begin") {
       // 帧上下文里锁定 (需要当前帧); 追踪中收到且带新框选即换目标
+      std::lock_guard<std::mutex> guard(request_mutex_);
       begin_req_ = true;
     } else if (msg.data.rfind("track_takeover_start", 0) == 0) {
       // 目标追踪反控 (接管控制菜单): 可带模式后缀 "track_takeover_start
@@ -344,6 +351,8 @@ private:
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr roi_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr ctl_sub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr info_pub_;
+  std::mutex request_mutex_;
+  std::optional<cv::Rect2f> pending_roi_;  // nullopt: unchanged, empty rect: clear
   bool begin_req_ = false;   // 框选/track_begin 锁定请求 (帧上下文消费)
   std::chrono::steady_clock::time_point info_last_;
 };

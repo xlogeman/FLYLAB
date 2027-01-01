@@ -186,7 +186,6 @@ void YoloTracker::set_profile(TrackProfile profile)
     reset();
   }
   params_.profile = profile;
-  params_.camera_motion = profile == TrackProfile::Enhanced || profile == TrackProfile::Stabilized;
   impl_->restart_motion = true;
   impl_->verified = impl_->skipped = 0;
 }
@@ -208,7 +207,7 @@ bool YoloTracker::set_target(const cv::Mat & bgr, const cv::Rect2f & box, int cl
     metrics_.crops = 1;
   }
   impl_->class_id = class_id;
-  impl_->motion.start(bgr, box, params_.camera_motion);
+  impl_->motion.start(bgr, box, params_.use_camera_motion());
   impl_->target = emb;
   impl_->box = box;
   impl_->tracking = true;
@@ -238,7 +237,7 @@ TrackState YoloTracker::update(
   auto & t = *impl_;
   const auto start = TrackClock::now();
   if (t.restart_motion) {
-    t.motion.start(bgr, t.box, params_.camera_motion);
+    t.motion.start(bgr, t.box, params_.use_camera_motion());
     t.restart_motion = false;
   }
   const auto prediction = t.motion.predict(bgr);
@@ -348,7 +347,7 @@ TrackState YoloTracker::update(
       margin >= 0.12f ? std::min(3, t.verified + 1) : 0;
   }
   if (global || t.misses) {
-    t.motion.start(bgr, d.box, params_.camera_motion);
+    t.motion.start(bgr, d.box, params_.use_camera_motion());
     t.stable = 0;
   } else {
     t.motion.correct(d.box);
