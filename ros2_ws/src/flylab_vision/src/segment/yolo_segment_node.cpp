@@ -112,7 +112,9 @@ public:
 protected:
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
+    frame_metrics_.begin();
     const auto results = detector_->segment(bgr);
+    frame_metrics_.detected();
     last_count_ = results.size();
     bool reset = false;
     cv::Point point;
@@ -213,6 +215,7 @@ private:
     // count = 全部检出数 (可能 > 3, 不能用 len(items) 代替, 面板汇总行用);
     // sel = 选定锁定态 (地面站据此切换右栏"取消选定"按钮的可用性)
     os << "{\"src\":\"seg\",\"count\":" << last_count_
+       << selection_.performance(frame_metrics_)
        << ",\"track_state\":\"" << selection_.phase() << "\""
        << ",\"sel\":" << (selection_.locked() ? 1 : 0) << ",\"items\":[";
     for (size_t i = 0; i < n; ++i) {
@@ -247,6 +250,7 @@ private:
   }
 
   std::unique_ptr<YoloSegmentDetector> detector_;
+  FrameMetrics frame_metrics_;
   ReidTargetLock<YoloSegmentDetection> selection_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr info_pub_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr mask_pub_;

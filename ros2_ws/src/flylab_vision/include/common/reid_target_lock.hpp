@@ -25,6 +25,11 @@ public:
 
   bool locked() const {return enabled_ ? class_id_ >= 0 : fallback_.locked();}
 
+  std::string performance(const FrameMetrics & frame) const
+  {
+    return frame.json(tracker_ ? tracker_->metrics() : TrackMetrics{}, enabled_);
+  }
+
   const char * phase() const
   {
     if (!locked()) {return "IDLE";}
@@ -47,6 +52,7 @@ public:
     const cv::Mat & bgr, const std::vector<Detection> & dets,
     const cv::Point * click = nullptr)
   {
+    if (tracker_) {tracker_->begin_frame();}
     const auto * hit = click ? target_at(dets, click->x, click->y) : nullptr;
     if (hit && enabled_ && !tracker_) {
       try {

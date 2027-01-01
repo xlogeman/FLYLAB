@@ -92,7 +92,9 @@ public:
 protected:
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
+    frame_metrics_.begin();
     const auto results = detector_->detect(bgr);
+    frame_metrics_.detected();
     last_count_ = results.size();
     bool reset = false;
     cv::Point point;
@@ -123,6 +125,7 @@ protected:
   }
 
 private:
+  FrameMetrics frame_metrics_;
   ReidTargetLock<YoloDetection> selection_;
   /// 面板数据 {"src":"detect", "items":[...]}: ~30Hz 限频 (对齐地面站 33ms
   /// 轮询, 值不变时面板端自动去重)。items = 按置信度降序的前 3 目标
@@ -149,6 +152,7 @@ private:
     std::ostringstream os;
     // count = 全部检出数 (可能 > 3, 不能用 len(items) 代替, 面板汇总行用)
     os << "{\"src\":\"detect\",\"count\":" << results.size()
+       << selection_.performance(frame_metrics_)
        << ",\"track_state\":\"" << selection_.phase() << "\""
        << ",\"sel\":" << selection_.locked() << ",\"items\":[";
     for (size_t i = 0; i < n; ++i) {

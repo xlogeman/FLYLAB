@@ -173,11 +173,14 @@ std::vector<float> YoloTracker::embed_crop(
 
 bool YoloTracker::set_target(const cv::Mat & bgr, const cv::Rect2f & box, int class_id)
 {
+  const auto start = TrackClock::now();
   const std::vector<float> emb = embed_crop(bgr, box);
   if (emb.empty()) {
     return false;
   }
   reset();
+  metrics_.reid_ms = elapsed_ms(start);
+  metrics_.crops = 1;
   impl_->class_id = class_id;
   impl_->motion.start(bgr, box, params_.camera_motion);
   impl_->target = emb;
@@ -188,6 +191,7 @@ bool YoloTracker::set_target(const cv::Mat & bgr, const cv::Rect2f & box, int cl
 
 void YoloTracker::reset()
 {
+  metrics_ = {};
   impl_->gallery.clear();
   impl_->misses = impl_->stable = 0;
   impl_->class_id = -1;
@@ -204,7 +208,10 @@ TrackState YoloTracker::update(
   }
   st.box = impl_->box;
   auto & t = *impl_;
+  const auto start = TrackClock::now();
   const auto prediction = t.motion.predict(bgr);
+  metrics_.motion_ms = elapsed_ms(start);
+  metrics_.gallery = static_cast<int>(t.gallery.size());
   const bool search = t.misses >= std::max(1, params_.search_after);
   std::vector<int> local, remote;
   for (size_t i = 0; i < dets.size(); ++i) {
@@ -231,7 +238,10 @@ TrackState YoloTracker::update(
     }
     for (int i : ids) {
       const auto & box = dets[i].box;
+      const auto crop_start = TrackClock::now();
       auto feature = embed_crop(bgr, box);
+      metrics_.reid_ms += elapsed_ms(crop_start);
+      ++metrics_.crops;
       if (feature.size() != t.target.size()) {continue;}
       auto cosine = [&](const std::vector<float> & ref) {
         return std::inner_product(feature.begin(), feature.end(), ref.begin(), 0.f);
@@ -265,6 +275,7 @@ TrackState YoloTracker::update(
     t.stable = 0;
     st.lost = true;
     st.missed = ++t.misses;
+    metrics_.missed = st.missed;
     st.searching = t.misses >= std::max(1, params_.search_after);
     return st;
   }
@@ -284,6 +295,8 @@ TrackState YoloTracker::update(
       t.stable = 0;
     }
   }
+  metrics_.similarity = best.sim;
+  metrics_.gallery = static_cast<int>(t.gallery.size());
   t.misses = 0;
   t.class_id = d.class_id;
   t.box = d.box;

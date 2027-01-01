@@ -9,6 +9,7 @@
 #include <opencv2/core.hpp>
 
 #include "detect/yolo_detector.hpp"
+#include "track/track_metrics.hpp"
 
 namespace flylab_vision
 {
@@ -60,6 +61,9 @@ public:
   YoloTracker(const ReidConfig & reid_cfg, const TrackParams & params = {});
   ~YoloTracker();
 
+  void begin_frame() {metrics_ = {};}
+  const TrackMetrics & metrics() const {return metrics_;}
+
   /// 锁定目标: 从图内 box 裁块提取外观向量, 开始跟踪
   /// (区域越界/退化裁不出有效块时返回 false)
   bool set_target(const cv::Mat & bgr, const cv::Rect2f & box, int class_id = -1);
@@ -82,6 +86,7 @@ private:
   std::vector<float> embed_crop(
     const cv::Mat & bgr, const cv::Rect2f & box) const;
   std::unique_ptr<Impl> impl_;   // pimpl: 隔离 onnxruntime 依赖
+  TrackMetrics metrics_;
   TrackParams params_;
 };
 

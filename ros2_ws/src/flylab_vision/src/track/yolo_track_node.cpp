@@ -100,7 +100,7 @@ protected:
   /// 用框选区域兜底 (漏检目标也能跟)
   void begin_tracking(const cv::Mat & bgr) override
   {
-    const auto dets = detector_->detect(bgr);
+    const auto & dets = frame_detections_;
     const YoloDetection * best = nullptr;
     float best_iou = 0.01f;   // 低于此 IoU 视为框内无检测
     for (const auto & d : dets) {
@@ -141,6 +141,9 @@ protected:
        << "\"sim\":" << num(last_sim_, 2) << ","
        // force 上屏 = 状态切换 (非逐帧), 检出行归零
        << "\"count\":" << (force ? 0 : static_cast<int>(last_count_));
+    if (!force) {
+      os << frame_metrics_.json(tracker_->metrics());
+    }
   }
 
   void log_first_infer(long ms) override
@@ -152,8 +155,12 @@ protected:
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
     takeover_->notify_frame();   // 反控图像断流看门狗喂狗
-    consume_begin(bgr);          // begin 帧上下文处理: 锁定需当前帧裁外观块
-    const auto dets = detector_->detect(bgr);
+    tracker_->begin_frame();
+    frame_metrics_.begin();
+    frame_detections_ = detector_->detect(bgr);
+    frame_metrics_.detected();
+    const auto & dets = frame_detections_;
+    consume_begin(bgr);  // 框选初始化复用本帧检测，避免重复推理
     last_count_ = dets.size();
     bool reset = false;
     int u = 0, v = 0;
@@ -219,6 +226,8 @@ private:
   std::string last_name_;
   float last_conf_ = 0.f;
   float last_sim_ = 0.f;
+  FrameMetrics frame_metrics_;
+  std::vector<YoloDetection> frame_detections_;
   size_t last_count_ = 0;
 };
 

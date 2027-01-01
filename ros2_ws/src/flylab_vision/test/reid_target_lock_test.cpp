@@ -88,10 +88,17 @@ void recovery_test(const ReidConfig & cfg)
   check(tracker.set_target(frame, left.box, 1), "initialize");
   frame(cv::Rect(0, 0, 96, 96)).copyTo(frame(cv::Rect(192, 0, 96, 96)));
   frame(cv::Rect(0, 0, 96, 96)).setTo(0);
+  tracker.begin_frame();
   check(tracker.update(frame, {left, right}).detection_index == 1, "local fail global hit");
+  check(tracker.metrics().crops == 2 && tracker.metrics().reid_ms > 0 &&
+    tracker.metrics().similarity > 0.99f, "local and remote measurements");
+  tracker.begin_frame();
   auto st = tracker.update(frame, {right, right});
   check(st.lost && !st.searching && !st.has && st.missed == 1, "ambiguous");
+  tracker.begin_frame();
   st = tracker.update(frame, {});
+  check(tracker.metrics().missed == 2 && tracker.metrics().crops == 0 &&
+    tracker.metrics().similarity < 0 && tracker.metrics().reid_ms == 0, "clear stale metrics");
   check(st.searching && st.lost && st.detection_index == -1, "search");
   st = tracker.update(frame, {right});
   check(st.has && !st.searching && !st.missed, "recover");
