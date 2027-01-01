@@ -234,7 +234,7 @@ struct Candidates
 };
 
 Candidates collect_candidates(
-  const std::vector<YoloDetection> & dets, const cv::Rect2f & prediction,
+  TrackCandidates dets, const cv::Rect2f & prediction,
   const TrackParams & params, int class_id, bool search)
 {
   Candidates groups;
@@ -248,7 +248,7 @@ Candidates collect_candidates(
 }
 
 bool isolated_target(
-  const Candidates & groups, const std::vector<YoloDetection> & dets,
+  const Candidates & groups, TrackCandidates dets,
   const cv::Rect2f & prediction)
 {
   if (groups.local.size() != 1) {return false;}
@@ -262,7 +262,7 @@ bool isolated_target(
 }
 
 void limit_candidates(
-  std::vector<int> & ids, const std::vector<YoloDetection> & dets, int max_scan)
+  std::vector<int> & ids, TrackCandidates dets, int max_scan)
 {
   std::stable_sort(ids.begin(), ids.end(), [&](int a, int b) {
     return dets[a].conf > dets[b].conf;
@@ -313,7 +313,7 @@ cv::Rect2f YoloTracker::predict(const cv::Mat & bgr)
 }
 
 YoloTracker::Association YoloTracker::associate(
-  const cv::Mat & bgr, const std::vector<YoloDetection> & dets, const cv::Rect2f & prediction)
+  const cv::Mat & bgr, TrackCandidates dets, const cv::Rect2f & prediction)
 {
   const auto & t = *impl_;
   auto groups = collect_candidates(
@@ -381,7 +381,7 @@ TrackState YoloTracker::record_miss(float similarity)
 }
 
 TrackState YoloTracker::accept_match(
-  const cv::Mat & bgr, const YoloDetection & d, Association & best)
+  const cv::Mat & bgr, TrackCandidate d, Association & best)
 {
   auto & t = *impl_;
   TrackState st;
@@ -423,7 +423,7 @@ TrackState YoloTracker::accept_match(
 }
 
 TrackState YoloTracker::update(
-  const cv::Mat & bgr, const std::vector<YoloDetection> & dets)
+  const cv::Mat & bgr, TrackCandidates dets)
 {
   if (!impl_->tracking || bgr.empty()) {return {};}
   auto match = associate(bgr, dets, predict(bgr));

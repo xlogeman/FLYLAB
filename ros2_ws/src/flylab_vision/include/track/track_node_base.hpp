@@ -65,7 +65,7 @@ protected:
   // 只有收到点击才请求候选，允许模板追踪器按需加载检测器。
   template<class Candidates>
   TrackState track_frame(
-    const cv::Mat & bgr, const std::vector<YoloDetection> & dets, Candidates candidates)
+    const cv::Mat & bgr, TrackCandidates dets, Candidates candidates)
   {
     session_.begin_frame();
     consume_begin(bgr);

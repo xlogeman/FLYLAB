@@ -95,7 +95,7 @@ public:
     return true;
   }
 
-  TrackState update(const cv::Mat & frame, const std::vector<YoloDetection> & candidates)
+  TrackState update(const cv::Mat & frame, TrackCandidates candidates)
   {
     const auto state = tracker_ ? tracker_->update(frame, candidates) : TrackState{};
     phase_ = state.phase();

@@ -196,7 +196,7 @@ bool ORTracker::initialize(const cv::Mat & bgr, const cv::Rect2f & box)
   return true;
 }
 
-TrackState ORTracker::update(const cv::Mat & bgr, const std::vector<YoloDetection> &)
+TrackState ORTracker::update(const cv::Mat & bgr, TrackCandidates)
 {
   TrackState result;
   if (!tracking()) {return result;}

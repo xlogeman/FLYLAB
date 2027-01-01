@@ -1,3 +1,4 @@
+#include "detect/yolo_detector.hpp"
 #include "segment/mask_hit.hpp"
 #include "track/target_selection.hpp"
 #include <stdexcept>
@@ -30,6 +31,10 @@ void exercise(const ReidConfig & cfg)
     dets[2].mask(cv::Rect(128, 0, 128, 128)).setTo(255);
   }
   const cv::Point right(160, 60), left(20, 40);
+  const TrackCandidates view(dets);
+  check(view.size() == dets.size() && &view[2].box == &dets[2].box &&
+    &view[2].name == &dets[2].name, "candidate view borrows original fields");
+  static_assert(!std::is_constructible_v<TrackCandidates, std::vector<Detection> &&>);
   TargetSelection<Detection> lock;
   int warnings = 0;
   TrackParams params;
@@ -142,25 +147,26 @@ void recovery_test(const ReidConfig & cfg)
   cv::randu(frame, 0, 255);
   YoloDetection left{{0, 0, 96, 96}, 1, "a", 0.9f};
   YoloDetection right{{192, 0, 96, 96}, 1, "b", 0.8f};
+  const std::vector<YoloDetection> both{left, right}, duplicates{right, right}, single{right};
   check(tracker.set_target(frame, left.box, 1), "initialize");
   frame(cv::Rect(0, 0, 96, 96)).copyTo(frame(cv::Rect(192, 0, 96, 96)));
   frame(cv::Rect(0, 0, 96, 96)).setTo(0);
   tracker.begin_frame();
-  check(tracker.update(frame, {left, right}).detection_index == 1, "local fail global hit");
+  check(tracker.update(frame, both).detection_index == 1, "local fail global hit");
   check(tracker.metrics().crops == 2 && tracker.metrics().reid_ms > 0 &&
     tracker.metrics().similarity > 0.99f, "local and remote measurements");
   tracker.begin_frame();
-  auto st = tracker.update(frame, {right, right});
+  auto st = tracker.update(frame, duplicates);
   check(st.lost && !st.searching && !st.has && st.missed == 1, "ambiguous");
   tracker.begin_frame();
   st = tracker.update(frame, {});
   check(tracker.metrics().missed == 2 && tracker.metrics().crops == 0 &&
     tracker.metrics().similarity < 0 && tracker.metrics().reid_ms == 0, "clear stale metrics");
   check(st.searching && st.lost && st.detection_index == -1, "search");
-  st = tracker.update(frame, {right});
+  st = tracker.update(frame, single);
   check(st.has && !st.searching && !st.missed, "recover");
   tracker.reset();
-  st = tracker.update(frame, {right});
+  st = tracker.update(frame, single);
   check(!st.has && !st.lost && !st.searching, "idle");
 }
 
@@ -178,14 +184,15 @@ void association_test()
   params.max_scan = 1;
   YoloTracker limited({}, params);
   check(limited.set_target(frame, target.box, 1), "limited init");
-  const auto first = limited.update(frame, {other, shifted, target});
+  const std::vector<YoloDetection> candidates{other, shifted, target}, tied{target, shifted, target};
+  const auto first = limited.update(frame, candidates);
   check(first.has && first.detection_index == 1, "filter before stable candidate limit");
   params.max_scan = 3;
   YoloTracker tracker({}, params);
   check(tracker.set_target(frame, target.box, 1), "association init");
-  const auto hit = tracker.update(frame, {other, shifted, target});
+  const auto hit = tracker.update(frame, candidates);
   check(hit.has && hit.detection_index == 2, "best overlap keeps original index");
-  const auto tie = tracker.update(frame, {target, shifted, target});
+  const auto tie = tracker.update(frame, tied);
   check(tie.lost && tie.missed == 1 && tie.box == hit.box && tie.detection_index == -1,
     "equal best scores preserve last box without selecting an instance");
 }
@@ -195,20 +202,21 @@ void profile_test(const ReidConfig & cfg)
   cv::Mat frame(128, 160, CV_8UC3);
   cv::randu(frame, 0, 255);
   YoloDetection d{{20, 20, 64, 64}, 1, "a", 0.9f};
+  const std::vector<YoloDetection> single{d}, duplicates{d, d};
   YoloTracker tracker(cfg);
   tracker.set_profile(TrackProfile::Standard);
   check(tracker.set_target(frame, d.box, 1), "standard init");
   for (int crops : {1, 1, 1, 0, 0, 0, 1}) {
     tracker.begin_frame();
-    check(tracker.update(frame, {d}).has && tracker.metrics().crops == crops, "cadence");
+    check(tracker.update(frame, single).has && tracker.metrics().crops == crops, "cadence");
   }
   tracker.begin_frame();
-  check(tracker.update(frame, {d, d}).lost && tracker.metrics().crops == 2, "force verify");
+  check(tracker.update(frame, duplicates).lost && tracker.metrics().crops == 2, "force verify");
   for (auto profile : {TrackProfile::Stabilized, TrackProfile::Enhanced}) {
     tracker.set_profile(profile);
     for (int i = 0; i < 3; ++i) {
       tracker.begin_frame();
-      check(tracker.update(frame, {d}).has && tracker.metrics().crops == 1, "keep target");
+      check(tracker.update(frame, single).has && tracker.metrics().crops == 1, "keep target");
     }
   }
   TrackParams motion;
@@ -223,11 +231,11 @@ void profile_test(const ReidConfig & cfg)
     check(!motion.use_camera_motion(), "explicit motion disable");
   }
   tracker.set_profile(TrackProfile::Light);
-  check(!tracker.update(frame, {d}).has, "switch resets");
+  check(!tracker.update(frame, single).has, "switch resets");
   check(tracker.set_target(frame, d.box, 1), "light init");
-  check(tracker.update(frame, {d}).has && tracker.metrics().crops == 0, "light");
+  check(tracker.update(frame, single).has && tracker.metrics().crops == 0, "light");
   tracker.set_profile(TrackProfile::Standard);
-  check(!tracker.update(frame, {d}).has, "no stale identities");
+  check(!tracker.update(frame, single).has, "no stale identities");
   TargetSelection<YoloDetection> selection;
   selection.configure({}, {}, [](const std::string &) {throw std::runtime_error("load");});
   selection.set_profile(TrackProfile::Light);
@@ -242,6 +250,7 @@ void interface_test(const ReidConfig & cfg, const ORTrackConfig & orcfg)
   const YoloDetection d{{90, 60, 60, 90}, 2, "car", 0.9f};
   TrackParams light;
   light.profile = TrackProfile::Light;
+  const std::vector<YoloDetection> single{d};
   std::vector<std::unique_ptr<ITargetTracker>> engines;
   engines.push_back(make_tracker({}, light));
   engines.push_back(make_tracker(cfg, TrackParams{}));
@@ -251,7 +260,7 @@ void interface_test(const ReidConfig & cfg, const ORTrackConfig & orcfg)
     check(!engine.tracking(), "idle engine");
     check(engine.select_detection(frame, d) && engine.tracking(), "detection init");
     engine.begin_frame();
-    const auto st = engine.update(frame, {d});
+    const auto st = engine.update(frame, single);
     check(st.has && std::string(st.phase()) == "TRACK", "shared result");
     check(st.detection_index == (i == 2 ? -1 : 0), "template never invents mask index");
     engine.reset();

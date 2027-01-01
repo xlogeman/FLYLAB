@@ -2,7 +2,6 @@
 
 #include <string>
 #include <vector>
-#include <type_traits>
 #include <utility>
 #include "common/target_hit.hpp"
 #include "track/tracking_session.hpp"
@@ -48,17 +47,7 @@ public:
     if (!locked()) {return nullptr;}
 
     // 保持原始顺序，按返回索引取实例。类别过滤由 YoloTracker 负责。
-    TrackState match;
-    if constexpr (std::is_same_v<Detection, YoloDetection>) {
-      match = session_.update(bgr, dets);
-    } else {
-      std::vector<YoloDetection> boxes;
-      boxes.reserve(dets.size());
-      for (const auto & d : dets) {
-        boxes.push_back({d.box, d.class_id, d.name, d.conf});
-      }
-      match = session_.update(bgr, boxes);
-    }
+    const auto match = session_.update(bgr, dets);
     return match.has ? &dets.at(match.detection_index) : nullptr;
   }
 

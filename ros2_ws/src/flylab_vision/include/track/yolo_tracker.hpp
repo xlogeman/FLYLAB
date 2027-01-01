@@ -8,7 +8,7 @@
 
 #include <opencv2/core.hpp>
 
-#include "detect/yolo_detector.hpp"
+#include "track/track_candidates.hpp"
 #include "track/target_tracker.hpp"
 
 namespace flylab_vision
@@ -64,7 +64,7 @@ public:
 
   /// 逐帧更新: 在检测结果里续跟目标。
   /// 运动预测与外观联合匹配，局部失败时全局重搜。
-  TrackState update(const cv::Mat & bgr, const std::vector<YoloDetection> & dets) override;
+  TrackState update(const cv::Mat & bgr, TrackCandidates dets) override;
 
   /// CUDA EP 是否真正生效 (use_cuda=true 但注册失败时为 false, 已回退 CPU)
   bool cuda_active() const override;
@@ -76,9 +76,9 @@ private:
   struct Association;
   cv::Rect2f predict(const cv::Mat & bgr);
   Association associate(
-    const cv::Mat & bgr, const std::vector<YoloDetection> & dets, const cv::Rect2f & prediction);
+    const cv::Mat & bgr, TrackCandidates dets, const cv::Rect2f & prediction);
   TrackState record_miss(float similarity);
-  TrackState accept_match(const cv::Mat & bgr, const YoloDetection & d, Association & match);
+  TrackState accept_match(const cv::Mat & bgr, TrackCandidate d, Association & match);
   /// 裁块 -> ReID 推理 -> L2 归一化嵌入向量 (越界/退化裁块返回空)
   std::vector<float> embed_crop(
     const cv::Mat & bgr, const cv::Rect2f & box) const;

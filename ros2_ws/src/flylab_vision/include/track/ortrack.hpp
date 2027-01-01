@@ -35,7 +35,7 @@ public:
   {
     return initialize(bgr, box);
   }
-  TrackState update(const cv::Mat & bgr, const std::vector<YoloDetection> &) override;
+  TrackState update(const cv::Mat & bgr, TrackCandidates) override;
 
   /// 锁定目标: 从图内 box 裁模板 (固定整个追踪过程不更新), 开始跟踪
   /// (区域退化裁不出有效块时返回 false)

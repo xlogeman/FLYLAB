@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 #include "track/tracking_status.hpp"
-#include "detect/yolo_detector.hpp"
+#include "track/track_candidates.hpp"
 #include "track/track_metrics.hpp"
 
 namespace flylab_vision
@@ -36,7 +36,7 @@ class ITargetTracker
 public:
   virtual ~ITargetTracker() = default;
   virtual bool set_target(const cv::Mat &, const cv::Rect2f &, int class_id = -1) = 0;
-  virtual TrackState update(const cv::Mat &, const std::vector<YoloDetection> &) = 0;
+  virtual TrackState update(const cv::Mat &, TrackCandidates) = 0;
   virtual void reset() = 0;
   virtual bool tracking() const = 0;
   virtual bool cuda_active() const = 0;
@@ -45,7 +45,8 @@ public:
   void begin_frame() {metrics_ = {};}
   const TrackMetrics & metrics() const {return metrics_;}
 
-  bool select_detection(const cv::Mat & frame, const YoloDetection & d)
+  template<class Detection>
+  bool select_detection(const cv::Mat & frame, const Detection & d)
   {
     return set_target(frame, d.box, d.class_id);
   }

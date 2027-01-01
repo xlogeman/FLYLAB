@@ -127,6 +127,8 @@ flylab_vision/
 
 **新增算法**：建 `include/<算法>/` + `src/<算法>/`（算法库不碰 ROS）→ 节点继承 `DisplayVisionNode` 实现 `process()` / `clear_json()`，通信零编写 → CMakeLists 两行模板（参考 `yolo_obb_node.cpp`）→ `config.ALGORITHMS` 注册即出现在地面站下拉框（要上面板加 `'panel'` 键 + 发 `{"src": ...}` JSON，见 §4.1）。
 
+追踪器的 `update(frame, candidates)` 接受 `TrackCandidates` 只读视图。检测与分割节点可直接传入具名的结果向量，ORTrack 无候选时传 `{}`。视图按原始顺序读取 `box`、`class_id`、`name` 和 `conf`，不持有图像或掩膜。调用期间源向量必须保持有效，不能将视图缓存到下一帧。匹配成功后用 `TrackState::detection_index` 回查当前帧实例，值为 -1 时没有对应候选。
+
 ### 5.1 检测、分割与追踪面板协议
 
 地面站读取 `/flylab/algo_info` 上的 JSON。面板分组由 `src` 指定，画面标注分组由 `algo` 指定。检测节点的两个分组名不同。

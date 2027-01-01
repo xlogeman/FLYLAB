@@ -87,8 +87,7 @@ flylab_algo(yolo_pose src/pose/yolo_pose.cpp ${ORT_LIB})
 flylab_algo(yolo_segment src/segment/yolo_segment.cpp yolo_detector ${ORT_LIB})
 flylab_algo(yolo_semantic src/semantic/yolo_semantic.cpp ${ORT_LIB})
 # 目标追踪任务 (src/track/, 对应 models/track/): ReID 单目标跟踪
-# (链接 yolo_detector 复用 YoloDetection/色板) + ORTrack 模板匹配式
-flylab_algo(yolo_tracker src/track/yolo_tracker.cpp yolo_detector ${ORT_LIB})
+flylab_algo(yolo_tracker src/track/yolo_tracker.cpp ${ORT_LIB})
 # 目标追踪: ORTrack 模板匹配式单目标跟踪 (CVPR 2025, 纯模板+搜索区前向)
 flylab_algo(ortrack src/track/ortrack.cpp ${ORT_LIB})
 # 手部姿态: WiLoR (CVPR 2025) 两级管线 —— YOLO 手部检测 + 逐手 MANO

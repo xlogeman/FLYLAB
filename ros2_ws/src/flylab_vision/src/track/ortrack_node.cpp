@@ -26,6 +26,7 @@
 #include <string>
 
 #include "classify/yolo_classifier.hpp"
+#include "detect/yolo_detector.hpp"
 #include "track/track_node_base.hpp"
 #include "track/tracker_factory.hpp"
 #include "track/ortrack.hpp"
