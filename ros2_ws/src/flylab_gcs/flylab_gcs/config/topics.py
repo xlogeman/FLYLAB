@@ -74,6 +74,13 @@ LANDING_STATUS_TOPIC = '/flylab/landing_status'
 # 自定义 schema, 右栏"算法信息"面板按运行状态动态显示 (见 panel_sections.py)
 ALGO_INFO_TOPIC = '/flylab/algo_info'
 
+# ---------- 视觉点选 (通用) ----------
+# 画面单击选目标: latched String JSON, {"point":[u,v]} / 取消 {"reset":true}。
+# 与算法类型无关 —— DisplayVisionNode 基类统一订阅, 各算法节点按需消费
+# (实例分割: 点选锁定实例只显示该目标并输出掩码; 其余算法忽略)。
+# 拖拽框选追踪走 TRACK_ROI_TOPIC, 与本话题互不影响
+VISION_SELECT_TOPIC = '/flylab/vision_select'
+
 # ---------- 目标追踪 ----------
 # (流程与 latched 参数话题见 latched_sync.LATCHED_PARAMS 声明表)
 TRACK_ROI_TOPIC = '/flylab/track_roi'

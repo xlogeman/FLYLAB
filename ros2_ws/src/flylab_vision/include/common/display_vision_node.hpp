@@ -71,6 +71,14 @@ public:
     cmd_sub_ = create_subscription<std_msgs::msg::String>(
       cmd_topic, 10,
       [this](const std_msgs::msg::String::SharedPtr msg) {on_cmd(*msg);});
+    // 画面点选 (通用, latched): 地面站单击画面发 {"point":[u,v]}, "取消
+    // 选定"按钮发 {"reset":true} —— 与算法类型无关, 基类统一订阅缓存,
+    // 子类在 process 帧首经 consume_selection() 按需消费 (不消费 = 不
+    // 关心点选, 天然忽略)。解析与线程约定同 track_node_base 的 ROI
+    sel_sub_ = create_subscription<std_msgs::msg::String>(
+      flylab_control::topics::VISION_SELECT_TOPIC,
+      rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local(),
+      [this](const std_msgs::msg::String::SharedPtr msg) {on_select(*msg);});
     // 收帧/推理双回调组 (须配 MultiThreadedExecutor, 见各节点 main):
     // 推理一帧耗时可达几十 ms, 若与收帧同线程, SHM 传输的 buffer 要等
     // take 才归还, 发布端会被背压阻塞 (实测拖慢地面站抓取线程)。
@@ -98,6 +106,22 @@ public:
 protected:
   /// 处理一帧 (BGR), 返回该帧的标注 JSON; 返回空串则本帧不发
   virtual std::string process(const cv::Mat & bgr, int frame_width) = 0;
+
+  /// 画面点选消费 (子类在 process 帧首调用, 与帧上下文同步): 有请求返回
+  /// true 并清空缓存; reset=true 为取消选定, 否则 (u,v) 为原图点击坐标。
+  /// 不调用 = 不关心点选 (请求在缓存里被下一次覆盖, 天然忽略)
+  bool consume_selection(bool & reset, int & u, int & v)
+  {
+    std::lock_guard<std::mutex> lk(sel_mutex_);
+    if (!sel_pending_) {
+      return false;
+    }
+    sel_pending_ = false;
+    reset = sel_reset_;
+    u = sel_u_;
+    v = sel_v_;
+    return true;
+  }
 
   /// 停止时的清屏标注 JSON (发空 items 清掉自己的分组)
   virtual std::string clear_json() const = 0;
@@ -132,6 +156,40 @@ private:
       anno_pub_->publish(out);
       RCLCPP_INFO(get_logger(), "%s已停止", hooks_.start_label);
     }
+  }
+
+  /// 点选消息解析 (手写提取, 不引 JSON 依赖, schema 由地面站保证):
+  /// {"reset":true} / {"point":[u,v]} (显示帧像素, 与转发帧同一坐标系);
+  /// 缓存最新一条, 两条连发 (先点后取消) 时后到覆盖先到
+  void on_select(const std_msgs::msg::String & msg)
+  {
+    std::lock_guard<std::mutex> lk(sel_mutex_);
+    if (msg.data.find("\"reset\"") != std::string::npos) {
+      sel_pending_ = true;
+      sel_reset_ = true;
+      return;
+    }
+    const auto pos = msg.data.find("\"point\"");
+    if (pos == std::string::npos) {
+      return;
+    }
+    const size_t i = msg.data.find('[', pos);
+    if (i == std::string::npos) {
+      return;
+    }
+    const size_t comma = msg.data.find(',', i);
+    const size_t end = msg.data.find(']', comma);
+    if (comma == std::string::npos || end == std::string::npos) {
+      return;
+    }
+    try {
+      sel_u_ = std::stoi(msg.data.substr(i + 1, comma - i - 1));
+      sel_v_ = std::stoi(msg.data.substr(comma + 1, end - comma - 1));
+    } catch (const std::exception &) {
+      return;
+    }
+    sel_pending_ = true;
+    sel_reset_ = false;
   }
 
   void on_image(const sensor_msgs::msg::Image::SharedPtr msg)
@@ -200,6 +258,14 @@ private:
   const Hooks hooks_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr anno_pub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr cmd_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr sel_sub_;
+  // 画面点选缓存 (on_select ROS 线程写, process 帧上下文经
+  // consume_selection 读清, 互斥保护)
+  std::mutex sel_mutex_;
+  bool sel_pending_ = false;
+  bool sel_reset_ = false;
+  int sel_u_ = 0;
+  int sel_v_ = 0;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr img_sub_;
   rclcpp::CallbackGroup::SharedPtr img_group_;
   rclcpp::CallbackGroup::SharedPtr proc_group_;

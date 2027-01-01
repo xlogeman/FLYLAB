@@ -22,6 +22,7 @@ class VideoLabel(QLabel):
     (只取消画框, 不退出框选模式)。"""
 
     bbox_selected = pyqtSignal(int, int, int, int)   # 原图坐标 x, y, w, h
+    point_clicked = pyqtSignal(int, int)   # 原图坐标 u, v (单击点选, 无拖拽)
     zoom_step = pyqtSignal(int)    # 数字变焦: +1 放大 / -1 缩小 (滚轮)
     zoom_reset = pyqtSignal()      # 数字变焦复位 (双击画面)
     pan_moved = pyqtSignal(int, int)   # 变焦拖动平移: 显示坐标位移 (px)
@@ -43,6 +44,7 @@ class VideoLabel(QLabel):
         self._frozen = False      # 框选期间冻结画面
         self._sel_start = None    # QPoint (widget 坐标)
         self._sel_cur = None
+        self._press_pos = None    # 左键按下位置 (释放时判定"单击点选")
         self._pan_start = None    # 变焦拖动平移起点 (QPoint, widget 坐标)
         self._annotations = []    # 模型输出标注 (overlay.py schema)
         self._overlay = OverlayRenderer()   # 标注图元渲染器 (含解码缓存)
@@ -147,6 +149,8 @@ class VideoLabel(QLabel):
         super().wheelEvent(ev)
 
     def mousePressEvent(self, ev):
+        if ev.button() == Qt.LeftButton:
+            self._press_pos = ev.pos()   # 单击点选判定基准 (释放时比对)
         if (self._select_enabled and self._pixmap is not None
                 and ev.button() == Qt.LeftButton):
             self._frozen = True
@@ -188,6 +192,16 @@ class VideoLabel(QLabel):
                     self._sel_start = self._sel_cur = None
                     self._frozen = False
                     self._redraw()
+            # 单击点选 (通用, 与框选模式无关): 按下到松开位移 <6px 视为
+            # 点击 (拖拽归 框选/平移, 不发点), 有画面才发 —— 各视觉算法
+            # 节点按需消费, 与算法是否运行无关
+            if self._press_pos is not None:
+                moved = ev.pos() - self._press_pos
+                if abs(moved.x()) < 6 and abs(moved.y()) < 6 \
+                        and self._pixmap is not None:
+                    p = self._to_image(self._press_pos)
+                    self.point_clicked.emit(p.x(), p.y())
+                self._press_pos = None
         super().mouseReleaseEvent(ev)
 
     def mouseDoubleClickEvent(self, ev):

@@ -54,6 +54,8 @@ constexpr const char * LANDING_TRACKED_ID_TOPIC = "/flylab/landing_tracked_id";
 // ---------- 目标追踪反控 ----------
 constexpr const char * TRACK_ROI_TOPIC = "/flylab/track_roi";               // 地面站画面框选区域 ({"roi":[x,y,w,h]}, latched)
 constexpr const char * TRACK_STATUS_TOPIC = "/flylab/track_status";         // 反控状态回传 (engaged/idle/failed)
+constexpr const char * SEG_TARGET_MASK_TOPIC = "/flylab/seg_target_mask";   // 分割目标实例掩码 (mono8 原图尺寸, 跟踪锁定时发布)
+constexpr const char * VISION_SELECT_TOPIC = "/flylab/vision_select";       // 画面点选 (通用: {"point":[u,v]} / {"reset":true}, latched)
 
 // ---------- 航线飞行 ----------
 constexpr const char * ROUTE_WAYPOINTS_TOPIC = "/flylab/route_waypoints";  // 地图航点下发 (扁平 [n,e,alt,...] NED 米, latched; 清空=空数组)

@@ -164,6 +164,9 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         # 话题下发
         self._track_tracking = False
         self.camera_tab.video.bbox_selected.connect(self._on_track_bbox)
+        # 画面单击点选 (通用): 坐标发 /flylab/vision_select, 各算法节点
+        # 按需消费 —— 实例分割点选锁定实例只显示该目标, 其余算法忽略
+        self.camera_tab.video.point_clicked.connect(self._on_vision_point)
         # 深度估计悬停读数: 鼠标放在画面上显示该处深度 (气泡随数据
         # 新鲜度自动出现/隐藏, 深度节点停止后自动失效)
         self.camera_tab.video.set_depth_provider(self.node.get_depth_at)
@@ -233,7 +236,8 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         # node.publish_param
         self.algo_panel = AlgoOutputPanel(
             self.node.get_algo_info, self.node.publish_param,
-            get_gimbal_pitch=self.camera_tab.grabber.get_gimbal_down_deg)
+            get_gimbal_pitch=self.camera_tab.grabber.get_gimbal_down_deg,
+            on_cancel_select=self._on_cancel_select)
         self.camera_tab.add_side_widget(self.algo_panel)
 
         # 显示画面转发挂到帧提交点: 抓取线程提交场景帧后直接把引用交给
@@ -500,6 +504,19 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self.node.publish_cmd(config.TRACK_BEGIN_CMD)
         self._track_tracking = True
         self.log.info(f'追踪目标已框选, 开始追踪: ({x}, {y}) {w}x{h}')
+
+    def _on_vision_point(self, x, y):
+        """画面单击点选 (通用, 与算法类型无关): 坐标发 /flylab/vision_select
+        (latched), 各视觉算法节点按需消费 —— 实例分割点选锁定实例只显示
+        该目标并输出掩码, 其余算法忽略。取消用右栏"取消选定"按钮。"""
+        self.node.publish_vision_select_point(x, y)
+        self.log.info(f'画面点选: ({x}, {y})')
+
+    def _on_cancel_select(self):
+        """右栏"取消选定"按钮: 广播 {"reset":true}, 各节点同步解除画面
+        点选 (无选定/算法未运行时点击无副作用, 节点端忽略)。"""
+        self.node.publish_vision_select_reset()
+        self.log.info('已取消选定')
 
     def _forward_frame(self, arr):
         """帧提交点回调 (抓取线程): 把场景帧引用交给转发器 (O(1)),

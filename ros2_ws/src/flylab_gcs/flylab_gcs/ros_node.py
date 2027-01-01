@@ -61,6 +61,11 @@ class GroundStationNode(Node):
         self.track_roi_pub = self.create_publisher(
             String, config.TRACK_ROI_TOPIC, LATCHED_QOS)
 
+        # 视觉点选 (通用, 画面单击发 {"point":[u,v]}, 取消发 {"reset":true}):
+        # 同样遵守 latched 约定, 后启动的算法节点一接入拿到当前选定
+        self.vision_select_pub = self.create_publisher(
+            String, config.VISION_SELECT_TOPIC, LATCHED_QOS)
+
         # 算法输出帧率统计 (标注消息到达频率, 供画面 HUD 显示)
         self._anno_count = 0
         self._anno_t = time.monotonic()
@@ -463,6 +468,20 @@ class GroundStationNode(Node):
         msg = String()
         msg.data = json.dumps({'reset': True})
         self.track_roi_pub.publish(msg)
+
+    def publish_vision_select_point(self, x, y):
+        """发布画面点选坐标 (显示帧像素): 各视觉算法节点按需消费
+        (实例分割点选锁定实例, 其余忽略)。"""
+        msg = String()
+        msg.data = json.dumps({'point': [int(x), int(y)]})
+        self.vision_select_pub.publish(msg)
+
+    def publish_vision_select_reset(self):
+        """清除画面点选: latched 话题上旧点选会一直投递给后启动的节点,
+        "取消选定"按钮发 reset 让节点同步解除选定。"""
+        msg = String()
+        msg.data = json.dumps({'reset': True})
+        self.vision_select_pub.publish(msg)
 
     def set_display_frame(self, arr):
         """把当前显示的帧 (BGR ndarray) 交给转发线程 (O(1) 引用传递)。

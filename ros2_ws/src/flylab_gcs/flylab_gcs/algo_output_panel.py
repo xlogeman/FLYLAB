@@ -27,8 +27,8 @@ import time
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QPixmap
 from PyQt5.QtWidgets import QComboBox, QDoubleSpinBox, QGridLayout, \
-    QHBoxLayout, QFormLayout, QGroupBox, QLabel, QSlider, QSpinBox, \
-    QSizePolicy, QWidget
+    QHBoxLayout, QFormLayout, QGroupBox, QLabel, QPushButton, QSlider, \
+    QSpinBox, QSizePolicy, QWidget
 
 from .control_styles import bold_panel_title
 from .latched_sync import LATCHED_PARAMS
@@ -384,7 +384,7 @@ class AlgoOutputPanel(QGroupBox):
     refresh() 按各分组最新数据刷新 (33ms 轮询驱动, 内部去重)。"""
 
     def __init__(self, get_info, publish_param,
-                 get_gimbal_pitch=None, parent=None):
+                 get_gimbal_pitch=None, on_cancel_select=None, parent=None):
         super().__init__('算法信息', parent)
         bold_panel_title(self)
         self._get_info = get_info   # -> ros_node.algo_info ({src: {data, t}})
@@ -416,6 +416,46 @@ class AlgoOutputPanel(QGroupBox):
                     row.addWidget(self._controls[p.key].box, p.stretch)
         self._top_row = top
         self._update_top_visibility([])   # 初始无分组, 整行隐藏
+
+        # 底部"取消选定"按钮 (画面点选的取消入口, 见 video_label 点选):
+        # 常驻面板底部右对齐。状态跟随节点的真实锁定态 (seg 算法信息里的
+        # sel 字段, 见 refresh): 未选定显示"暂未选定"置灰不可点, 选定后
+        # 变"取消选定"可点击; 点击即广播 vision_select reset 并本地立即
+        # 复位 (节点随后上报 sel=0 确认)。未接回调时永远置灰
+        self._cancel_select_cb = on_cancel_select
+        self._selected = False
+        self._cancel_btn = QPushButton('暂未选定')
+        self._cancel_btn.setFixedHeight(24)
+        # Qt 按钮默认启用, 必须显式禁用: _set_selected(False) 会被
+        # _selected 去重跳过, 不禁用则启动即"暂未选定"却可点击
+        self._cancel_btn.setEnabled(False)
+        self._cancel_btn.setToolTip('未选定目标 (在画面中单击分割目标后可选定)')
+        if on_cancel_select is not None:
+            self._cancel_btn.clicked.connect(self._on_cancel_clicked)
+        foot = QWidget()
+        foot_lay = QHBoxLayout(foot)
+        foot_lay.setContentsMargins(0, 0, 0, 0)
+        foot_lay.addStretch(1)
+        foot_lay.addWidget(self._cancel_btn)
+        self._foot_row = foot
+
+    def _on_cancel_clicked(self):
+        """点击"取消选定": 先复位按钮 (本地动作即时生效, 避免等节点下一条
+        sel=0 的窗口期), 再广播 reset 让节点解除锁定。"""
+        self._set_selected(False)
+        if self._cancel_select_cb is not None:
+            self._cancel_select_cb()
+
+    def _set_selected(self, selected):
+        """切换按钮两态: 暂未选定 (置灰) / 取消选定 (可点)。"""
+        if self._selected == selected:
+            return
+        self._selected = selected
+        self._cancel_btn.setText('取消选定' if selected else '暂未选定')
+        self._cancel_btn.setEnabled(selected and self._cancel_select_cb is not None)
+        self._cancel_btn.setToolTip(
+            '清除画面点选的目标 (分割点选锁定等)' if selected
+            else '未选定目标 (在画面中单击分割目标后可选定)')
 
     def _sync_auto_controls(self):
         """auto_sync 参数 (追踪俯视角度) 同步为云台当前俯角 (限幅):
@@ -484,6 +524,16 @@ class AlgoOutputPanel(QGroupBox):
         now_m = time.monotonic()
         for key, section in self._sections.items():
             section.update_entry(info.get(key), now_m)
+        # "取消选定"按钮跟随节点真实锁定态: seg 算法信息的 sel 字段
+        # (1=点选已锁定, 0=未锁定)。点空处节点未锁定, 按钮保持"暂未选定"
+        # 置灰 —— 按钮以节点上报为准, 不做本地预置, 避免"点了空白处按钮
+        # 却亮起"的假状态; seg 未运行 (无数据/超时) 时保持当前状态
+        entry = info.get('seg')
+        if entry is not None and now_m - entry['t'] <= INFO_TIMEOUT:
+            data = entry['data']
+            sel = data.get('sel') if isinstance(data, dict) else None
+            if sel is not None:
+                self._set_selected(bool(sel))
         # auto_sync 参数 (俯视角度) 持续跟随云台当前俯角 (未动过且控件
         # 显示时): 云台收敛后输入框即停在调整后的角度; 用户一动输入框
         # (touched) 即停止跟随
@@ -519,5 +569,7 @@ class AlgoOutputPanel(QGroupBox):
             self._lay.addWidget(self._top_row, 0, 0, 1, span)
         for col, key in enumerate(self._order):
             self._lay.addWidget(self._sections[key], 1, col)
+        # 底部"取消选定"按钮行, 横跨全部分组列 (常驻)
+        self._lay.addWidget(self._foot_row, 2, 0, 1, span)
         for col in range(self._lay.columnCount()):
             self._lay.setColumnStretch(col, 1 if col < len(self._order) else 0)
