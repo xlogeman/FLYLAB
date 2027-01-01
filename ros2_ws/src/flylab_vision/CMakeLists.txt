@@ -180,10 +180,27 @@ install(DIRECTORY include/ DESTINATION include)
 
 # ---------- 单元测试 (target_lock 目标选择/关联模板) ----------
 if(BUILD_TESTING)
+  enable_testing()
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  function(vision_ros_test name script target)
+    add_test(NAME ${name} COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test/${script} $<TARGET_FILE:${target}> ${ARGN})
+    set_tests_properties(${name} PROPERTIES RUN_SERIAL TRUE TIMEOUT 60
+      ENVIRONMENT "ROS_LOCALHOST_ONLY=1;ROS_DOMAIN_ID=103;ROS_LOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/test_logs")
+  endfunction()
+  vision_ros_test(light_start smoke_light_start.py yolo_track_node)
+  function(selection_tests kind node)
+    vision_ros_test(selection_${kind} selection_ros.py ${node} ${kind}
+      ${CMAKE_CURRENT_SOURCE_DIR}/models/track/yolo26s-reid.onnx)
+    vision_ros_test(missing_reid_${kind} selection_ros.py ${node} ${kind} missing)
+  endfunction()
+  selection_tests(detect yolo_detector_node)
+  selection_tests(seg yolo_segment_node)
+  selection_tests(track yolo_track_node)
+
   add_executable(target_lock_test test/target_lock_test.cpp)
   target_include_directories(target_lock_test PRIVATE include)
   target_link_libraries(target_lock_test ${OpenCV_LIBS})
-  enable_testing()
   add_executable(yolo_session_test test/yolo_session_test.cpp)
   target_include_directories(yolo_session_test PRIVATE src)
   target_include_directories(yolo_session_test SYSTEM PRIVATE ${ORT_ROOT}/include)

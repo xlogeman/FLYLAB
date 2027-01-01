@@ -1,0 +1,149 @@
+"""Exercise the real ROS nodes one input frame at a time with a fixed YOLO output."""
+import json
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+import onnx
+from onnx import helper as h, TensorProto
+import rclpy
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from sensor_msgs.msg import Image
+from std_msgs.msg import String
+
+
+def fixture(path, segment):
+    # One box centered at (64,64). Extra zero-score anchors disambiguate layout.
+    channels = [64, 64, 64, 64, 0.95, 0] + ([1, 0] if segment else [])
+    outputs = [("boxes", [1, len(channels), 16],
+                [v for c in channels for v in [c] + [0] * 15])]
+    if segment:
+        outputs.append(("proto", [1, 2, 32, 32], [1] * 2048))
+    nodes, results = [], []
+    for name, shape, values in outputs:
+        tensor = h.make_tensor(name, TensorProto.FLOAT, shape, values)
+        nodes.append(h.make_node("Constant", [], [name], value=tensor))
+        results.append(h.make_tensor_value_info(name, TensorProto.FLOAT, shape))
+    image = h.make_tensor_value_info("image", TensorProto.FLOAT, [1, 3, 128, 128])
+    graph = h.make_graph(nodes, "selection", [image], results)
+    onnx.save(h.make_model(graph, ir_version=7, opset_imports=[h.make_opsetid("", 13)]), str(path))
+
+
+def exercise(node, proc, kind, missing, log):
+    retained = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    profile = node.create_publisher(String, "/flylab/track_profile", retained)
+    select = node.create_publisher(String, "/flylab/vision_select", 1)
+    cmd = node.create_publisher(String, "/test_cmd", 1)
+    image = node.create_publisher(Image, "/test_image", 1)
+    reports, masks = [], []
+    node.create_subscription(
+        String, "/test_info", lambda m: reports.append(json.loads(m.data)), 10)
+    if kind == "seg":
+        node.create_subscription(Image, "/test_mask", masks.append, qos_profile_sensor_data)
+
+    def wait(predicate, label):
+        deadline = time.monotonic() + 10
+        while not predicate():
+            if proc.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError(f"{label}: exit={proc.poll()}, reports={reports[-2:]}")
+            rclpy.spin_once(node, timeout_sec=0.05)
+
+    wait(lambda: all(p.get_subscription_count() for p in (profile, select, cmd, image))
+         and node.count_publishers("/test_info")
+         and (kind != "seg" or node.count_publishers("/test_mask")),
+         "DDS discovery")
+    cmd.publish(String(data=kind + "_start"))
+    frame = Image(width=128, height=128, encoding="bgr8", step=384, data=bytes(128*384))
+
+    def step(mode, locked, event=None, crops=None):
+        profile.publish(String(data=mode))
+        if event:
+            select.publish(String(data=json.dumps(event)))
+        # Allow separate command callbacks to run and clear the 33 ms panel throttle.
+        time.sleep(0.15)
+        reports.clear()
+        masks.clear()
+        frame.header.stamp.sec += 1
+        image.publish(frame)
+        wait(lambda: reports, f"frame {frame.header.stamp.sec}: {mode} {event}")
+        report = reports[0]
+        phase = "TRACK" if locked else "IDLE"
+        assert report["track_state"] == phase and bool(report["sel"]) == locked, report
+        if kind == "track":
+            assert report["state"] == phase, report
+        perf = report["perf"]
+        expected = "light" if missing and locked and kind != "track" else mode
+        assert perf["profile"] == expected, report
+        if crops is not None:
+            assert perf["crops"] == crops, report
+        if kind == "seg" and locked:
+            wait(lambda: masks, "selected mask")
+            assert masks[0].header.stamp == frame.header.stamp
+            assert masks[0].data[64 * 128 + 64] == 255 and masks[0].data[0] == 0
+        elif kind == "seg":
+            # Current contract: unlocked frames do not publish even an empty mask.
+            deadline = time.monotonic() + 0.1
+            while time.monotonic() < deadline:
+                rclpy.spin_once(node, timeout_sec=0.02)
+            assert not masks, f"unexpected mask on idle frame {frame.header.stamp.sec}"
+
+    click = {"point": [64, 64]}
+    reset = {"reset": True}
+    step("standard", False)
+    if missing:
+        # A real click forces lazy initialization, unlike a profile change alone.
+        step("standard", kind != "track", click, 0)
+        if kind == "track":
+            wait(lambda: "missing.onnx" in log.read_text(), "missing ReID diagnostic")
+        step("light", kind != "track")
+    else:
+        # Current baseline: track re-matches on the click frame, detect/seg return the hit.
+        step("standard", True, click, 2 if kind == "track" else 1)
+        step("stabilized", True)
+        step("enhanced", True)
+        step("light", False)
+    step("light", True, click, 0)
+    step("light", False, reset)
+    step("light", False)
+    step("light", True, click)
+    step("standard", False)
+
+
+def main():
+    executable, kind, model = sys.argv[1:]
+    with tempfile.TemporaryDirectory() as tmp:
+        detector = Path(tmp) / "fixture.onnx"
+        fixture(detector, kind == "seg")
+        log = Path(tmp) / "node.log"
+        params = dict(model=detector, input_size=128, image_topic="/test_image",
+                      cmd_topic="/test_cmd", info_topic="/test_info",
+                      reid_model=Path(tmp) / "missing.onnx" if model == "missing" else model)
+        if kind == "seg":
+            params["mask_topic"] = "/test_mask"
+        args = [executable, "--ros-args"]
+        for key, value in params.items():
+            args.extend(["-p", f"{key}:={value}"])
+        rclpy.init(args=[])
+        node = rclpy.create_node("selection_test")
+        with log.open("w") as output, subprocess.Popen(
+                args, stdout=output, stderr=subprocess.STDOUT) as proc:
+            try:
+                exercise(node, proc, kind, model == "missing", log)
+            except Exception:
+                print(log.read_text(), file=sys.stderr)
+                raise
+            finally:
+                proc.send_signal(signal.SIGINT)
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                node.destroy_node()
+                rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,36 @@
+# 目标选择回归测试
+
+在 WSL 的 ROS 2 Humble 环境下运行。需要已构建的工作区依赖、Python 的
+`onnx` 和 `rclpy`，以及包内的检测、ReID 和 ORTrack 模型。
+
+```bash
+cd ~/flylab/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+MAKEFLAGS=-j2 colcon build --packages-select flylab_vision --cmake-args -DBUILD_TESTING=ON
+source install/setup.bash
+ctest --test-dir build/flylab_vision --output-on-failure
+```
+
+ROS 测试串行运行，限定本机并使用 ROS 域 103。运行时请确保这个域没有其他飞行或视觉节点。
+只跑节点测试可加 `-R '^(selection_|missing_reid_|light_start)'`。
+
+## 重构前的行为基线
+
+`selection_ros.py` 在临时目录生成输出固定目标的 ONNX 模型，逐帧驱动真实节点。
+正常路径使用仓库中的 ReID 模型，缺失路径使用不存在的文件。测试不需要启动 AirSim 或 PX4。
+
+| 场景 | 检测和实例分割 | YOLO 追踪 |
+|---|---|---|
+| 标准档点选首帧 | TRACK，裁块 1 次 | TRACK，裁块 2 次 |
+| 标准 → 稳定 → 增强 | 保持锁定 | 保持锁定 |
+| 轻量与 ReID 档互切 | 解除锁定 | 解除锁定 |
+| 轻量档取消后再送一帧 | 持续 IDLE，可重新点选 | 持续 IDLE，可重新点选 |
+| 标准档缺失 ReID 后点选 | 回退到轻量并保持选中 | 报错并保持 IDLE，切回轻量可选 |
+
+分割另检查掩膜中心、背景像素和源帧时间戳，并在未锁定帧的面板报告后观察 100 ms，
+确认没有收到掩膜。首帧裁块次数、缺失模型策略和取消时的掩膜行为均记录当前实现。
+若后续有意修改这些行为，应同步更新对应断言和此表。
+
+`smoke_light_start.py` 使用真实检测模型和空白图像，覆盖无 ReID 时轻量框选启动及切档。
+固定输出用例只验证节点交互和状态转换，不衡量检测精度或真实飞行中的追踪效果。

@@ -20,6 +20,8 @@
   <depend>flylab_control</depend>
   <depend>libopencv-dev</depend>
   <depend>ament_index_cpp</depend>
+  <test_depend>rclpy</test_depend>
+  <test_depend>python3-onnx</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>
