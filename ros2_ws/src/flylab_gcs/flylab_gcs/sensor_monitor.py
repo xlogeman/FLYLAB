@@ -27,6 +27,8 @@ _SENSOR_TOPICS = [
     ('EGO 深度', '/airsim/cam/ego_cam/camera_info', CameraInfo),
     ('YOPO 图', '/airsim/cam/front_cam/camera_info', CameraInfo),
     ('YOPO 深度', '/airsim/cam/yopo_cam/camera_info', CameraInfo),
+    ('UAST 图', '/airsim/cam/uast_cam/camera_info', CameraInfo),
+    ('UAST 深度', '/airsim/cam/uast_cam/depth_camera_info', CameraInfo),
     ('IMU', '/airsim/imu/data', Imu),
     ('里程计', '/airsim/odom', Odometry),
     ('GPS', '/airsim/gps', NavSatFix),

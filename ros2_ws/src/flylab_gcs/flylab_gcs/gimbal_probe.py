@@ -26,11 +26,11 @@ VEHICLE = 'PX4'
 
 # ---------- 设备表 (唯一相机清单, 新增相机只改这里) ----------
 # 按拉图 ImageType 分组, 与 Windows 端 settings.json 各相机启用的类型一致
-SCENE_CAMS = ['left_cam', 'front_cam', 'right_cam']      # 彩色 Scene
+SCENE_CAMS = ['left_cam', 'front_cam', 'right_cam', 'uast_cam']  # 彩色 Scene
 DEPTH_PLANAR_CAMS = ['depth_cam', 'ego_cam']             # z 深度 (米)
 DEPTH_PERSPECTIVE_CAMS = ['yopo_cam']                    # 射线距离 (YOPO)
 # 算法相机: 固定安装位, 不参与云台下发与机型重置
-ALGO_CAMS = ['ego_cam', 'yopo_cam']
+ALGO_CAMS = ['ego_cam', 'yopo_cam', 'uast_cam']
 
 # 云台管理的相机 (人工视角语义): simSetCameraPose 按机体系下发, 首次同步
 # 逐个下发一次 (供 UE 重玩检测), 切到某相机时指纹含相机名必失配

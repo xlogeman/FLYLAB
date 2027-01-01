@@ -240,6 +240,9 @@ class UASTNet(Node):
         self.ctrl_time = None
         self.desire_init = False
         self.arrive = False
+        self.wait_mode = True   # 等待模式: 起飞后原地悬停 (不飞向 goal), 人形点云
+                                # 种子置于机头前方 5m (首帧里程计后设置), 目标穿过
+                                # 种子附近且深度为真实几何时才转入跟踪; 期间不进搜索
         self.desire_pos = None
         self.desire_vel = None
         self.desire_acc = None
@@ -268,8 +271,8 @@ class UASTNet(Node):
         self.target_sphere_center = self.goal  # 球体中心初始化为目标位置
         # 预生成球体相对坐标点（中心在原点），只生成一次
         # self.target_sphere_relative_points = generate_sphere_pointcloud([0, 0, 0], self.target_sphere_radius)
-        self.target_sphere_relative_points = generate_quadcopter_pointcloud([0, 0, 0])
-        # self.target_sphere_relative_points = generate_human_pointcloud([0, 0, 0])
+        self.target_sphere_relative_points = generate_human_pointcloud([0, 0, 0])
+        # self.target_sphere_relative_points = generate_quadcopter_pointcloud([0, 0, 0])
         # 计算初始世界坐标点云（相对坐标 + 中心位置）
         self.target_sphere_points = self.target_sphere_relative_points + self.target_sphere_center
 
@@ -279,6 +282,7 @@ class UASTNet(Node):
         self.sphere_uv_lock = Lock()  # 线程安全锁
         self.depth_share = None
         self.depth_mask = None
+        self.depth_clean = None
         self.depth_share_lock = Lock()
 
         if self.use_trt:
@@ -627,6 +631,19 @@ class UASTNet(Node):
             ypr = R.from_quat([self.odom.pose.pose.orientation.x, self.odom.pose.pose.orientation.y,
                                self.odom.pose.pose.orientation.z, self.odom.pose.pose.orientation.w]).as_euler('ZYX', degrees=False)
             self.last_yaw = ypr[0]
+            # 等待模式: 人形种子点置于机头前方 5m、高于机体 1m (脚部/躯干射线
+            # 在裸地上的回波距离与预期人形差 >0.6m, 不触发误锁定), 覆盖人走过
+            # 的通道; 覆盖配置 goal (yaml 的 goal 仅在首帧里程计前兜底)
+            if self.wait_mode:
+                Rwb = R.from_quat([self.odom.pose.pose.orientation.x, self.odom.pose.pose.orientation.y,
+                                   self.odom.pose.pose.orientation.z, self.odom.pose.pose.orientation.w]).as_matrix()
+                seed = np.array([self.odom.pose.pose.position.x, self.odom.pose.pose.position.y,
+                                 self.odom.pose.pose.position.z]) + Rwb @ np.array([5.0, 0.0, 0.0])
+                seed[2] += 1.0
+                self.goal = seed
+                self.noisy_goal = seed
+                self.target_sphere_center = seed
+                self.target_sphere_points = self.target_sphere_relative_points + seed
         self.odom_init = True
 
         self.pos = np.array((self.odom.pose.pose.position.x, self.odom.pose.pose.position.y, self.odom.pose.pose.position.z))
@@ -752,16 +769,33 @@ class UASTNet(Node):
                 self.voxel_map[map_y, map_x] = 1  # 标记为障碍物
 
     # 添加发布2D地图的方法
+    @staticmethod
+    def _cv2_to_imgmsg(img, encoding, stamp, frame_id):
+        """手动构造 sensor_msgs/Image, 绕过 cv_bridge 的发布方向转换。
+        环境 pip 安装的 opencv-python 5.0 遮蔽系统 cv2, 与按 OpenCV4 编译的
+        cv_bridge 类型表不兼容 —— cv2_to_imgmsg 对多通道 8bit (bgr8) 抛
+        KeyError: 16 (mono8/32FC1 尚可但无版本保证), 故全部改为直接填字段。
+        要求输入转连续内存; 像素布局与 encoding 一致 (调用方保证)。"""
+        img = np.ascontiguousarray(img)
+        msg = Image()
+        msg.header.stamp = stamp
+        msg.header.frame_id = frame_id
+        msg.height, msg.width = img.shape[:2]
+        msg.encoding = encoding
+        msg.is_bigendian = False
+        msg.step = img.shape[1] * img.itemsize * (img.shape[2] if img.ndim == 3 else 1)
+        msg.data = img.tobytes()
+        return msg
+
     def publish_2d_map(self, _timer):
         """将2D voxel map转换为图像并发布"""
         # 将地图转换为图像（0=黑色，1=白色）
         map_image = np.uint8(self.voxel_map * 255)  # 0=未知(黑色), 255=障碍物(白色)
-        
+
         # 创建ROS图像消息
-        map_msg = self.bridge.cv2_to_imgmsg(map_image, encoding="mono8")
-        map_msg.header.frame_id = "world"
-        map_msg.header.stamp = self.get_clock().now().to_msg()
-        
+        map_msg = self._cv2_to_imgmsg(map_image, "mono8",
+                                      self.get_clock().now().to_msg(), "world")
+
         # 发布地图
         self.map_pub.publish(map_msg)
 
@@ -780,6 +814,8 @@ class UASTNet(Node):
             depth = cv2.resize(depth, (self.width, self.height), interpolation=cv2.INTER_NEAREST)
         depth = np.minimum(depth * self.scale, self.max_dis)
         depth_mask =  np.zeros_like(depth, dtype=np.float32)
+        depth_clean = depth.copy()  # 注入人形深度前的干净深度 (认人判据用,
+                                    # depth_share 会被球体投影覆写不可用于认人)
 
         # 将目标球体点云投影到深度图
         if self.target_sphere_points is not None and self.odom_init:
@@ -839,12 +875,16 @@ class UASTNet(Node):
             depth_mask[v[visibility_mask], u[visibility_mask]] = 1 # 表示该区域有球体投影
             
             # 保存球体投影坐标用于RGB绘制 (使用线程锁确保安全)
+            # 附带每像素预期深度 (sphere_points_camera[:,0], 沿光轴距离),
+            # 供 RGB 回调做 "深度吻合" 认人判据: 天空/地面虽可见 (无遮挡) 但
+            # 距离与人形不符, 不能算命中目标
             with self.sphere_uv_lock:
-                self.sphere_uv = (u, v, visibility_mask)
+                self.sphere_uv = (u, v, visibility_mask, sphere_points_camera[:, 0])
 
         with self.depth_share_lock:
             self.depth_share = depth * 1.0
             self.depth_mask = depth_mask * 1.0
+            self.depth_clean = depth_clean
 
         depth = depth / self.max_dis
 
@@ -920,7 +960,7 @@ class UASTNet(Node):
         with self.sphere_uv_lock:
             if self.sphere_uv is None:
                 return
-            u, v, visibility_mask = self.sphere_uv
+            u, v, visibility_mask, expected_depth = self.sphere_uv
         
         with self.depth_share_lock:
             if self.depth_share is None:
@@ -947,8 +987,11 @@ class UASTNet(Node):
         # self.kalman_predict() 
 
         # 从深度图中获取目标的深度值
-        target_depth = self.depth_share[visible_v, visible_u]  # 恢复原始深度值
-        target_depth_valid_mask = (target_depth > 0)
+        target_depth = self.depth_clean[visible_v, visible_u]  # 干净深度 (未注入人形)
+        # 认人判据: 像素深度与该像素预期人形距离吻合 (±0.6m) 才算命中目标 ——
+        # 天空 (钳位 20m)/地面等虽无遮挡但距离不符, 避免把场景几何误当目标
+        # (种子点抬高 1m 后光脚/躯干射线在裸地上均不吻合)
+        target_depth_valid_mask = np.abs(target_depth - expected_depth[visibility_mask]) < 0.6
         if np.sum(target_depth_valid_mask) > 8:
             target_u = visible_u[target_depth_valid_mask]
             target_v = visible_v[target_depth_valid_mask]
@@ -975,35 +1018,35 @@ class UASTNet(Node):
             # goal_noise_sigma = 0.2  # 噪声标准差，可根据需要调整
             # self.noisy_goal = target_world + np.random.normal(0, goal_noise_sigma, size=self.goal.shape)
             self.last_seen_time = self.get_clock().now()
+            # 等待模式: 真实目标进入种子区域, 转入跟踪 (解除原地悬停)
+            if self.wait_mode:
+                self.wait_mode = False
+                self.arrive = False
+                print("目标进入视野 (种子区域命中真实几何), 等待悬停 -> 跟踪")
             #  # 使用卡尔曼滤波器更新状态
             # self.kalman_update(target_world)  # 更新
             if self.search_mode:
                 print("目标重新可见，退出搜索模式.")
                 self.search_mode = False  # 目标可见，退出搜索模式
         else:
-            # 检查是否需要进入搜索模式
+            # 检查是否需要进入搜索模式 (等待模式不搜索, 保持原地悬停)
             current_time = self.get_clock().now()
-            if (current_time - self.last_seen_time).nanoseconds * 1e-9 > 2.0 and not self.search_mode:
+            if (current_time - self.last_seen_time).nanoseconds * 1e-9 > 2.0 \
+                    and not self.search_mode and not self.wait_mode:
                 self.search_mode = True
                 self.voxel_map *= 0  # 重置地图
                 print("进入搜索模式...")                                
         
         # 发布带球体的RGB图像
-        rgb_msg = self.bridge.cv2_to_imgmsg(rgb_image, "bgr8")
-        rgb_msg.header.stamp = data.header.stamp
-        rgb_msg.header.frame_id = "uast"
+        rgb_msg = self._cv2_to_imgmsg(rgb_image, "bgr8", data.header.stamp, "uast")
         self.rgb_vis_target_pub.publish(rgb_msg)
 
         # 发布带球体的深度图像
-        depth_msg = self.bridge.cv2_to_imgmsg(self.depth_share, encoding="32FC1")
-        depth_msg.header.stamp = data.header.stamp
-        depth_msg.header.frame_id = "uast"  # 使用与相机相同的坐标系
+        depth_msg = self._cv2_to_imgmsg(self.depth_share, "32FC1", data.header.stamp, "uast")
         self.depth_vis_target_pub.publish(depth_msg)
 
         # 发布带球体的掩膜图像
-        mask_msg = self.bridge.cv2_to_imgmsg(self.depth_mask, encoding="32FC1")
-        mask_msg.header.stamp = data.header.stamp
-        mask_msg.header.frame_id = "uast"  # 使用与相机相同的坐标系
+        mask_msg = self._cv2_to_imgmsg(self.depth_mask, "32FC1", data.header.stamp, "uast")
         self.mask_vis_target_pub.publish(mask_msg)
 
     def control_pub(self, _timer):
@@ -1016,8 +1059,21 @@ class UASTNet(Node):
             # self.search_count += 1
         # else:
         #     # self.track_count += 1
-        
+
         # print(f"search_count: {self.search_count}, track_count: {self.track_count}, all_count: {self.search_count + self.track_count}")
+
+        # 等待模式: 原地悬停 (保持当前位姿与航向), 等目标穿过种子区域
+        if self.wait_mode:
+            self.desire_init = False   # ready for next rollout
+            control_msg = PositionCommand()
+            control_msg.header.stamp = self.get_clock().now().to_msg()
+            control_msg.trajectory_flag = control_msg.TRAJECTORY_STATUS_EMPTY
+            control_msg.position.x = self.odom.pose.pose.position.x
+            control_msg.position.y = self.odom.pose.pose.position.y
+            control_msg.position.z = self.odom.pose.pose.position.z
+            control_msg.yaw = float(self.last_yaw)
+            self.ctrl_pub.publish(control_msg)
+            return
 
         if self.arrive and self.last_control_msg is not None:
             self.desire_init = False   # ready for next rollout
@@ -1172,10 +1228,10 @@ def main():
                 'goal': [0, 0, 2],      # 初始目标位置 (跟踪启动前兜底, 真值到位后即被覆盖)
                 'env': 'simulation',     # 深度图来源 ('435' or 'simulation', 和深度单位有关)
                 'pitch_angle_deg': 0,   # 相机俯仰角(仰为负), 须与 settings.json 相机 Pitch 一致
-                'target_topic': '/airsim/target/odom',              # 目标真值里程计 (GT 掩膜投影源)
+                'target_topic': '/airsim/target/odom',              # 目标里程计 (仅用于设置初始 goal)
                 'odom_topic': '/airsim/odom',                       # 本机真值里程计 (常驻传感层)
-                'depth_topic': '/airsim/cam/uast_cam/image_raw',    # 深度图 (DepthPerspective 32FC1 米)
-                'rgb_topic': '/airsim/cam/front_cam/image_raw',     # RGB (仅叠加目标可视化)
+                'depth_topic': '/airsim/cam/uast_cam/depth_image',  # 深度图 (DepthPlanar 32FC1 米, uast 深度实例 remap)
+                'rgb_topic': '/airsim/cam/uast_cam/image_raw',      # RGB (目标反投影/可视化, 同相机像素级对齐)
                 'ctrl_topic': '/planning/pos_cmd',                  # flylab_flight tracker 订阅
                 'plan_from_reference': False,   # 从参考状态规划？位置控制器: True, 神经网络直接控制: False
                 'verbose': False,               # 打印耗时？

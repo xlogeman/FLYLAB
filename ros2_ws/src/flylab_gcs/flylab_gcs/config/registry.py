@@ -222,6 +222,17 @@ FLIGHT_LINKS = [
                  'mavros:=false', 'rviz:=false'],
          'need_link': True,
          'needs': ['YOPO 图', 'YOPO 深度', '里程计']},
+        {'name': 'uast-track',
+         # 端到端神经追踪 (UAST 搜索+跟踪一体化): 与 yopo-track 同为追踪接管
+         # 无需点目标 —— tracker chase_mode 启动 (解锁后自动切 OFFBOARD,
+         # 锁定目标前悬停等待); 初始目标走 configs/uast/uast.yaml 的 goal,
+         # 检测到目标后由掩膜反投影接管。可视化经 UAST 的 /uast/* 话题
+         # (无独立 RViz 配置)。tracker:= 由 flight_panel 按工具栏当前
+         # 通信链路注入
+         'cmd': ['ros2', 'launch', 'flylab_flight', 'uast.launch.py',
+                 'mavros:=false'],
+         'need_link': True,
+         'needs': ['UAST 图', 'UAST 深度', '里程计']},
     ]},
     {'name': '相机定位', 'items': [
         {'name': 'OpenVINS',

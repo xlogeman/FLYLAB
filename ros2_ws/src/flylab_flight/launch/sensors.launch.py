@@ -52,6 +52,9 @@ def generate_launch_description():
     declare_yopo = DeclareLaunchArgument(
             'yopo', default_value='true',
             description='YOPO 前视相机 (front_cam 彩色 bgr8 + yopo_cam 深度)')
+    declare_uast = DeclareLaunchArgument(
+            'uast', default_value='true',
+            description='UAST 跟踪相机 (uast_cam 彩色 bgr8 + DepthPlanar 深度)')
     declare_imu = DeclareLaunchArgument(
             'imu', default_value='true',
             description='IMU 采集节点 (200Hz)')
@@ -128,6 +131,37 @@ def generate_launch_description():
                          'image_type': 2,
                          'period_ms': 33}])
 
+    # ---- UAST 跟踪相机 (uast_cam 彩色 + DepthPlanar z 深度) ----
+    # UAST 网络按针孔 z 深度反投影 (y=(u-cu)*d/fx), 语义必须用 DepthPlanar;
+    # RGB 供 YOLO 实例分割生成目标掩膜, 与深度同相机同分辨率 (640x360/90°)
+    # 像素级对齐, 无需外参标定
+    airsim_camera_uast_rgb = Node(
+            package='flylab_flight',
+            executable='airsim_camera',
+            name='airsim_camera_uast_rgb',
+            output='screen',
+            condition=IfCondition(LaunchConfiguration('uast')),
+            parameters=[{'camera_names': 'uast_cam',
+                         'image_type': 0,
+                         'grayscale': False,
+                         'period_ms': 33}])
+    airsim_camera_uast_depth = Node(
+            package='flylab_flight',
+            executable='airsim_camera',
+            name='airsim_camera_uast_depth',
+            output='screen',
+            condition=IfCondition(LaunchConfiguration('uast')),
+            parameters=[{'camera_names': 'uast_cam',
+                         'image_type': 1,
+                         'period_ms': 33}],
+            # 彩色/深度实例话题名按相机名生成, 同名相机两实例默认会混发
+            # bgr8 与 32FC1 到同一话题 (cv_bridge 固定 encoding 必报错), 故
+            # 深度实例改发独立话题
+            remappings=[('/airsim/cam/uast_cam/image_raw',
+                         '/airsim/cam/uast_cam/depth_image'),
+                        ('/airsim/cam/uast_cam/camera_info',
+                         '/airsim/cam/uast_cam/depth_camera_info')])
+
     # ---- IMU (200Hz, FLU 标准话题) ----
     airsim_imu = Node(
             package='flylab_flight',
@@ -187,6 +221,7 @@ def generate_launch_description():
     ld.add_action(declare_depth)
     ld.add_action(declare_ego_depth)
     ld.add_action(declare_yopo)
+    ld.add_action(declare_uast)
     ld.add_action(declare_imu)
     ld.add_action(declare_odom)
     ld.add_action(declare_lidar)
@@ -199,6 +234,8 @@ def generate_launch_description():
     ld.add_action(airsim_camera_ego_depth)
     ld.add_action(airsim_camera_yopo_rgb)
     ld.add_action(airsim_camera_yopo_depth)
+    ld.add_action(airsim_camera_uast_rgb)
+    ld.add_action(airsim_camera_uast_depth)
     ld.add_action(airsim_imu)
     ld.add_action(airsim_odom)
     ld.add_action(airsim_lidar)
