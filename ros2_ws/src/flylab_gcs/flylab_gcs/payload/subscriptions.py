@@ -5,6 +5,13 @@ DEVICE_PROPERTIES = {'flashlight': True}
 TYPE_PROPERTIES = {'light': True, 'gun': True}   # gun: 弹药遥测 + 面板门控
 
 
+FAST_POLL_STATES = {'gun': {'active'}}
+
+def needs_fast_poll(slot):
+    states = FAST_POLL_STATES.get(slot.get('type'), ())
+    return bool(slot.get('mounted')) and slot.get('state') in states
+
+
 def resolve_entry(slot, by_device, by_type, default):
     """数据订阅和面板共用匹配顺序，各自独立注册。"""
     device = slot.get('device_id')

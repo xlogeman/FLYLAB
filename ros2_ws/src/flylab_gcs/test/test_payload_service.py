@@ -44,6 +44,16 @@ class FastPollTests(unittest.TestCase):
                                      type='light', state='active')]))
         self.assertFalse(needs([dict(mounted=True, instance_id='a', type='gun')]))
 
+    def test_registered_poll_state(self):
+        from unittest.mock import patch
+        from flylab_gcs.payload.subscriptions import FAST_POLL_STATES
+
+        slot = dict(type='sensor', state='sampling', mounted=True)
+        with patch.dict(FAST_POLL_STATES, sensor={'sampling'}):
+            self.assertTrue(PayloadService._needs_fast_poll([{}, slot]))
+            slot['mounted'] = False
+            self.assertFalse(PayloadService._needs_fast_poll([slot]))
+
     def test_action_boosts_polling(self):
         service = PayloadService(Mock(), '', 0, None)
         client = Mock()

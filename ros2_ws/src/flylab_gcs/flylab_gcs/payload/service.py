@@ -5,7 +5,7 @@ import time
 
 from PyQt5.QtCore import QObject, pyqtSignal
 
-from .subscriptions import needs_properties
+from .subscriptions import needs_fast_poll, needs_properties
 
 # 独立安装 cosysairsim 时直接 import, 否则回退仓库内 PythonClient
 try:
@@ -17,7 +17,7 @@ except ImportError:
 
 VEHICLE = 'PX4'          # 与 vehicle_control 同一目标机
 POLL_INTERVAL = 1.0      # 轮询周期 (s)
-FAST_POLL_INTERVAL = 0.1  # 连射/动作收尾后的快速轮询周期 (s)
+FAST_POLL_INTERVAL = 0.1  # 设备活跃/动作收尾后的快速轮询周期 (s)
 BOOST_SECONDS = 1.5      # 动作收尾后快速轮询的持续时间 (s)
 RPC_TIMEOUT = 2.0        # 客户端短超时, 断连快速失败
 
@@ -66,13 +66,7 @@ class PayloadService(QObject):
 
     @staticmethod
     def _needs_fast_poll(slots):
-        # 枪械连射期间设备工作状态为 active (旧服务端无 state 字段则退回
-        # 动作收尾加速)，用短周期轮询让弹药遥测接近实时；灯具等其他设备
-        # 的 active 不触发，避免常态加速。
-        if not slots:
-            return False
-        return any(s.get('mounted') and s.get('type') == 'gun'
-                   and s.get('state') == 'active' for s in slots)
+        return any(needs_fast_poll(slot) for slot in (slots or ()))
 
     def _snapshot(self, client):
         # 单一线程串行写入和回读。先核对实例，已换装的请求直接丢弃。
@@ -135,7 +129,7 @@ class PayloadService(QObject):
                     if not online:
                         self.log.info(f'外设面板: 已连接 AirSim {self.host}:{self.port}')
                         online = True
-                    # 连射中或动作收尾后用短周期刷新遥测，其余按正常周期；
+                    # 设备请求加速时或动作收尾后用短周期刷新遥测，其余按正常周期；
                     # Event.wait 保证 stop() 可即刻唤醒退出
                     fast = (time.monotonic() < self._boost_until
                             or self._needs_fast_poll(slots))
