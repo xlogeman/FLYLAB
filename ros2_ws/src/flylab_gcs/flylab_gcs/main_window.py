@@ -158,14 +158,11 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
         self._algo_starve_t = None  # 运行中算法画面数据断流起始时刻 (自动退出判据, 见 algo_panel)
         self._last_src = ''
         self._poll_err_last = 0.0   # 上次轮询异常上屏时刻 (限频用)
-        # 目标追踪 UI 状态: 仅记录追踪进行中 —— 框选在画面直接拖拽,
-        # 松开即自动发 ROI + track_begin (ROI 即发即消费, 不再单独记录);
-        # 追踪中重新框选即换目标, 停止靠工具栏"停止算法"。ROI 经 latched
-        # 话题下发
+        # 保留是否发过框选的标记，以便取消或停止时清空持久化 ROI。
         self._track_tracking = False
         self.camera_tab.video.bbox_selected.connect(self._on_track_bbox)
         # 画面单击点选 (通用): 坐标发 /flylab/vision_select, 各算法节点
-        # 按需消费 —— 实例分割点选锁定实例只显示该目标, 其余算法忽略
+        # 按需消费，检测、分割与追踪使用相同点选协议
         self.camera_tab.video.point_clicked.connect(self._on_vision_point)
         # 深度估计悬停读数: 鼠标放在画面上显示该处深度 (气泡随数据
         # 新鲜度自动出现/隐藏, 深度节点停止后自动失效)
@@ -497,17 +494,14 @@ class MainWindow(Px4PanelMixin, LinkPanelMixin, VehiclePanelMixin,
     # ---------- 目标追踪 (画面框选即追踪, 话题见 config.TRACK_*) ----------
 
     def _on_track_bbox(self, x, y, w, h):
-        """画面框选松开: ROI 发给追踪节点 (latched) 并立即自动开始追踪,
-        无需面板按钮; 追踪中重新框选即换目标 (节点复位后重新锁定外观)。
-        取消追踪靠工具栏"停止算法" (节点退出, 状态随 track 分组移除复位)。"""
+        """每次松开只发一次 ROI，追踪节点收到后自动锁定或换目标。"""
         self.node.publish_track_roi(x, y, w, h)
-        self.node.publish_cmd(config.TRACK_BEGIN_CMD)
         self._track_tracking = True
         self.log.info(f'追踪目标已框选, 开始追踪: ({x}, {y}) {w}x{h}')
 
     def _on_vision_point(self, x, y):
         """画面单击点选 (通用, 与算法类型无关): 坐标发 /flylab/vision_select
-        供检测、实例分割和 YOLO 追踪选定目标。"""
+        供检测、实例分割和追踪节点选定目标。"""
         self.node.publish_vision_select_point(x, y)
         self.log.info(f'画面点选: ({x}, {y})')
 

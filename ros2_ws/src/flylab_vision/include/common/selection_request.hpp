@@ -1,14 +1,14 @@
 #pragma once
 
-#include <mutex>
+#include <utility>
 #include <optional>
 #include <string>
 #include "common/selection_message.hpp"
 
 namespace flylab_vision
 {
-// ROS 回调写入最新请求，帧线程一次取走框和开始标志。清除框选不取消正在追踪的目标。
-class TrackRequest
+// 由 DisplayVisionNode 的生命周期锁保护，停止和消费请求互斥。
+class SelectionRequest
 {
 public:
   struct Pending
@@ -19,7 +19,7 @@ public:
     bool cancel = false;
   };
 
-  bool submit(const std::string & data, double min_side)
+  bool submit_roi(const std::string & data, double min_side)
   {
     const auto msg = parse_selection(data);
     if (!msg) {return false;}
@@ -33,7 +33,6 @@ public:
     } else {
       return false;
     }
-    std::lock_guard<std::mutex> guard(mutex_);
     if (next.begin) {
       pending_ = next;
     } else {
@@ -45,30 +44,25 @@ public:
   }
 
   // Last valid selection received before the frame wins across both topics.
-  void select(const cv::Point * point)
+  bool submit_selection(const std::string & data)
   {
-    std::lock_guard<std::mutex> guard(mutex_);
+    const auto msg = parse_selection(data);
+    if (!msg || std::holds_alternative<cv::Rect2f>(*msg)) {return false;}
     pending_ = {};
-    if (point) {pending_.point = *point;}
+    if (const auto * point = std::get_if<cv::Point>(&*msg)) {pending_.point = *point;}
     else {pending_.cancel = true;}
+    return true;
   }
 
+  // Compatibility with clients that explicitly retry a pending ROI.
   void begin()
   {
-    std::lock_guard<std::mutex> guard(mutex_);
     if (!pending_.point && !pending_.cancel) {pending_.begin = true;}
   }
 
-  Pending consume()
-  {
-    std::lock_guard<std::mutex> guard(mutex_);
-    const auto result = pending_;
-    pending_ = {};
-    return result;
-  }
+  Pending consume() {return std::exchange(pending_, Pending{});}
 
 private:
-  std::mutex mutex_;
   Pending pending_;
 };
 }  // namespace flylab_vision

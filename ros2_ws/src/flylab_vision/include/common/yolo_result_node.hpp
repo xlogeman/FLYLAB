@@ -9,6 +9,7 @@
 #include <vector>
 #include "common/display_vision_node.hpp"
 #include "track/selection_params.hpp"
+#include "track/target_selection.hpp"
 #include "common/yolo_labels.hpp"
 #include "common/yolo_panel.hpp"
 #include "common/yolo_params.hpp"
@@ -35,7 +36,7 @@ protected:
     auto cfg = declare_yolo_config<Config>(*this, default_model_path(folder, filename));
     const auto classes = declare_parameter<std::string>("classes", "");
     configure_selection(
-      *this, selection_, default_model_path("track", "yolo26s-reid.onnx"), cfg.use_cuda);
+      *this, session_, default_model_path("track", "yolo26s-reid.onnx"), cfg.use_cuda);
     if (!classes.empty()) {
       std::stringstream ss(classes);
       std::string name;
@@ -72,7 +73,7 @@ protected:
 private:
   void reset_session() override
   {
-    selection_.reset();
+    session_.reset();
     info_last_ = {};
   }
 
@@ -87,15 +88,14 @@ private:
     frame_metrics_.detected();
     last_count_ = results.size();
     if (!profile_.ready()) {return to_annotations_json(results, algo_group());}
-    if (const auto next = profile_.consume()) {selection_.set_profile(*next);}
-    bool reset = false;
-    cv::Point point;
-    const bool event = consume_selection(reset, point.x, point.y);
-    if (event && reset) {
-      selection_.reset();
-    }
-    const auto * hit = selection_.update(bgr, results, event && !reset ? &point : nullptr);
-    if (!selection_.locked()) {return display(bgr, results);}
+    if (const auto next = profile_.consume()) {session_.set_profile(*next);}
+    const auto request = consume_selection();
+    if (!request) {return {};}
+    if (request->cancel) {session_.reset();}
+    const auto * hit = update_selection(
+      session_, bgr, results, request->point ? &*request->point : nullptr,
+      [this](const std::string & msg) {RCLCPP_WARN(get_logger(), "%s", msg.c_str());});
+    if (!session_.locked()) {return display(bgr, results);}
     on_selected_frame(bgr, hit);
     std::vector<Detection> selected;
     if (hit) {selected.push_back(*hit);}
@@ -110,7 +110,7 @@ private:
       std_msgs::msg::String out;
       out.data = yolo_panel_json(
         source_, visible, last_count_, static_cast<double>(bgr.cols) * bgr.rows,
-        selection_.performance(frame_metrics_), selection_.status());
+        session_.performance(frame_metrics_), session_.status());
       info_pub_->publish(out);
     }
     return to_annotations_json(visible, algo_group());
@@ -130,7 +130,7 @@ private:
   const char * source_;
   ProfileControl profile_;
   FrameMetrics frame_metrics_;
-  TargetSelection<Detection> selection_;
+  TrackingSession session_;
   size_t last_count_ = 0;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr info_pub_;
   std::chrono::steady_clock::time_point info_last_;

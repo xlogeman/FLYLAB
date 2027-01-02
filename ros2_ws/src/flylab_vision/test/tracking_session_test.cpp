@@ -36,29 +36,29 @@ void exercise(const ReidConfig & cfg)
   check(view.size() == dets.size() && &view[2].box == &dets[2].box &&
     &view[2].name == &dets[2].name, "candidate view borrows original fields");
   static_assert(!std::is_constructible_v<TrackCandidates, std::vector<Detection> &&>);
-  TargetSelection<Detection> lock;
+  TrackingSession lock;
   int warnings = 0;
   TrackParams params;
   params.iou_gate = 0;  // 同时比较两个同类候选，不能靠位置筛选通过测试
-  lock.configure(cfg, params, [&](const std::string &) {++warnings;});
-  check(!lock.update(frame, dets), "browse");
+  lock.configure_yolo(cfg, params, TrackingSession::LoadFailure::FallBackToLight, [&](const std::string &) {++warnings;});
+  check(!update_selection<Detection>(lock, frame, dets), "browse");
   std::swap(dets[1], dets[2]);
-  check(lock.update(frame, dets, &right) == &dets[1], "select");
+  check(update_selection<Detection>(lock, frame, dets, &right) == &dets[1], "select");
   std::swap(dets[1], dets[2]);
-  check(lock.update(frame, dets) == &dets[2], "original instance after reorder");
-  check(!lock.update(frame, {dets[1]}) && lock.locked(), "wrong class");
-  check(!lock.update(frame, {}) && lock.locked(), "lost");
-  check(lock.update(frame, dets) == &dets[2], "reacquire");
-  check(lock.update(frame, dets, &left) == &dets[0], "switch");
-  check(lock.update(frame, dets) == &dets[0], "switched appearance");
+  check(update_selection<Detection>(lock, frame, dets) == &dets[2], "original instance after reorder");
+  check(!update_selection<Detection>(lock, frame, {dets[1]}) && lock.locked(), "wrong class");
+  check(!update_selection<Detection>(lock, frame, {}) && lock.locked(), "lost");
+  check(update_selection<Detection>(lock, frame, dets) == &dets[2], "reacquire");
+  check(update_selection<Detection>(lock, frame, dets, &left) == &dets[0], "switch");
+  check(update_selection<Detection>(lock, frame, dets) == &dets[0], "switched appearance");
   lock.reset();
-  check(!lock.locked() && !lock.update(frame, dets) && !warnings, "reset or load failure");
+  check(!lock.locked() && !update_selection<Detection>(lock, frame, dets) && !warnings, "reset or load failure");
 
-  TargetSelection<Detection> fallback;
-  fallback.configure({}, params, [&](const std::string &) {++warnings;});
-  check(!fallback.update(frame, dets) && !warnings, "lazy load");
-  check(fallback.update(frame, dets, &left) == &dets[0], "load fallback");
-  check(fallback.update(frame, dets) == &dets[0] && warnings == 1, "fallback update");
+  TrackingSession fallback;
+  fallback.configure_yolo({}, params, TrackingSession::LoadFailure::FallBackToLight, [&](const std::string &) {++warnings;});
+  check(!update_selection(fallback, frame, dets) && !warnings, "lazy load");
+  check(update_selection(fallback, frame, dets, &left) == &dets[0], "load fallback");
+  check(update_selection(fallback, frame, dets) == &dets[0] && warnings == 1, "fallback update");
 }
 
 template<class Detection>
@@ -74,32 +74,32 @@ void light_paths_test()
   dets[1].conf = 0.99f;
   enum Path {Manual, Disabled, LoadFailure};
   for (auto path : {Manual, Disabled, LoadFailure}) {
-    TargetSelection<Detection> lock;
+    TrackingSession lock;
     int warnings = 0;
-    lock.configure({}, {}, [&](const std::string &) {++warnings;}, path != Disabled);
+    lock.configure_yolo({}, {}, TrackingSession::LoadFailure::FallBackToLight, [&](const std::string &) {++warnings;}, {}, path != Disabled);
     if (path == Manual) {lock.set_profile(TrackProfile::Light);}
     if (path == Disabled) {lock.set_profile(TrackProfile::Enhanced);}
-    check(lock.update(frame, dets, &click) == &dets[0], "light select");
-    check(lock.update(frame, dets, &blank) == &dets[0], "blank preserves selection");
-    check(!lock.update(frame, {dets[1]}) && lock.locked(), "no distant substitution");
+    check(update_selection<Detection>(lock, frame, dets, &click) == &dets[0], "light select");
+    check(update_selection<Detection>(lock, frame, dets, &blank) == &dets[0], "blank preserves selection");
+    check(!update_selection<Detection>(lock, frame, {dets[1]}) && lock.locked(), "no distant substitution");
     check(std::string(lock.phase()) == "LOST", "shared lost state");
     check(lock.performance(FrameMetrics{}).find(R"("profile":"light")") !=
       std::string::npos, "report effective profile");
-    check(lock.update(frame, dets) == &dets[0], "original instance");
+    check(update_selection<Detection>(lock, frame, dets) == &dets[0], "original instance");
     lock.reset();
-    check(!lock.locked() && !lock.update(frame, dets), "light reset");
-    check(lock.update(frame, dets, &click) && warnings == (path == LoadFailure ? 1 : 0),
+    check(!lock.locked() && !update_selection<Detection>(lock, frame, dets), "light reset");
+    check(update_selection<Detection>(lock, frame, dets, &click) && warnings == (path == LoadFailure ? 1 : 0),
       "no repeated model load");
     if (path == LoadFailure) {
       lock.set_profile(standalone_profile);
-      check(lock.locked() && lock.update(frame, dets) && warnings == 1, "retry keeps target");
-      check(lock.update(frame, dets, &click) && warnings == 2, "retry once on hit");
-      check(lock.update(frame, dets, &click) && warnings == 2, "retry consumed");
+      check(lock.locked() && update_selection<Detection>(lock, frame, dets) && warnings == 1, "retry keeps target");
+      check(update_selection<Detection>(lock, frame, dets, &click) && warnings == 2, "retry once on hit");
+      check(update_selection<Detection>(lock, frame, dets, &click) && warnings == 2, "retry consumed");
     }
     lock.set_profile(TrackProfile::Standard);
     check(lock.locked() == (path == Disabled), "disabled stays light");
     if (path == LoadFailure) {
-      check(lock.update(frame, dets, &click) && warnings == 3, "explicit profile retry");
+      check(update_selection<Detection>(lock, frame, dets, &click) && warnings == 3, "explicit profile retry");
     }
   }
 }
@@ -252,11 +252,11 @@ void profile_test(const ReidConfig & cfg)
   check(tracker.update(frame, single).has && tracker.metrics().crops == 0, "light");
   tracker.set_profile(TrackProfile::Standard);
   check(!tracker.update(frame, single).has, "no stale identities");
-  TargetSelection<YoloDetection> selection;
-  selection.configure({}, {}, [](const std::string &) {throw std::runtime_error("load");});
+  TrackingSession selection;
+  selection.configure_yolo({}, {}, TrackingSession::LoadFailure::FallBackToLight, [](const std::string &) {throw std::runtime_error("load");});
   selection.set_profile(TrackProfile::Light);
   const cv::Point click(30, 30);
-  check(selection.update(frame, {d}, &click) != nullptr, "model-free selection");
+  check(update_selection(selection, frame, single, &click) != nullptr, "model-free selection");
 }
 
 void interface_test(const ReidConfig & cfg, const ORTrackConfig & orcfg)

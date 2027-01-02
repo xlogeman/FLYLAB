@@ -77,3 +77,15 @@ def test_template_response():
     assert 'ORTrack' in SECTIONS['track']['title_fn'](data)
     data.update(state='IDLE', sel=0)
     assert _track_fields(data)['模板响应'] is HIDE_ROW
+
+
+def test_bbox_publishes_only_roi():
+    from unittest.mock import Mock, call
+    from flylab_gcs.main_window import MainWindow
+
+    window = Mock()
+    MainWindow._on_track_bbox(window, 12, 34, 56, 78)
+    assert window.node.method_calls == [call.publish_track_roi(12, 34, 56, 78)]
+    MainWindow._on_cancel_select(window)
+    assert window.node.method_calls[1:] == [
+        call.publish_vision_select_reset(), call.publish_track_roi_reset()]

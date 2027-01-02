@@ -27,11 +27,7 @@ LANDING_MODE_IMAGE = 'image'
 LANDING_MODE_POSE3D = 'pose3d'
 
 # ---------- 目标追踪 (画面框选即追踪) ----------
-# 流程: 菜单启动追踪节点 (yolo_track/ortrack) → 画面拖出矩形松开即发 ROI
-# (latched) + track_begin 自动锁定 (yolo: 框选区检测裁块出 ReID 外观向量,
-# 逐帧余弦相似度续跟; ortrack: 直接裁 128 模板逐帧匹配), 追踪中重新框选
-# 即换目标; 停止靠工具栏"停止算法" (无独立取消指令)。ROI 进入追踪即消费。
-TRACK_BEGIN_CMD = 'track_begin'
+# 框选通过 TRACK_ROI_TOPIC 直接触发锁定或换目标。
 # 目标追踪反控 (接管控制菜单 → 追踪节点, 与 ArUco 降落反控同一机制):
 # 追踪节点接管 offboard 拿到飞机控制权 (悬停跟拍 + 机头跟随), 云台伺服
 # 让目标保持在画面中央; 再点菜单项或停止算法即交还控制权

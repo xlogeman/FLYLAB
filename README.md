@@ -106,16 +106,19 @@ usbipd attach --busid 1-8 --wsl ubuntu-22.04
 
 视觉算法库使用 OpenCV 和 ONNX Runtime，ROS 2 展示节点通过 `DisplayVisionNode` 处理图像、启停和标注。检测与分割共用 `YoloResultNode`，YOLO 追踪与 ORTrack 共用 `TrackNodeBase`。
 
-四类节点各自持有独立的 `TrackingSession`（`include/track/tracking_session.hpp`），统一管理追踪器加载、选定、更新、重置和档位切换。检测与分割通过 `TargetSelection<T>` 保留原始实例索引，点选帧直接返回命中实例。独立 YOLO 追踪点选时直接把命中结果交给控制桥，下一帧开始关联。手动框选与 ORTrack 仍在初始化当帧更新。`TrackerRuntime` 负责加载、档位切换和降级重试。ReID 加载失败时，检测和分割回退轻量档，YOLO 追踪拒绝本次锁定并报告错误。ORTrack 在启动时注入模板追踪器，不响应 YOLO 档位。详见[回归测试说明](ros2_ws/src/flylab_vision/test/README.md)。
+地面站松开鼠标时只发布一次 ROI，追踪节点自动开始或切换目标。旧客户端的 `track_begin` 仍可重试待用框。点选、取消与框选共用每个节点的 `SelectionRequest`，以节点收到的最后一次有效选择为准。
+
+四类节点各自持有独立的 `TrackingSession`（`include/track/tracking_session.hpp`），统一管理追踪器加载、选定、更新、重置和档位切换。检测与分割直接持有会话，通过无状态函数 `update_selection()` 保留原始实例索引，点选帧直接返回命中实例。独立 YOLO 追踪点选时直接把命中结果交给控制桥，下一帧开始关联。手动框选与 ORTrack 仍在初始化当帧更新。`TrackerRuntime` 负责加载、档位切换和降级重试。ReID 加载失败时，检测和分割回退轻量档，YOLO 追踪拒绝本次锁定并报告错误。ORTrack 在启动时注入模板追踪器，不响应 YOLO 档位。详见[回归测试说明](ros2_ws/src/flylab_vision/test/README.md)。
 
 ```
 flylab_vision/
 ├── include/common/               # DisplayVisionNode 基类 + 公共工具
+│   └── selection_request.hpp     # 点选、取消、框选与兼容重试请求
 ├── include/marker/                # ArUco 检测 + IPPE_SQUARE 位姿
 ├── include/detect/               # 检测接口与 COCO 类别表
 ├── include/segment/              # 分割接口与掩膜命中判断
 ├── include/track/                # 追踪会话、目标选择、档位与节点基类
-│   ├── track_request.hpp         # 框选请求的校验与跨线程交接
+│   ├── tracking_session.hpp      # 目标锁定与追踪状态
 │   ├── track_panel.hpp           # 面板 JSON、缺失值和限频
 │   └── track_control_bridge.hpp  # 云台和飞行控制适配
 ├── src/common/                   # 图像转换、检测与分割共用的 YOLO 推理会话和候选框解码
@@ -149,13 +152,14 @@ flylab_vision/
 
 ### 5.2 头文件迁移
 
-已移除下表左列的转发头和 `ReidTargetLock<T>` 别名。旧调用方请改用右列头文件及 `TargetSelection<T>`，直接调用 `make_tracker` 时还需包含 `track/tracker_factory.hpp`。自定义追踪器的 `update` 覆盖方法需改用 `TrackCandidates` 参数并重新编译。
+已移除下表左列的转发头和 `ReidTargetLock<T>` 别名。旧调用方请改用右列头文件及 `TrackingSession` 配合 `update_selection()`，直接调用 `make_tracker` 时还需包含 `track/tracker_factory.hpp`。自定义追踪器的 `update` 覆盖方法需改用 `TrackCandidates` 参数并重新编译。
 
 | 旧路径 | 当前路径 |
 |---|---|
 | `common/target_lock.hpp` | `common/target_hit.hpp` |
 | `segment/seg_target_lock.hpp` | `segment/mask_hit.hpp` |
 | `common/reid_target_lock.hpp` | `track/target_selection.hpp` |
+| `track/track_request.hpp` | `common/selection_request.hpp`（由节点生命周期锁保护） |
 | `common/reid_selection.hpp` | `track/selection_params.hpp` |
 | `common/track_node_base.hpp` | `track/track_node_base.hpp` |
 

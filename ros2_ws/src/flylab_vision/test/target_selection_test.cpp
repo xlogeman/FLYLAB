@@ -4,7 +4,7 @@
 #include "segment/mask_hit.hpp"
 #include "common/yolo_panel.hpp"
 #include "track/track_panel.hpp"
-#include "track/track_request.hpp"
+#include "common/selection_request.hpp"
 
 void request_test()
 {
@@ -22,14 +22,14 @@ void request_test()
   {
     if (parse_selection(bad)) {throw std::runtime_error(std::string("accepted: ") + bad);}
   }
-  TrackRequest requests;
-  requests.submit(R"({"roi":[1,2,3,4]})", 1);
-  requests.submit(R"({"roi": [5.5,6,7,8]})", 2);
+  SelectionRequest requests;
+  requests.submit_roi(R"({"roi":[1,2,3,4]})", 1);
+  requests.submit_roi(R"({"roi": [5.5,6,7,8]})", 2);
   for (const auto * bad : {R"({"reset":false})", R"({"point":[12,34]})",
     R"({"roi":[0,0,1,2]})", R"({"roi":[0,0,3,4,5]})",
     R"({"roi":[0,0,3]})", R"({"roi":[nan,0,3,4]})"})
   {
-    if (requests.submit(bad, 2)) {throw std::runtime_error("invalid ROI accepted");}
+    if (requests.submit_roi(bad, 2)) {throw std::runtime_error("invalid ROI accepted");}
   }
   const auto latest = requests.consume();
   if (!latest.begin || latest.roi != cv::Rect2f(5.5f, 6, 7, 8)) {
@@ -38,28 +38,31 @@ void request_test()
   requests.begin();
   const auto retry = requests.consume();
   if (!retry.begin || retry.roi) {throw std::runtime_error("begin replayed ROI");}
-  requests.submit(R"({"roi":[1,2,3,4]})", 1);
-  requests.submit(R"({"reset":true})", 1);
+  requests.submit_roi(R"({"roi":[1,2,3,4]})", 1);
+  requests.submit_roi(R"({"reset":true})", 1);
   const auto clear = requests.consume();
   const auto empty = requests.consume();
   const cv::Point point{12, 34};
   const auto roi = R"({"roi":[1,2,3,4]})";
-  requests.select(&point);
-  requests.submit(roi, 1);
+  requests.submit_selection(R"({"point":[12,34]})");
+  requests.submit_roi(roi, 1);
   const auto box_last = requests.consume();
   if (!box_last.begin || !box_last.roi || box_last.point || box_last.cancel) {
     throw std::runtime_error("later ROI must replace click");
   }
-  requests.submit(roi, 1);
-  requests.select(&point);
+  requests.submit_roi(roi, 1);
+  requests.submit_selection(R"({"point":[12,34]})");
   requests.begin();
+  if (requests.submit_selection(roi) || requests.submit_selection(R"({"reset":false})")) {
+    throw std::runtime_error("invalid click topic payload accepted");
+  }
   const auto click_last = requests.consume();
   if (click_last.point != point || click_last.roi || click_last.begin || click_last.cancel) {
     throw std::runtime_error("later click must replace ROI despite delayed begin");
   }
-  requests.submit(roi, 1);
-  requests.select(nullptr);
-  requests.submit(R"({"reset":true})", 1);
+  requests.submit_roi(roi, 1);
+  requests.submit_selection(R"({"reset":true})");
+  requests.submit_roi(R"({"reset":true})", 1);
   const auto cancel = requests.consume();
   if (!cancel.cancel || cancel.begin || cancel.point || requests.consume().cancel) {
     throw std::runtime_error("ROI clear must preserve cancellation exactly once");

@@ -15,7 +15,7 @@
 #include <std_msgs/msg/string.hpp>
 
 #include "common/image_utils.hpp"
-#include "common/selection_message.hpp"
+#include "common/selection_request.hpp"
 #include <flylab_control/common/gcs_topics.hpp>
 
 namespace flylab_vision
@@ -73,11 +73,7 @@ public:
       cmd_topic, 10,
       [this](const std_msgs::msg::String::SharedPtr msg) {on_cmd(*msg);});
     // 画面点选 (仅处理订阅后的点击, 避免 QoS 瞬态残留导致重启误锁定):
-    // 地面站单击画面发 {"point":[u,v]}, "取消
-    // 选定"按钮发 {"reset":true} —— 与算法类型无关, 基类统一订阅缓存,
-    // 子类在 process 帧首经 consume_selection() (追踪类经 TrackRequest)
-    // 按需消费 (不消费 = 不关心点选, 天然忽略)。解析与线程约定同
-    // track_node_base 的 ROI
+    // 点选和取消与追踪节点的 ROI 共用一份帧间请求。
     sel_sub_ = create_subscription<std_msgs::msg::String>(
       flylab_control::topics::VISION_SELECT_TOPIC,
       rclcpp::QoS(rclcpp::KeepLast(1)).reliable(),
@@ -115,33 +111,26 @@ protected:
   /// 处理一帧 (BGR), 返回该帧的标注 JSON; 返回空串则本帧不发
   virtual std::string process(const cv::Mat & bgr, int frame_width) = 0;
 
-  // Stop and publication share this lock. Never hold it during inference.
-  std::mutex lifecycle_mutex_;
-  bool current_frame_locked() const {return enabled_ && frame_epoch_ == epoch_;}
   virtual void reset_session() {}  // proc_group_ only
-  virtual void discard_requests() {sel_pending_ = false;}
-  virtual void queue_selection(const cv::Point * point)
+
+  bool submit_roi(const std::string & data, double min_side)
   {
-    sel_pending_ = true;
-    sel_reset_ = !point;
-    sel_u_ = point ? point->x : 0;
-    sel_v_ = point ? point->y : 0;
+    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+    return requests_.submit_roi(data, min_side);
   }
 
-  /// 画面点选消费 (子类在 process 帧首调用, 与帧上下文同步): 有请求返回
-  /// true 并清空缓存; reset=true 为取消选定, 否则 (u,v) 为原图点击坐标。
-  /// 不调用 = 不关心点选 (请求在缓存里被下一次覆盖, 天然忽略)
-  bool consume_selection(bool & reset, int & u, int & v)
+  void retry_roi()
   {
-    std::lock_guard<std::mutex> lk(lifecycle_mutex_);
-    if (!current_frame_locked() || !sel_pending_) {
-      return false;
-    }
-    sel_pending_ = false;
-    reset = sel_reset_;
-    u = sel_u_;
-    v = sel_v_;
-    return true;
+    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+    requests_.begin();
+  }
+
+  // nullopt 表示旧帧，不能消费下一轮启动的选择。
+  std::optional<SelectionRequest::Pending> consume_selection()
+  {
+    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+    if (!current_frame_locked()) {return std::nullopt;}
+    return requests_.consume();
   }
 
   /// 停止时的清屏标注 JSON (发空 items 清掉自己的分组)
@@ -175,7 +164,7 @@ private:
       enabled_ = false;
       ++epoch_;
       frame_queue_.clear();
-      discard_requests();
+      requests_.consume();
       std_msgs::msg::String out;
       out.data = clear_json();   // 清自己的分组标注
       anno_pub_->publish(out);
@@ -183,15 +172,12 @@ private:
     }
   }
 
-  /// 点选消息解析收敛到 parse_selection (schema 与 TrackRequest 同源);
-  /// 本节点只关心点选与取消, roi 由追踪请求通道处理
+  bool current_frame_locked() const {return enabled_ && frame_epoch_ == epoch_;}
+
   void on_select(const std_msgs::msg::String & msg)
   {
-    const auto event = parse_selection(msg.data);
-    if (!event || std::holds_alternative<cv::Rect2f>(*event)) {return;}
-    const auto * point = std::get_if<cv::Point>(&*event);
     std::lock_guard<std::mutex> lock(lifecycle_mutex_);
-    queue_selection(point);
+    requests_.submit_selection(msg.data);
   }
 
   void on_image(const sensor_msgs::msg::Image::SharedPtr msg)
@@ -274,12 +260,9 @@ private:
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr anno_pub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr cmd_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr sel_sub_;
-  // 画面点选缓存 (on_select ROS 线程写, process 帧上下文经
-  // consume_selection 读清, 互斥保护)
-  bool sel_pending_ = false;
-  bool sel_reset_ = false;
-  int sel_u_ = 0;
-  int sel_v_ = 0;
+  // Stop and publication share this lock. Never hold it during inference.
+  std::mutex lifecycle_mutex_;
+  SelectionRequest requests_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr img_sub_;
   rclcpp::CallbackGroup::SharedPtr img_group_;
   rclcpp::CallbackGroup::SharedPtr proc_group_;

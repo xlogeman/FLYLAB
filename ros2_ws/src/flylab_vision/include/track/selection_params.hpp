@@ -8,7 +8,7 @@
 #include "track/track_profile.hpp"
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/string.hpp>
-#include "track/target_selection.hpp"
+#include "track/tracking_session.hpp"
 
 namespace flylab_vision
 {
@@ -78,15 +78,16 @@ inline TrackingConfig declare_tracking_config(
   return config;
 }
 
-template<class Detection>
-void configure_selection(
-  rclcpp::Node & node, TargetSelection<Detection> & lock,
+inline void configure_selection(
+  rclcpp::Node & node, TrackingSession & session,
   const std::string & model, bool cuda)
 {
   const bool enabled = node.declare_parameter<bool>("use_reid", true);
   const auto [cfg, params] = declare_tracking_config(node, model, cuda);
-  lock.configure(cfg, params, [logger = node.get_logger()](const std::string & msg) {
-    RCLCPP_WARN(logger, "%s", msg.c_str());
-  }, enabled);
+  session.configure_yolo(
+    cfg, params, TrackingSession::LoadFailure::FallBackToLight,
+    [logger = node.get_logger()](const std::string & msg) {
+      RCLCPP_WARN(logger, "%s", msg.c_str());
+    }, {}, enabled);
 }
 }  // namespace flylab_vision

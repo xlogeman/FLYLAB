@@ -12,7 +12,6 @@
 #include "common/display_vision_node.hpp"
 #include "track/tracking_session.hpp"
 #include "track/track_control_bridge.hpp"
-#include "track/track_request.hpp"
 #include "track/track_panel.hpp"
 #include <flylab_control/common/gcs_topics.hpp>
 
@@ -37,14 +36,14 @@ public:
     roi_sub_ = create_subscription<std_msgs::msg::String>(
       roi_topic, rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local(),
       [this](const std_msgs::msg::String::SharedPtr msg) {
-        if (!requests_.submit(msg->data, min_roi_px_)) {
+        if (!submit_roi(msg->data, min_roi_px_)) {
           RCLCPP_WARN(get_logger(), "框选区域无效: %s", msg->data.c_str());
         }
       });
     ctl_sub_ = create_subscription<std_msgs::msg::String>(
       ctl_topic, 10,
       [this](const std_msgs::msg::String::SharedPtr msg) {
-        if (msg->data == "track_begin") {requests_.begin();}
+        if (msg->data == "track_begin") {retry_roi();}
         else {control_.handle(msg->data);}
       });
     info_pub_ = create_publisher<std_msgs::msg::String>(info_topic, 10);
@@ -56,8 +55,6 @@ protected:
   bool is_tracking() const {return session_.locked();}
   virtual void clear_display_cache() = 0;
 
-  void queue_selection(const cv::Point * point) override {requests_.select(point);}
-  void discard_requests() override {requests_.consume();}
   void reset_session() override
   {
     stop_tracking();
@@ -77,12 +74,9 @@ protected:
     const cv::Mat & bgr, TrackCandidates dets, Candidates candidates)
   {
     session_.begin_frame();
-    TrackRequest::Pending request;
-    {
-      std::lock_guard<std::mutex> lock(lifecycle_mutex_);
-      if (!current_frame_locked()) {return {};}
-      request = requests_.consume();
-    }
+    const auto pending = consume_selection();
+    if (!pending) {return {};}
+    const auto & request = *pending;
     consume_begin(bgr, request);
     TrackState st;
     if (request.cancel || request.point) {
@@ -118,7 +112,7 @@ protected:
   // ---------- 帧上下文公共流程 ----------
   /// begin 请求消费 (process 帧首调用): 追踪中带新框选即换目标
   /// (复位后重新锁定; 锁定需要当前帧, 故不在 ROS 回调里直接做)
-  void consume_begin(const cv::Mat & bgr, const TrackRequest::Pending & request)
+  void consume_begin(const cv::Mat & bgr, const SelectionRequest::Pending & request)
   {
     const auto & pending = request.roi;
     if (pending) {
@@ -190,7 +184,6 @@ protected:
   bool has_roi_ = false;
 
 private:
-  TrackRequest requests_;
   TrackPanel panel_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr roi_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr ctl_sub_;
