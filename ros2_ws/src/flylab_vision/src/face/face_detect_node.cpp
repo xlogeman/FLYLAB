@@ -1,6 +1,6 @@
 // Copyright 2026 flylab
 /// SCRFD 人脸检测 + FaceXFormer 下游任务节点 (接入地面站视觉工具体系,
-/// 启停/收帧/标注通信见 common/display_vision_node.hpp)。
+/// 启停/收帧/标注通信见 common/selectable_vision_node.hpp)。
 /// 每帧对置信度前 facex_topk 张脸 (0 = 全部检出脸) 裁剪 (外扩
 /// facex_margin%) 拼批送 FaceXFormer 跑当前任务 (none = 仅检测不推理);
 /// 任务经 /flylab/face_task、张数经 /flylab/face_topk 热切换, 下一帧生效。
@@ -20,7 +20,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-#include "common/display_vision_node.hpp"
+#include "common/selectable_vision_node.hpp"
 #include <flylab_control/common/gcs_topics.hpp>
 #include "face/facexformer.hpp"
 #include "face/scrfd_detector.hpp"
@@ -115,11 +115,11 @@ std::string attrs_text(const FaceXResult & fx)
 
 }  // namespace
 
-class FaceDetectNode final : public DisplayVisionNode
+class FaceDetectNode final : public SelectableVisionNode
 {
 public:
   FaceDetectNode()
-  : DisplayVisionNode("face_detect_node",
+  : SelectableVisionNode("face_detect_node",
       {"face_start", "face_stop", "face", "人脸检测", true})
   {
     // ---------- 参数 ----------
@@ -129,8 +129,6 @@ public:
     const auto conf = declare_parameter<double>("conf", 0.5);
     const auto iou = declare_parameter<double>("iou", 0.4);
     const auto device = declare_parameter<std::string>("device", "cpu");
-    const auto info_topic =
-      declare_parameter<std::string>("info_topic", flylab_control::topics::ALGO_INFO_TOPIC);
     const auto facex_model = declare_parameter<std::string>(
       "facex_model", default_model_path("face", "facexformer.onnx"));
     const auto task_name =
@@ -214,14 +212,15 @@ public:
             msg->data.c_str());
         }
       });
-    info_pub_ = create_publisher<std_msgs::msg::String>(info_topic, 10);
+    configure_tracking(cfg.use_cuda);
   }
 
 protected:
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
-    const auto faces = detector_->detect(bgr);
-    last_count_ = faces.size();
+    auto faces = frame_metrics_.measure([&]() {return detector_->detect(bgr);});
+    const auto phase = filter_selection(bgr, faces);
+    if (phase == SelectionFrame::Skip) {return {};}
 
     // ---------- 按置信度降序选取前 topk_ 张脸 (0 = 全部) ----------
     std::vector<const ScrfdFace *> sorted;
@@ -276,8 +275,9 @@ protected:
       append_task_items(items, results[i], task, sel[i]->box, crop_rects[i]);
     }
 
-    publish_info(sorted, static_cast<double>(bgr.cols) * bgr.rows,
-      task, sel, results);
+    if (phase != SelectionFrame::Pending) {
+      publish_info(sorted, static_cast<double>(bgr.cols) * bgr.rows, task, sel, results);
+    }
 
     std::ostringstream os;
     os << "{\"algo\":\"" << algo_group() << "\",\"items\":["
@@ -294,7 +294,7 @@ protected:
   {
     RCLCPP_INFO(
       get_logger(), "首帧推理耗时 %ldms, 检出 %zu 张人脸, 任务 %s",
-      ms, last_count_, facex_task_name(task_id_));
+      ms, frame_metrics_.count(), facex_task_name(task_id_));
   }
 
 private:
@@ -405,8 +405,9 @@ private:
     info_last_ = now;
     const size_t n = std::min<size_t>(sorted.size(), 3);
     std::ostringstream os;
-    // count = 全部检出数 (可能 > 3, 不能用 len(items) 代替, 面板汇总行用)
+    // count = 当前显示数 (可能 > 3, 不能用 len(items) 代替, 面板汇总行用)
     os << "{\"src\":\"face\",\"count\":" << sorted.size()
+       << session_.performance(frame_metrics_) << "," << session_.status()
        << ",\"task\":\"" << facex_task_name(task) << "\",\"items\":[";
     for (size_t i = 0; i < n; ++i) {
       const auto * f = sorted[i];
@@ -508,9 +509,6 @@ private:
   std::atomic<int> topk_{1};             // 任务张数 (置信度前 N, 0 = 全部)
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr task_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr topk_sub_;
-  size_t last_count_ = 0;
-  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr info_pub_;
-  std::chrono::steady_clock::time_point info_last_;
 };
 
 }  // namespace flylab_vision

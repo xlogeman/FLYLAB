@@ -384,11 +384,12 @@ SECTIONS = {
         # 表格模式: 前 3 张脸并列成列 (节点端按置信度降序), 不足整列隐藏;
         # 人脸数为汇总行置于表格上方跨全部列 (单类 face 无类别行);
         # 标题动态显示当前 FaceXFormer 任务 (人脸检测 · 头部姿态 …);
-        # 'none' = 无任务 (仅检测), 标题保持"人脸检测"
-        'title_fn': lambda d: (
-            '人脸检测 · ' + config.FACE_TASKS.get(
-                d.get('task'), d.get('task', '')))
-            if d and d.get('task') not in (None, '', 'none') else '人脸检测',
+        'title_fn': lambda d: ' · '.join(filter(None, (
+            '人脸检测',
+            config.FACE_TASKS.get(d['task'], d['task'])
+            if d and d.get('task') not in (None, '', 'none') else '',
+            _track_state_text(d) if d and 'track_state' in d else '',
+        ))),
         'table': 3,
         'summary': ('检出', lambda d: f"{d.get('count', 0)} 张"),
         'rows': [

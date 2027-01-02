@@ -141,11 +141,14 @@ flylab_vision/
 | 节点 | 面板 src | 标注 algo | count 的含义 |
 |---|---|---|---|
 | yolo_detector_node | detect | yolo | 当前显示的目标数。锁定后为 0 或 1 |
+| face_detect_node | face | face | 当前显示的人脸数。锁定后为 0 或 1 |
 | yolo_pose_node | pose | pose | 当前显示的人数。锁定后为 0 或 1 |
 | yolo_obb_node | obb | obb | 当前显示的旋转框数。锁定后为 0 或 1 |
 | yolo_segment_node | seg | seg | 整帧检出的实例数，锁定后仍统计全部实例 |
 | yolo_track_node | track | track | 常规帧为候选数量，强制刷新时为 0 |
 | ortrack_node | track | track | 模板追踪不提供检测总数 |
+
+人脸检测每帧用 SCRFD 检出全部人脸，选定后只显示匹配的人脸。FaceXFormer 在筛选后执行，因此即使任务张数为 1，也能点选置信度较低的人脸。未匹配时跳过下游任务，取消后恢复原张数设置。
 
 姿态估计按人体框判断点击，重叠处优先选择较小的人体框。锁定后只显示选中人物的骨架和关键点统计，取消后恢复全部人物。画面编号对应面板列序，不能作为跨帧身份标识。
 
@@ -156,7 +159,7 @@ flylab_vision/
 - `sel` 表示是否仍有选定目标，不能据此判断当前帧是否命中。目标暂时丢失时仍可为 1。
 - `track_state` 使用 `IDLE`、`SELECTED`、`TRACK`、`LOST`、`SEARCH`。其中 `SELECTED` 表示框选待处理。追踪节点保留同值的旧字段 `state`，地面站优先读取 `track_state`。
 - `perf` 是可选字段。`perf.requested_profile` 表示请求档位，`perf.profile` 表示当前生效档位。地面站默认发布 `standard`，独立运行默认使用 `enhanced`。ORTrack 不使用 YOLO 档位。
-- 检测、旋转框、姿态估计和分割因 ReID 加载失败降至轻量档后，重发原档位会保留当前目标，下一次点中目标时重试一次。改选轻量档会取消重试。独立 YOLO 追踪节点加载失败时保持空闲，再次选定时重新加载。
+- 检测、旋转框、姿态估计、人脸检测和分割因 ReID 加载失败降至轻量档后，重发原档位会保留当前目标，下一次点中目标时重试一次。改选轻量档会取消重试。独立 YOLO 追踪节点加载失败时保持空闲，再次选定时重新加载。
 
 ### 5.2 头文件迁移
 

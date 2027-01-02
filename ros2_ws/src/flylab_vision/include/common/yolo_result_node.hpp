@@ -7,10 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include "common/display_vision_node.hpp"
-#include "track/profile_control.hpp"
-#include "track/tracking_config.hpp"
-#include "track/target_selection.hpp"
+#include "common/selectable_vision_node.hpp"
 #include "common/yolo_labels.hpp"
 #include "common/yolo_panel.hpp"
 #include "common/yolo_params.hpp"
@@ -20,24 +17,17 @@ namespace flylab_vision
 {
 // 检测、姿态估计和实例分割共用的帧处理管线 (点选锁定 + ReID 档位)。
 template<class Detection>
-class YoloResultNode : public DisplayVisionNode
+class YoloResultNode : public SelectableVisionNode
 {
 protected:
   YoloResultNode(const char * name, const Hooks & hooks, const char * source)
-  : DisplayVisionNode(name, hooks), source_(source)
-  {
-    const auto topic = declare_parameter<std::string>(
-      "info_topic", flylab_control::topics::ALGO_INFO_TOPIC);
-    info_pub_ = create_publisher<std_msgs::msg::String>(topic, 10);
-    profile_.subscribe(*this);
-  }
+  : SelectableVisionNode(name, hooks), source_(source) {}
 
   template<class Config>
   Config tracking_model_config(const char * folder, const char * filename)
   {
     auto cfg = declare_yolo_config<Config>(*this, default_model_path(folder, filename));
-    configure_selection(
-      *this, session_, default_model_path("track", "yolo26s-reid.onnx"), cfg.use_cuda);
+    configure_tracking(cfg.use_cuda);
     return cfg;
   }
 
@@ -62,32 +52,20 @@ protected:
   }
 
 private:
-  void reset_session() override
-  {
-    session_.reset();
-    info_last_ = {};
-  }
-
   virtual std::vector<Detection> infer(const cv::Mat & bgr) = 0;
   // Invoked only while selected. A null hit means the current frame has no match.
   virtual void on_selected_frame(const cv::Mat &, const Detection *) {}
 
   std::string process(const cv::Mat & bgr, int) final
   {
-    const auto results = frame_metrics_.measure([&]() {return infer(bgr);});
-    if (!profile_.ready()) {return annotations(results);}
-    if (const auto next = profile_.consume()) {session_.set_profile(*next);}
-    const auto request = consume_selection();
-    if (!request) {return {};}
-    if (request->cancel) {session_.reset();}
-    const auto * hit = update_selection(
-      session_, bgr, results, request->point ? &*request->point : nullptr,
-      [this](const std::string & msg) {RCLCPP_WARN(get_logger(), "%s", msg.c_str());});
-    if (!session_.locked()) {return display(bgr, results);}
-    on_selected_frame(bgr, hit);
-    std::vector<Detection> selected;
-    if (hit) {selected.push_back(*hit);}
-    return display(bgr, selected);
+    auto results = frame_metrics_.measure([&]() {return infer(bgr);});
+    const auto phase = filter_selection(bgr, results);
+    if (phase == SelectionFrame::Pending) {return annotations(results);}
+    if (phase == SelectionFrame::Skip) {return {};}
+    if (phase == SelectionFrame::Locked) {
+      on_selected_frame(bgr, results.empty() ? nullptr : &results.front());
+    }
+    return display(bgr, results);
   }
 
   std::string display(const cv::Mat & bgr, const std::vector<Detection> & visible)
@@ -121,10 +99,5 @@ private:
   }
 
   const char * source_;
-  ProfileControl profile_;
-  FrameMetrics frame_metrics_;
-  TrackingSession session_;
-  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr info_pub_;
-  std::chrono::steady_clock::time_point info_last_;
 };
 }  // namespace flylab_vision

@@ -25,6 +25,8 @@ struct ScrfdConfig
 /// 单张人脸的检测结果 (一帧可含多张)
 struct ScrfdFace
 {
+  static constexpr int class_id = 0;
+  inline static const std::string name = "face";
   cv::Rect2f box;              // 原图像素坐标 (x, y 为左上角)
   float conf = 0.f;            // 置信度 0~1
   cv::Point2f kps[5];          // 5 关键点: 左眼/右眼/鼻尖/左嘴角/右嘴角

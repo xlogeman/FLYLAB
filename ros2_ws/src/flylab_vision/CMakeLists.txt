@@ -124,7 +124,7 @@ target_link_libraries(yolo_track_node flylab_control::flylab_control)
 ament_target_dependencies(ortrack_node px4_msgs geometry_msgs mavros_msgs)
 target_link_libraries(ortrack_node flylab_control::flylab_control)
 flylab_node(wilor_node src/wilor/wilor_node.cpp wilor)
-flylab_node(face_detect_node src/face/face_detect_node.cpp scrfd_detector facexformer)
+flylab_node(face_detect_node src/face/face_detect_node.cpp scrfd_detector facexformer yolo_tracker)
 
 # ---------- ROS2 节点: ArUco 视觉降落 (业务节点, 执行层用 flylab_control 包) ----------
 # 不走 flylab_node 模板: 控制链路依赖与展示型节点不同
@@ -204,6 +204,7 @@ if(BUILD_TESTING)
       ${CMAKE_CURRENT_SOURCE_DIR}/models/track/yolo26s-reid.onnx)
   endfunction()
   selection_tests(detect yolo_detector_node)
+  selection_tests(face face_detect_node)
   selection_tests(pose yolo_pose_node)
   selection_tests(obb yolo_obb_node)
   selection_tests(seg yolo_segment_node)

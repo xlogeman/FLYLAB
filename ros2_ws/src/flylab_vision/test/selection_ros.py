@@ -15,6 +15,23 @@ from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
 
+def face_outputs():
+    # SCRFD returns scores, distances and landmarks at three strides.
+    for width in (1, 4, 10):
+        for stride in (8, 16, 32):
+            side = 128 // stride
+            count = 2 * side * side
+            values = [0.] * (count * width)
+            if stride == 8:
+                for pos, score, radius in ((8, 0.95, 4), (2, 0.85, 1.5)):
+                    start = 2 * (pos * side + pos) * width
+                    if width == 1:
+                        values[start] = score
+                    elif width == 4:
+                        values[start:start + 4] = [radius] * 4
+            yield f"face_{width}_{stride}", [count, width], values
+
+
 def fixture(path, kind):
     segment = kind == "seg"
     # A central box and, for segmentation, a second box clipped at the top left.
@@ -32,6 +49,8 @@ def fixture(path, kind):
     if segment:
         outputs.append(("proto", [1, 2, 32, 32],
                         [1] * 1024 + [1 if x < 2 else -1 for _ in range(32) for x in range(32)]))
+    if kind == "face":
+        outputs = list(face_outputs())
     nodes, results = [], []
     for name, shape, values in outputs:
         tensor = h.make_tensor(name, TensorProto.FLOAT, shape, values)
@@ -67,6 +86,8 @@ def exercise(node, proc, kind, missing, log, recovery_model):
 
     wait(lambda: all(p.get_subscription_count() for p in (profile, select, cmd, image))
          and node.count_publishers("/test_info") and node.count_publishers("/test_anno")
+         # Face task subscription is created after the two models finish loading.
+         and (kind != "face" or node.count_subscribers("/flylab/face_task"))
          and (kind != "track" or roi.get_subscription_count())
          and (kind != "seg" or node.count_publishers("/test_mask")),
          "DDS discovery")
@@ -97,7 +118,16 @@ def exercise(node, proc, kind, missing, log, recovery_model):
         perf = report["perf"]
         assert perf["fps"] >= 0 and perf["infer_ms"] >= 0, report
         # Segmentation reports the full detection count even when showing one mask.
-        if kind == "pose":
+        if kind == "face":
+            expected_x = [16] if event == edge_click else [64] if locked else [64, 16]
+            assert report["count"] == len(expected_x), report
+            assert [item["x"] for item in report["items"]] == expected_x, report
+            assert report["task"] == "headpose", report
+            assert ["result" in i for i in report["items"]] == [True] + [False] * (len(expected_x) - 1)
+            wait(lambda: annotations, "face overlay")
+            boxes = [i["box"] for i in annotations[-1]["items"] if i["type"] == "bbox"]
+            assert [x + w / 2 for x, y, w, h in boxes] == expected_x, boxes
+        elif kind == "pose":
             expected_people = [14] if event == edge_click else [64] if locked else [64, 14]
             assert report["count"] == len(expected_people), report
             assert [i["x"] for i in report["items"]] == expected_people, report
@@ -151,7 +181,7 @@ def exercise(node, proc, kind, missing, log, recovery_model):
     if kind == "obb":
         # Inside the axis-aligned envelope, outside the rotated polygon.
         step("standard", False, {"point": [40, 88]})
-    elif kind not in ("track", "pose"):
+    elif kind not in ("track", "pose", "face"):
         wait(lambda: annotations, "first annotations")
         items = annotations[0]["items"]
         label = next(i for i in items if i.get("label", i.get("text", "")).startswith("person "))
@@ -178,9 +208,11 @@ def exercise(node, proc, kind, missing, log, recovery_model):
         step("enhanced", True)
         step("light", False)
     step("light", True, click, 0)
-    if kind in ("seg", "obb", "pose"):
+    if kind in ("seg", "obb", "pose", "face"):
         if kind in ("obb", "pose"):
             edge_click = {"point": [14, 14]}
+        if kind == "face":
+            edge_click = {"point": [16, 16]}
         step("light", True, edge_click, 0)
     step("light", False, reset)
     step("light", False)
@@ -217,6 +249,9 @@ def main():
         params = dict(model=detector, input_size=128, image_topic="/test_image",
                       cmd_topic="/test_cmd", annotation_topic="/test_anno", info_topic="/test_info",
                       reid_model=Path(tmp) / "missing.onnx" if model == "missing" else model)
+        if kind == "face":
+            params.update(facex_task="headpose", facex_topk=1,
+                          facex_model=Path(__file__).resolve().parents[1] / "models/face/facexformer.onnx")
         if kind == "track":
             params["roi_topic"] = "/test_roi"
         if kind == "seg":
