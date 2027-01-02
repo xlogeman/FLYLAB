@@ -1,5 +1,5 @@
 // Copyright 2026 flylab
-/// YOLO 实例分割器实现 —— onnxruntime 推理 + 解码 + NMS + 掩码还原 + 标注 JSON。
+/// YOLO 实例分割器实现 —— onnxruntime 推理 + 解码 + NMS + 掩码还原。
 ///
 /// 模型: Ultralytics 分割 ONNX 标准导出 (models/segment/yolo26s-seg.onnx)
 ///   输入   1x3x640x640 (RGB, /255, letterbox)
@@ -13,14 +13,12 @@
 /// 框尺寸后按阈值二值化, 贴回原图尺寸的 0/255 掩码图。
 ///
 /// 与 yolo_detector 的差异: 输出多一路原型掩码 + 32 个掩码系数通道,
-/// 共用候选解码，分割保留浮点框 NMS，随后还原掩码并提取轮廓。
+/// 共用候选解码，分割保留浮点框 NMS，随后还原掩码。
 #include "segment/yolo_segment.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <iomanip>
 #include "../common/yolo_decode.hpp"
-#include <sstream>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -31,18 +29,6 @@
 
 namespace flylab_vision
 {
-
-namespace
-{
-
-std::string num(double v, int prec = 1)
-{
-  std::ostringstream os;
-  os << std::fixed << std::setprecision(prec) << v;
-  return os.str();
-}
-
-}  // namespace
 
 /// pimpl: onnxruntime 对象全部藏在实现里, 头文件不暴露其依赖
 struct YoloSegmentDetector::Impl
@@ -115,35 +101,29 @@ std::vector<YoloSegmentDetection> YoloSegmentDetector::segment(const cv::Mat & b
     cv::gemm(coef, proto_2d, 1.f, cv::Mat(), 0.f, prob);   // 1 x (ph*pw)
     prob = prob.reshape(1, ph);          // 展平向量 -> ph x pw
     // 框内裁剪 (掩码空间), 掩码坐标 = letterbox 坐标 / 下采样比
-    const float down = static_cast<float>(config_.input_size) / ph;
-    const int mx0 = std::clamp(static_cast<int>(std::floor(c.box_lb.x / down)), 0, pw - 1);
-    const int my0 = std::clamp(static_cast<int>(std::floor(c.box_lb.y / down)), 0, ph - 1);
-    const int mx1 = std::clamp(static_cast<int>(std::ceil((c.box_lb.x + c.box_lb.width) / down)),
+    const float down_x = static_cast<float>(config_.input_size) / pw;
+    const float down_y = static_cast<float>(config_.input_size) / ph;
+    const int mx0 = std::clamp(static_cast<int>(std::floor(c.box_lb.x / down_x)), 0, pw - 1);
+    const int my0 = std::clamp(static_cast<int>(std::floor(c.box_lb.y / down_y)), 0, ph - 1);
+    const int mx1 = std::clamp(static_cast<int>(std::ceil((c.box_lb.x + c.box_lb.width) / down_x)),
       mx0 + 1, pw);
-    const int my1 = std::clamp(static_cast<int>(std::ceil((c.box_lb.y + c.box_lb.height) / down)),
+    const int my1 = std::clamp(static_cast<int>(std::ceil((c.box_lb.y + c.box_lb.height) / down_y)),
       my0 + 1, ph);
     cv::Mat crop = prob(cv::Rect(mx0, my0, mx1 - mx0, my1 - my0)).clone();
     cv::exp(-crop, crop);                // sigmoid: 1 / (1 + exp(-x))
     crop = 1.f / (1.f + crop);
 
     // 掩码空间框区域 -> 原图框区域 (宽高按原图框尺寸插值), 再二值化
+    const cv::Rect region(cv::Point(cvRound(c.box.x), cvRound(c.box.y)),
+      cv::Point(cvRound(c.box.br().x), cvRound(c.box.br().y)));
+    if (region.empty()) {continue;}
     cv::Mat up;
-    cv::resize(crop, up,
-      cv::Size(std::max(1, static_cast<int>(std::round(c.box.width))),
-        std::max(1, static_cast<int>(std::round(c.box.height)))), 0, 0, cv::INTER_LINEAR);
-
+    cv::resize(crop, up, region.size(), 0, 0, cv::INTER_LINEAR);
     cv::Mat mask = cv::Mat::zeros(bgr.size(), CV_8UC1);
-    const int bx = std::clamp(static_cast<int>(std::round(c.box.x)), 0, bgr.cols - 1);
-    const int by = std::clamp(static_cast<int>(std::round(c.box.y)), 0, bgr.rows - 1);
-    const int bw = std::min(up.cols, bgr.cols - bx);
-    const int bh = std::min(up.rows, bgr.rows - by);
-    if (bw <= 0 || bh <= 0) {
-      continue;
-    }
-    const cv::Mat roi = mask(cv::Rect(bx, by, bw, bh));
+    cv::Mat roi = mask(region);
     // threshold 输出与输入同深度 (32F), 先二值化再转 8U 写入掩码 ROI
     cv::Mat bin;
-    cv::threshold(up(cv::Rect(0, 0, bw, bh)), bin, config_.mask_thres, 255,
+    cv::threshold(up, bin, config_.mask_thres, 255,
       cv::THRESH_BINARY);
     bin.convertTo(roi, CV_8UC1);
 
@@ -151,77 +131,6 @@ std::vector<YoloSegmentDetection> YoloSegmentDetector::segment(const cv::Mat & b
         yolo::class_name(c.cls, "class_"), c.conf});
   }
   return results;
-}
-
-std::string to_annotations_json(
-  const std::vector<YoloSegmentDetection> & results, const std::string & algo)
-{
-  std::ostringstream os;
-  os << "{\"algo\":\"" << algo << "\",\"items\":[";
-  const double eps = 2.0;   // 轮廓多边形简化容差 (原图像素)
-  bool first = true;        // 每实例发 轮廓 x N + bbox + text, 条目数不定, 全局计数分隔
-  auto sep = [&os, &first]() {
-      if (!first) {
-        os << ",";
-      }
-      first = false;
-    };
-  for (const auto & d : results) {
-    const cv::Scalar c = yolo::class_color(d.class_id);
-    const int r = static_cast<int>(c[2]);   // BGR -> RGB 给前端
-    const int g = static_cast<int>(c[1]);
-    const int b = static_cast<int>(c[0]);
-
-    // 掩码轮廓: 取最大的 3 个轮廓, 多边形简化控制点数, 闭合 polyline
-    std::vector<std::vector<cv::Point>> contours;
-    cv::findContours(d.mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-    std::sort(contours.begin(), contours.end(),
-      [](const auto & a, const auto & b) {
-        return cv::contourArea(a) > cv::contourArea(b);
-      });
-    int emitted = 0;
-    cv::Point label_anchor{-1, -1};   // 最大轮廓最高顶点, 标签锚定其上方
-    for (const auto & cont : contours) {
-      if (emitted >= 3 || cont.size() < 3) {
-        break;
-      }
-      std::vector<cv::Point> poly;
-      cv::approxPolyDP(cont, poly, eps, true);
-      if (poly.size() < 3) {
-        continue;
-      }
-      if (emitted == 0) {
-        label_anchor = poly[0];
-        for (size_t k = 1; k < poly.size(); ++k) {
-          if (poly[k].y < label_anchor.y) {
-            label_anchor = poly[k];
-          }
-        }
-      }
-      sep();
-      os << "{\"type\":\"polyline\",\"points\":[";
-      for (size_t k = 0; k < poly.size(); ++k) {
-        if (k > 0) {
-          os << ",";
-        }
-        os << "[" << num(poly[k].x) << "," << num(poly[k].y) << "]";
-      }
-      os << "],\"close\":true,\"fill\":true,\"fill_alpha\":0.45,\"color\":["
-         << r << "," << g << "," << b << "]}";
-      ++emitted;
-    }
-
-    // 标签贴着掩码边界最高点 (无轮廓时回退检测框顶部)
-    const double tx = label_anchor.x >= 0 ? label_anchor.x : d.box.x;
-    const double ty =
-      (label_anchor.y >= 0 ? label_anchor.y : d.box.y) - 4.0;
-    sep();
-    os << "{\"type\":\"text\",\"pos\":[" << num(tx) << "," << num(ty)
-       << "],\"text\":\"" << d.name << " "
-       << num(d.conf, 2) << "\",\"color\":[" << r << "," << g << "," << b << "]}";
-  }
-  os << "]}";
-  return os.str();
 }
 
 }  // namespace flylab_vision

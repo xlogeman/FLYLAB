@@ -31,11 +31,19 @@ void decode_test(bool channel_major, int masks)
   check(kept.size() == (masks ? 3u : 2u), "NMS and exact confidence threshold");
   check(kept[0].anchor == (masks ? 2 : 1) && kept[1].anchor == (masks ? 1 : 2),
     "same-class suppression, cross-class overlap and output order");
-  check(kept[0].box == cv::Rect2f(masks ? -2 : 0, 5, 10, 10), "letterbox edge policy");
+  check(kept[0].box == cv::Rect2f(0, 5, 8, 10), "letterbox edge policy");
   if (masks) {
-    check(predictions.at(6, kept[1].anchor) == 11 && kept[1].box_lb.x == -4,
+    check(predictions.at(6, kept[1].anchor) == 11 && kept[1].box_lb == cv::Rect2f(0, 20, 16, 20),
       "mask coefficients follow retained anchor");
   }
+  kept = predictions.decode(input, {5, 10}, 0.25f, 0.45f, {});
+  check(kept.size() == 2 && kept.front().box == cv::Rect2f(0, 5, 5, 5),
+    "clip right and bottom, discard outside");
+  input.pad_y = 26;
+  kept = predictions.decode(input, {40, 40}, 0.25f, 0.45f, {1});
+  check(kept.size() == 1 && kept.front().box == cv::Rect2f(0, 0, 8, 7) &&
+    kept.front().box_lb == cv::Rect2f(0, 26, 16, 14), "exclude top padding");
+  input.pad_y = 10;
   kept = predictions.decode(input, {40, 40}, 0.25f, 0.45f, {1});
   check(kept.size() == 1 && kept.front().anchor == 2, "class filter");
 }

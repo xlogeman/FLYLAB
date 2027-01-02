@@ -65,7 +65,8 @@ private:
 ///   bbox (box=[x,y,w,h], label="类别 置信度", 颜色按类别 id 稳定生成)
 /// 坐标为原图像素, 图像源须与地面站显示的相机/分辨率一致。
 std::string to_annotations_json(
-  const std::vector<YoloDetection> & results, const std::string & algo = "yolo");
+  const std::vector<YoloDetection> & results, const std::string & algo = "yolo",
+  const cv::Rect2f * roi = nullptr);
 
 }  // namespace flylab_vision
 

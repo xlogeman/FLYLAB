@@ -4,28 +4,18 @@
 #include <iomanip>
 #include <sstream>
 #include <vector>
-#include "detect/yolo_detector.hpp"
-#include "segment/yolo_segment.hpp"
 #include "track/tracking_status.hpp"
 
 namespace flylab_vision
 {
-// Keep the existing panel protocol: detect counts displayed boxes, seg counts all instances.
-inline size_t panel_count(const std::vector<YoloDetection> & visible, size_t)
+template<class Detection>
+size_t panel_count(const std::vector<Detection> & visible, size_t)
 {
   return visible.size();
 }
 
-inline size_t panel_count(const std::vector<YoloSegmentDetection> &, size_t total)
-{
-  return total;
-}
-
-inline double panel_area(const YoloDetection & d) {return d.box.area();}
-inline double panel_area(const YoloSegmentDetection & d)
-{
-  return d.mask.empty() ? 0 : cv::countNonZero(d.mask);
-}
+template<class Detection>
+double panel_area(const Detection & d) {return d.box.area();}
 
 template<class Detection>
 std::string yolo_panel_json(

@@ -1,5 +1,5 @@
 // Copyright 2026 flylab
-/// YOLO 目标检测器实现 —— onnxruntime 推理 + 解码 + NMS + 地面站标注 JSON。
+/// YOLO 目标检测器实现 —— onnxruntime 推理 + 解码 + NMS。
 ///
 /// 模型: Ultralytics ONNX 标准导出 (models/detect/yolo26s.onnx)
 ///   输入  1x3x640x640 (RGB, /255, letterbox)
@@ -13,9 +13,7 @@
 #include "detect/yolo_detector.hpp"
 
 #include <algorithm>
-#include <iomanip>
 #include "../common/yolo_decode.hpp"
-#include <sstream>
 #include <stdexcept>
 #include <vector>
 
@@ -23,18 +21,6 @@
 
 namespace flylab_vision
 {
-
-namespace
-{
-
-std::string num(double v, int prec = 1)
-{
-  std::ostringstream os;
-  os << std::fixed << std::setprecision(prec) << v;
-  return os.str();
-}
-
-}  // namespace
 
 /// pimpl: onnxruntime 对象全部藏在实现里, 头文件不暴露其依赖
 struct YoloDetector::Impl
@@ -85,28 +71,6 @@ std::vector<YoloDetection> YoloDetector::detect(const cv::Mat & bgr)
     results.push_back({c.box, c.cls, yolo::class_name(c.cls), c.conf});
   }
   return results;
-}
-
-std::string to_annotations_json(
-  const std::vector<YoloDetection> & results, const std::string & algo)
-{
-  std::ostringstream os;
-  os << "{\"algo\":\"" << algo << "\",\"items\":[";
-  for (size_t i = 0; i < results.size(); ++i) {
-    const auto & d = results[i];
-    if (i > 0) {
-      os << ",";
-    }
-    const cv::Scalar c = yolo::class_color(d.class_id);
-    os << "{\"type\":\"bbox\",\"box\":[" << num(d.box.x) << ","
-       << num(d.box.y) << "," << num(d.box.width) << ","
-       << num(d.box.height) << "],"
-       << "\"label\":\"" << d.name << " " << num(d.conf, 2) << "\","
-       << "\"color\":[" << static_cast<int>(c[0]) << ","
-       << static_cast<int>(c[1]) << "," << static_cast<int>(c[2]) << "]}";
-  }
-  os << "]}";
-  return os.str();
 }
 
 }  // namespace flylab_vision

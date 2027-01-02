@@ -15,6 +15,7 @@
 ///   ros2 run flylab_vision yolo_detector_node
 ///   ros2 run flylab_vision yolo_detector_node --ros-args
 ///       -p model:=/path/to/xx.onnx -p conf:=0.35 -p device:=cuda
+#include "detect/yolo_detector.hpp"
 #include "common/yolo_result_node.hpp"
 
 namespace flylab_vision

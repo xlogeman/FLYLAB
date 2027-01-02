@@ -5,7 +5,7 @@
 ///   1. 图像输入: 订阅地面站"当前显示的帧" /flylab/display/image_raw
 ///   2. 工具按钮: /flylab/vision_cmd 收 seg_start / seg_stop 启停
 ///   3. 画面叠加: 分割结果转 JSON 标注发 /flylab/annotations
-///      (组名 "seg", 掩码轮廓多边形 + 检测框 + 类别置信度文字)
+///      (组名 "seg", 掩码轮廓多边形 + 类别置信度文字)
 ///   4. 面板数据: {"src":"seg", ...} 发 /flylab/algo_info (~30Hz 限频,
 ///      摘要 = 实例数 + 主目标 [最高置信度] 的类别/位置/尺寸/掩码占比)
 ///   5. 画面点选 (通用, 基类统一订阅 /flylab/vision_select): 单击画面
@@ -23,6 +23,7 @@
 ///   ros2 run flylab_vision yolo_segment_node --ros-args
 ///       -p model:=/path/to/xx.onnx -p conf:=0.35 -p device:=cuda
 #include <opencv2/imgproc.hpp>
+#include "segment/mask_hit.hpp"
 #include "common/yolo_result_node.hpp"
 
 namespace flylab_vision

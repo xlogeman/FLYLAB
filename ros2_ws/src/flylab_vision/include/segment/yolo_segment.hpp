@@ -73,6 +73,17 @@ private:
 std::string to_annotations_json(
   const std::vector<YoloSegmentDetection> & results, const std::string & algo = "seg");
 
+// 分割面板统计全部实例，面积按有效掩膜像素计算。
+inline size_t panel_count(const std::vector<YoloSegmentDetection> &, size_t total)
+{
+  return total;
+}
+
+inline double panel_area(const YoloSegmentDetection & d)
+{
+  return d.mask.empty() ? 0 : cv::countNonZero(d.mask);
+}
+
 }  // namespace flylab_vision
 
 #endif  // FLYLAB_VISION__YOLO_SEGMENT_HPP_

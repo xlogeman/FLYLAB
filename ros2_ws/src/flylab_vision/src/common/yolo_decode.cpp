@@ -109,24 +109,16 @@ std::vector<Candidate> Predictions::decode(
     }
     const float x = at(0, a), y = at(1, a), w = at(2, a), h = at(3, a);
     const cv::Rect2f lb(x - w / 2, y - h / 2, w, h);
-    cv::Rect2f box;
-    box.width = w / input.scale;
-    box.height = h / input.scale;
-    if (mask_channels) {
-      const float cx = (x - input.pad_x) / input.scale;
-      const float cy = (y - input.pad_y) / input.scale;
-      if (cx < -box.width || cy < -box.height ||
-        cx > size.width + box.width || cy > size.height + box.height) {continue;}
-      box.x = cx - box.width / 2;
-      box.y = cy - box.height / 2;
-    } else {
-      box.x = std::max(0.f, (lb.x - input.pad_x) / input.scale);
-      box.y = std::max(0.f, (lb.y - input.pad_y) / input.scale);
-      box.width = std::min(box.width, size.width - box.x);
-      box.height = std::min(box.height, size.height - box.y);
-      if (box.width <= 1.f || box.height <= 1.f) {continue;}
+    const cv::Rect2f raw((lb.x - input.pad_x) / input.scale,
+      (lb.y - input.pad_y) / input.scale, w / input.scale, h / input.scale);
+    const auto box = raw & cv::Rect2f(0, 0, size.width, size.height);
+    if (box.empty() || (!mask_channels && (box.width <= 1.f || box.height <= 1.f))) {
+      continue;
     }
-    candidates.push_back({box, lb, best_score[a], cls, a});
+    // Crop the corresponding visible part of the prototype, excluding padding.
+    const cv::Rect2f visible(box.x * input.scale + input.pad_x,
+      box.y * input.scale + input.pad_y, box.width * input.scale, box.height * input.scale);
+    candidates.push_back({box, visible, best_score[a], cls, a});
   }
   if (candidates.empty()) {return {};}
   return mask_channels ? mask_nms(candidates, iou) :
