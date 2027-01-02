@@ -70,6 +70,12 @@ protected:
   }
 
 private:
+  void reset_session() override
+  {
+    selection_.reset();
+    info_last_ = {};
+  }
+
   virtual std::vector<Detection> infer(const cv::Mat & bgr) = 0;
   // Invoked only while selected. A null hit means the current frame has no match.
   virtual void on_selected_frame(const cv::Mat &, const Detection *) {}

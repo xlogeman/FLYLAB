@@ -56,6 +56,15 @@ protected:
   bool is_tracking() const {return session_.locked();}
   virtual void clear_display_cache() = 0;
 
+  void queue_selection(const cv::Point * point) override {requests_.select(point);}
+  void discard_requests() override {requests_.consume();}
+  void reset_session() override
+  {
+    stop_tracking();
+    clear_roi();
+    panel_ = {};
+  }
+
   void stop_tracking()
   {
     session_.reset();
@@ -68,16 +77,20 @@ protected:
     const cv::Mat & bgr, TrackCandidates dets, Candidates candidates)
   {
     session_.begin_frame();
-    consume_begin(bgr);
+    TrackRequest::Pending request;
+    {
+      std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+      if (!current_frame_locked()) {return {};}
+      request = requests_.consume();
+    }
+    consume_begin(bgr, request);
     TrackState st;
-    bool reset = false;
-    int u = 0, v = 0;
-    if (consume_selection(reset, u, v)) {
-      if (reset) {
+    if (request.cancel || request.point) {
+      if (request.cancel) {
         stop_tracking();
         clear_roi();
       } else {
-        const auto result = session_.select_at(bgr, candidates(), {u, v});
+        const auto result = session_.select_at(bgr, candidates(), *request.point);
         // Only YOLO supplies frame detections. Template trackers still run update().
         if (result.outcome == TrackingSession::Click::Selected && result.index < dets.size()) {
           st = TrackingSession::initial_observation(dets, result.index);
@@ -105,9 +118,9 @@ protected:
   // ---------- 帧上下文公共流程 ----------
   /// begin 请求消费 (process 帧首调用): 追踪中带新框选即换目标
   /// (复位后重新锁定; 锁定需要当前帧, 故不在 ROS 回调里直接做)
-  void consume_begin(const cv::Mat & bgr)
+  void consume_begin(const cv::Mat & bgr, const TrackRequest::Pending & request)
   {
-    const auto [pending, begin] = requests_.consume();
+    const auto & pending = request.roi;
     if (pending) {
       if (pending->empty()) {
         clear_roi();
@@ -116,7 +129,7 @@ protected:
       roi_ = *pending;
       has_roi_ = true;
     }
-    if (begin && has_roi_) {
+    if (request.begin && has_roi_) {
       if (is_tracking()) {
         stop_tracking();
       }
@@ -144,7 +157,7 @@ protected:
     const cv::Rect2f & box, const std::string & label, bool lost) const
   {
     AnnotationBuilder out(algo_group());
-    out.box(box, label, lost ? cv::Scalar(255, 0, 0) : cv::Scalar(0, 255, 255));
+    out.box(box, label, lost ? cv::Scalar(0, 0, 255) : cv::Scalar(255, 255, 0));
     return out.serialize();
   }
 

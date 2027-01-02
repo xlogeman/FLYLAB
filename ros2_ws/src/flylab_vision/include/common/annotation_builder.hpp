@@ -22,12 +22,19 @@ public:
     return out_;
   }
 
+  // OpenCV uses BGR. The GCS annotation protocol uses RGB.
+  static std::string rgb(const cv::Scalar & bgr)
+  {
+    return "[" + std::to_string(static_cast<int>(bgr[2])) + "," +
+           std::to_string(static_cast<int>(bgr[1])) + "," +
+           std::to_string(static_cast<int>(bgr[0])) + "]";
+  }
+
   void box(const cv::Rect2f & b, const std::string & label, const cv::Scalar & color)
   {
     item() << "{\"type\":\"bbox\",\"box\":[" << num(b.x) << "," << num(b.y) << ","
            << num(b.width) << "," << num(b.height) << "],\"label\":" << std::quoted(label)
-           << ",\"color\":[" << static_cast<int>(color[0]) << "," << static_cast<int>(color[1])
-           << "," << static_cast<int>(color[2]) << "]}";
+           << ",\"color\":" << rgb(color) << "}";
   }
 
   void roi(const cv::Rect2f & b)

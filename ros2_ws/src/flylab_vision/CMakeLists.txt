@@ -190,6 +190,10 @@ if(BUILD_TESTING)
     set_tests_properties(${name} PROPERTIES RUN_SERIAL TRUE TIMEOUT 60
       ENVIRONMENT "ROS_LOCALHOST_ONLY=1;ROS_DOMAIN_ID=103;ROS_LOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/test_logs")
   endfunction()
+  flylab_node(display_stop_test test/display_stop_test.cpp)
+  add_test(NAME display_stop COMMAND display_stop_test)
+  set_tests_properties(display_stop PROPERTIES RUN_SERIAL TRUE TIMEOUT 20
+    ENVIRONMENT "ROS_LOCALHOST_ONLY=1;ROS_DOMAIN_ID=103;ROS_LOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/test_logs")
   vision_ros_test(light_start smoke_light_start.py yolo_track_node)
   function(selection_tests kind node)
     vision_ros_test(selection_${kind} selection_ros.py ${node} ${kind}

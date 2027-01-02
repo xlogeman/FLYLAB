@@ -40,7 +40,11 @@ def exercise(node, proc, kind, missing, log, recovery_model):
     select = node.create_publisher(String, "/flylab/vision_select", 1)
     cmd = node.create_publisher(String, "/test_cmd", 1)
     image = node.create_publisher(Image, "/test_image", 1)
-    reports, masks = [], []
+    reports, masks, annotations = [], [], []
+    node.create_subscription(
+        String, "/test_anno", lambda m: annotations.append(json.loads(m.data)), 10)
+    if kind == "track":
+        roi = node.create_publisher(String, "/test_roi", retained)
     node.create_subscription(
         String, "/test_info", lambda m: reports.append(json.loads(m.data)), 10)
     if kind == "seg":
@@ -54,13 +58,14 @@ def exercise(node, proc, kind, missing, log, recovery_model):
             rclpy.spin_once(node, timeout_sec=0.05)
 
     wait(lambda: all(p.get_subscription_count() for p in (profile, select, cmd, image))
-         and node.count_publishers("/test_info")
+         and node.count_publishers("/test_info") and node.count_publishers("/test_anno")
+         and (kind != "track" or roi.get_subscription_count())
          and (kind != "seg" or node.count_publishers("/test_mask")),
          "DDS discovery")
     cmd.publish(String(data=kind + "_start"))
     frame = Image(width=128, height=128, encoding="bgr8", step=384, data=bytes(128*384))
 
-    def step(mode, locked, event=None, crops=None, active=None):
+    def step(mode, locked, event=None, crops=None, active=None, roi_started=False):
         profile.publish(String(data=mode))
         if event:
             select.publish(String(data=json.dumps(event)))
@@ -76,6 +81,10 @@ def exercise(node, proc, kind, missing, log, recovery_model):
         assert report["track_state"] == phase and bool(report["sel"]) == locked, report
         if kind == "track":
             assert report["state"] == phase, report
+        if roi_started:
+            # Forced ROI transition reports omit per-frame metrics.
+            assert report["count"] == 0 and "perf" not in report, report
+            return
         perf = report["perf"]
         assert perf["requested_profile"] == mode, report
         expected = active or mode
@@ -102,6 +111,13 @@ def exercise(node, proc, kind, missing, log, recovery_model):
     click = {"point": [64, 64]}
     reset = {"reset": True}
     step("standard", False)
+    if kind != "track":
+        wait(lambda: annotations, "first annotations")
+        items = annotations[0]["items"]
+        label = next(i for i in items if i.get("label", i.get("text", "")).startswith("person "))
+        assert label["color"] == [255, 20, 20], items
+        if kind == "seg":
+            assert items[0]["type"] == "polyline" and items[0]["color"] == label["color"], items
     if missing:
         # A real click forces lazy initialization, unlike a profile change alone.
         fallback = "light" if kind != "track" else "standard"
@@ -131,6 +147,22 @@ def exercise(node, proc, kind, missing, log, recovery_model):
     time.sleep(0.15)
     step("light", True, {"point": [0, "bad"]})
     step("light", True, {"reset": False})
+    if kind == "track":
+        roi.publish(String(data=json.dumps(reset)))
+        step("light", True)
+        roi.publish(String(data=json.dumps({"roi": [32, 32, 64, 64]})))
+        time.sleep(0.15)
+        step("light", False, reset)
+        select.publish(String(data=json.dumps(reset)))
+        time.sleep(0.15)
+        roi.publish(String(data=json.dumps({"roi": [32, 32, 64, 64]})))
+        step("light", True, roi_started=True)
+        step("light", True)
+    annotations.clear()
+    cmd.publish(String(data=kind + "_stop"))
+    wait(lambda: any(not a["items"] for a in annotations), "stop clears annotations")
+    cmd.publish(String(data=kind + "_start"))
+    step("light", False)
     step("standard", False)
 
 
@@ -141,8 +173,10 @@ def main():
         fixture(detector, kind == "seg")
         log = Path(tmp) / "node.log"
         params = dict(model=detector, input_size=128, image_topic="/test_image",
-                      cmd_topic="/test_cmd", info_topic="/test_info",
+                      cmd_topic="/test_cmd", annotation_topic="/test_anno", info_topic="/test_info",
                       reid_model=Path(tmp) / "missing.onnx" if model == "missing" else model)
+        if kind == "track":
+            params["roi_topic"] = "/test_roi"
         if kind == "seg":
             params["mask_topic"] = "/test_mask"
         args = [executable, "--ros-args"]

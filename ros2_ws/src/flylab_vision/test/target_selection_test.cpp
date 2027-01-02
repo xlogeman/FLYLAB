@@ -42,6 +42,28 @@ void request_test()
   requests.submit(R"({"reset":true})", 1);
   const auto clear = requests.consume();
   const auto empty = requests.consume();
+  const cv::Point point{12, 34};
+  const auto roi = R"({"roi":[1,2,3,4]})";
+  requests.select(&point);
+  requests.submit(roi, 1);
+  const auto box_last = requests.consume();
+  if (!box_last.begin || !box_last.roi || box_last.point || box_last.cancel) {
+    throw std::runtime_error("later ROI must replace click");
+  }
+  requests.submit(roi, 1);
+  requests.select(&point);
+  requests.begin();
+  const auto click_last = requests.consume();
+  if (click_last.point != point || click_last.roi || click_last.begin || click_last.cancel) {
+    throw std::runtime_error("later click must replace ROI despite delayed begin");
+  }
+  requests.submit(roi, 1);
+  requests.select(nullptr);
+  requests.submit(R"({"reset":true})", 1);
+  const auto cancel = requests.consume();
+  if (!cancel.cancel || cancel.begin || cancel.point || requests.consume().cancel) {
+    throw std::runtime_error("ROI clear must preserve cancellation exactly once");
+  }
   if (clear.begin || !clear.roi || !clear.roi->empty() || empty.begin || empty.roi) {
     throw std::runtime_error("reset must supersede ROI exactly once");
   }

@@ -2,7 +2,7 @@
 #ifndef FLYLAB_VISION__COMMON__DISPLAY_VISION_NODE_HPP_
 #define FLYLAB_VISION__COMMON__DISPLAY_VISION_NODE_HPP_
 
-#include <atomic>
+#include <cstdint>
 #include <chrono>
 #include <deque>
 #include <memory>
@@ -75,8 +75,9 @@ public:
     // 画面点选 (仅处理订阅后的点击, 避免 QoS 瞬态残留导致重启误锁定):
     // 地面站单击画面发 {"point":[u,v]}, "取消
     // 选定"按钮发 {"reset":true} —— 与算法类型无关, 基类统一订阅缓存,
-    // 子类在 process 帧首经 consume_selection() 按需消费 (不消费 = 不
-    // 关心点选, 天然忽略)。解析与线程约定同 track_node_base 的 ROI
+    // 子类在 process 帧首经 consume_selection() (追踪类经 TrackRequest)
+    // 按需消费 (不消费 = 不关心点选, 天然忽略)。解析与线程约定同
+    // track_node_base 的 ROI
     sel_sub_ = create_subscription<std_msgs::msg::String>(
       flylab_control::topics::VISION_SELECT_TOPIC,
       rclcpp::QoS(rclcpp::KeepLast(1)).reliable(),
@@ -114,13 +115,26 @@ protected:
   /// 处理一帧 (BGR), 返回该帧的标注 JSON; 返回空串则本帧不发
   virtual std::string process(const cv::Mat & bgr, int frame_width) = 0;
 
+  // Stop and publication share this lock. Never hold it during inference.
+  std::mutex lifecycle_mutex_;
+  bool current_frame_locked() const {return enabled_ && frame_epoch_ == epoch_;}
+  virtual void reset_session() {}  // proc_group_ only
+  virtual void discard_requests() {sel_pending_ = false;}
+  virtual void queue_selection(const cv::Point * point)
+  {
+    sel_pending_ = true;
+    sel_reset_ = !point;
+    sel_u_ = point ? point->x : 0;
+    sel_v_ = point ? point->y : 0;
+  }
+
   /// 画面点选消费 (子类在 process 帧首调用, 与帧上下文同步): 有请求返回
   /// true 并清空缓存; reset=true 为取消选定, 否则 (u,v) 为原图点击坐标。
   /// 不调用 = 不关心点选 (请求在缓存里被下一次覆盖, 天然忽略)
   bool consume_selection(bool & reset, int & u, int & v)
   {
-    std::lock_guard<std::mutex> lk(sel_mutex_);
-    if (!sel_pending_) {
+    std::lock_guard<std::mutex> lk(lifecycle_mutex_);
+    if (!current_frame_locked() || !sel_pending_) {
       return false;
     }
     sel_pending_ = false;
@@ -153,11 +167,15 @@ protected:
 private:
   void on_cmd(const std_msgs::msg::String & msg)
   {
+    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
     if (msg.data == hooks_.cmd_start && !enabled_) {
       enabled_ = true;
       RCLCPP_INFO(get_logger(), "%s已启动", hooks_.start_label);
     } else if (msg.data == hooks_.cmd_stop && enabled_) {
       enabled_ = false;
+      ++epoch_;
+      frame_queue_.clear();
+      discard_requests();
       std_msgs::msg::String out;
       out.data = clear_json();   // 清自己的分组标注
       anno_pub_->publish(out);
@@ -172,15 +190,13 @@ private:
     const auto event = parse_selection(msg.data);
     if (!event || std::holds_alternative<cv::Rect2f>(*event)) {return;}
     const auto * point = std::get_if<cv::Point>(&*event);
-    std::lock_guard<std::mutex> lk(sel_mutex_);
-    sel_pending_ = true;
-    sel_reset_ = !point;
-    sel_u_ = point ? point->x : 0;
-    sel_v_ = point ? point->y : 0;
+    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+    queue_selection(point);
   }
 
   void on_image(const sensor_msgs::msg::Image::SharedPtr msg)
   {
+    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
     if (!enabled_) {
       return;
     }
@@ -194,7 +210,6 @@ private:
     // 真正的转码/推理在 process_tick (独立回调组)。队列限深 2 与订阅
     // KeepLast(2) 对齐, 超出丢最旧 (旧帧价值低于新帧)
     {
-      std::lock_guard<std::mutex> lk(latest_mutex_);
       frame_queue_.push_back(msg);
       if (frame_queue_.size() > 2) {
         frame_queue_.pop_front();
@@ -209,7 +224,13 @@ private:
     for (;;) {
       sensor_msgs::msg::Image::SharedPtr msg;
       {
-        std::lock_guard<std::mutex> lk(latest_mutex_);
+        std::unique_lock<std::mutex> lk(lifecycle_mutex_);
+        if (frame_epoch_ != epoch_) {
+          frame_epoch_ = epoch_;
+          lk.unlock();
+          reset_session();
+          continue;
+        }
         if (frame_queue_.empty() || !enabled_) {
           break;
         }
@@ -243,7 +264,8 @@ private:
       if (!json.empty()) {
         std_msgs::msg::String out;
         out.data = json;
-        anno_pub_->publish(out);
+        std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+        if (current_frame_locked()) {anno_pub_->publish(out);}
       }
     }
   }
@@ -254,7 +276,6 @@ private:
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr sel_sub_;
   // 画面点选缓存 (on_select ROS 线程写, process 帧上下文经
   // consume_selection 读清, 互斥保护)
-  std::mutex sel_mutex_;
   bool sel_pending_ = false;
   bool sel_reset_ = false;
   int sel_u_ = 0;
@@ -265,8 +286,8 @@ private:
   rclcpp::TimerBase::SharedPtr process_timer_;
   std::string image_topic_;
   std::deque<sensor_msgs::msg::Image::SharedPtr> frame_queue_;  // 待推理帧 (限深 2)
-  std::mutex latest_mutex_;
-  std::atomic<bool> enabled_{false};
+  std::uint64_t epoch_ = 0, frame_epoch_ = 0;
+  bool enabled_ = false;
   bool got_first_frame_ = false;
   bool first_infer_done_ = false;
 };

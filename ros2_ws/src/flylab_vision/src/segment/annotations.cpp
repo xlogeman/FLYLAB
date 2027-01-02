@@ -12,10 +12,7 @@ std::string to_annotations_json(
   AnnotationBuilder out(algo);
   constexpr double eps = 2.0;
   for (const auto & d : results) {
-    const cv::Scalar c = yolo::class_color(d.class_id);
-    const int r = static_cast<int>(c[2]);   // BGR -> RGB 给前端
-    const int g = static_cast<int>(c[1]);
-    const int b = static_cast<int>(c[0]);
+    const auto color = AnnotationBuilder::rgb(yolo::class_color(d.class_id));
 
     // 掩码轮廓: 取最大的 3 个轮廓, 多边形简化控制点数, 闭合 polyline
     std::vector<std::vector<cv::Point>> contours;
@@ -51,8 +48,8 @@ std::string to_annotations_json(
         }
         os << "[" << AnnotationBuilder::num(poly[k].x) << "," << AnnotationBuilder::num(poly[k].y) << "]";
       }
-      os << "],\"close\":true,\"fill\":true,\"fill_alpha\":0.45,\"color\":["
-         << r << "," << g << "," << b << "]}";
+      os << "],\"close\":true,\"fill\":true,\"fill_alpha\":0.45,\"color\":"
+         << color << "}";
       ++emitted;
     }
 
@@ -63,7 +60,7 @@ std::string to_annotations_json(
     auto & os = out.item();
     os << "{\"type\":\"text\",\"pos\":[" << AnnotationBuilder::num(tx) << "," << AnnotationBuilder::num(ty)
        << "],\"text\":\"" << d.name << " "
-       << AnnotationBuilder::num(d.conf, 2) << "\",\"color\":[" << r << "," << g << "," << b << "]}";
+       << AnnotationBuilder::num(d.conf, 2) << "\",\"color\":" << color << "}";
   }
   return out.serialize();
 }
