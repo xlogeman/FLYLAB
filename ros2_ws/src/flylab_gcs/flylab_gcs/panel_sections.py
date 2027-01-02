@@ -44,31 +44,6 @@ from . import config
 HIDE_ROW = object()
 
 # 目标追踪状态机 -> 界面文案
-def _performance(data):
-    """追踪节点的处理帧率及当前帧耗时。旧节点、ORTrack 无 perf 时隐藏。"""
-    p = (data or {}).get('perf')
-    if not p:
-        return ''
-    fps = f"{p['fps']:.1f} FPS" if p.get('fps') else '— FPS'
-    label = '分割' if data.get('src') == 'seg' else '检测'
-    mode = config.TRACK_PROFILE_CHOICES.get(
-        p.get('profile'), 'ReID' if p.get('reid') else '轻量')
-    lines = [f"{mode}  ·  {fps}  ·  {label} {p['infer_ms']:.1f} ms"]
-    if data.get('sel') and p.get('reid'):
-        appearance = (f"外观 {p['reid_ms']:.1f} ms（{p['crops']}框）" if p['crops']
-                      else ('无候选' if p.get('missed') else '运动关联'))
-        lines.append(f"{appearance}  ·  运动 {p['motion_ms']:.1f} ms")
-        detail = f"特征库 {p['gallery']}/5"
-        if p.get('missed'):
-            detail += f"  ·  丢失 {p['missed']} 帧"
-        elif p.get('similarity') is not None:
-            detail += f"  ·  相似度 {p['similarity']:.2f}"
-        lines.append(detail)
-    elif data.get('sel') and p.get('profile') == 'light':
-        lines.append(f"运动 {p['motion_ms']:.1f} ms  ·  丢失 {p['missed']} 帧")
-    return '\n'.join(lines)
-
-
 _TRACK_STATE_TEXT = {
     'IDLE': '未选目标',
     'SELECTED': '已框选',
@@ -232,7 +207,7 @@ def _track_fields(data):
     if template and _track_state(data) == 'TRACK' and data.get('sim') is not None:
         out['模板响应'] = f"{data['sim']:.2f}"
     if data.get('perf') or template:
-        out['相似度'] = HIDE_ROW  # 新版 YOLO 已在性能摘要显示，保留 ORTrack 原字段
+        out['相似度'] = HIDE_ROW  # 仅旧版 YOLO 单独显示相似度
     sim = None if template or data.get('perf') else data.get('sim')
     if sim is not None and _track_state(data) in ('TRACK', 'LOST', 'SEARCH'):
         out['相似度'] = f'{sim:.2f}'
@@ -365,7 +340,6 @@ SECTIONS = {
         ],
     },
     'seg': {
-        'performance': _performance,
         'title': '实例分割',
         # 点选锁定态随 track_state 动态显示在分组标题里 (同 track 分组;
         # IDLE=未选目标, SEARCH=重新搜索)
@@ -429,7 +403,6 @@ SECTIONS = {
         ],
     },
     'detect': {
-        'performance': _performance,
         'title': '目标检测',
         # 点选锁定态随 track_state 动态显示在分组标题里 (同 track 分组;
         # IDLE=未选目标, SEARCH=重新搜索)
@@ -495,7 +468,6 @@ SECTIONS = {
         ],
     },
     'track': {
-        'performance': _performance,
         'title': '目标追踪',
         # 状态不占行位, 动态显示在分组标题里 (未选目标/已框选/追踪中/目标丢失)
         'title_fn': lambda d: (

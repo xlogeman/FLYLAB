@@ -2,7 +2,7 @@ import os
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QLabel
 from flylab_gcs.algo_output_panel import _Section
 from flylab_gcs.panel_sections import SECTIONS
 
@@ -15,23 +15,15 @@ def test_tracking_metrics():
         entry = dict(t=1, data=data)
         section.update_entry(entry, 1)
         assert '重新搜索' in section.title()
-        assert section._perf_label.isHidden()
         data['perf'] = dict(fps=25, infer_ms=8, reid=1, reid_ms=3, motion_ms=1,
                             gallery=2, missed=9, crops=2)
         section.update_entry(entry, 1)
-        assert '丢失 9 帧' in section._perf_label.text()
         data.update(state='TRACK', track_state='TRACK')
         data['perf'].update(missed=0, similarity=0.81)
         section.update_entry(entry, 1)
         assert '追踪中' in section.title()
-        assert '0.81' in section._perf_label.text()
-        data.update(sel=0)
-        section.update_entry(entry, 1)
-        assert '外观' not in section._perf_label.text()
-        section.update_entry(entry, 10)
-        assert section._perf_label.isHidden()
-        section.deleteLater()
-    app.processEvents()
+        for label in section.findChildren(QLabel):
+            assert not any(key in label.text() for key in ('FPS', '特征库', '0.81'))
 
 
 def test_profile_control():
@@ -57,15 +49,10 @@ def test_profile_control():
 
 
 def test_shared_tracking_status():
-    from flylab_gcs import config
-    from flylab_gcs.panel_sections import _performance
     for src in ('detect', 'seg', 'track'):
         title = SECTIONS[src]['title_fn']
         assert '目标丢失' in title(dict(src=src, track_state='LOST', state='TRACK'))
         assert '重新搜索' in title(dict(src=src, track_state='SEARCH'))
-        for profile, label in config.TRACK_PROFILE_CHOICES.items():
-            perf = dict(profile=profile, fps=20, infer_ms=5)
-            assert label in _performance(dict(src=src, perf=perf))
     assert '追踪中' in SECTIONS['track']['title_fn'](dict(state='TRACK'))
 
 

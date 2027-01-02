@@ -15,7 +15,6 @@ latched_sync.LATCHED_PARAMS 声明表驱动 (见 _ParamControl) —— 新增同
 分组 spec 契约 (注册表项, 本框架按其渲染):
   title     分组标题 (必填)
   title_fn  可选, 随数据动态改标题 (如降落状态/追踪状态)
-  performance 可选, 每帧性能摘要，表格和字段模式共用
   fields    字段模式: [(label, extract[, opts])], opts {'wrap': N} 换行固定行高
   table     表格模式: 列数; rows [(属性, extract(item, col))],
             可选 summary (标签, extract(data)) 汇总行跨全部数据列
@@ -84,13 +83,6 @@ class _Section(QGroupBox):
     def __init__(self, spec, parent=None):
         super().__init__(spec['title'], parent)
         self._title_fn = spec.get('title_fn')
-        self._performance = spec.get('performance')
-        self._perf_label = None
-        if self._performance:
-            self._perf_label = QLabel()
-            self._perf_label.setToolTip(
-                'FPS 为实际处理帧率。外观耗时为本帧所有裁块合计，不含加载。'
-                '运动包含预测和背景补偿。特征库不含初始模板。')
         self._texts = {}   # 行 -> 上次文本 (相同不重绘)
         self._last_img = None   # 上次渲染的 "img" base64 (相同帧不重复解码)
         # 两种模式共用 update_entry 的公共前缀, 先统一初始化默认值
@@ -108,8 +100,6 @@ class _Section(QGroupBox):
         form.setContentsMargins(6, 2, 6, 4)
         form.setSpacing(1)
         form.setLabelAlignment(Qt.AlignRight)
-        if self._perf_label is not None:
-            form.addRow(self._perf_label)
         # 图片行 (spec['image']): 置于字段表上方, 跨两列整行;
         # 固定高度等比留边显示, 分组高度不随图片分辨率变化
         self._img = _ImageRow(IMG_ROW_HEIGHT) if spec.get('image') else None
@@ -150,10 +140,6 @@ class _Section(QGroupBox):
         if entry is not None and now_m - entry['t'] <= INFO_TIMEOUT:
             data = entry['data']
         self._set_stale(data is None)
-        if self._perf_label is not None:
-            summary = self._performance(data)
-            self._perf_label.setVisible(bool(summary))
-            self._set(self._perf_label, summary)
         if self._title_fn is not None:
             title = self._title_fn(data)
             if title != self.title():
@@ -199,9 +185,6 @@ class _Section(QGroupBox):
         grid.setColumnStretch(0, 0)
         mono = 'font-family: monospace;'
         row = 0
-        if self._perf_label is not None:
-            grid.addWidget(self._perf_label, row, 0, 1, self._table_cols + 1)
-            row += 1
         if self._table_summary is not None:
             lbl, _extract = self._table_summary
             grid.addWidget(QLabel(lbl + '：'), row, 0)
