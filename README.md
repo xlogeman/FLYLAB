@@ -165,7 +165,7 @@ flylab_vision/
 | `common/reid_selection.hpp`、`track/selection_params.hpp` | `track/tracking_config.hpp`（参数）、`track/profile_control.hpp`（档位订阅） |
 | `common/track_node_base.hpp` | `track/track_node_base.hpp` |
 
-面板状态序列化在 `track/tracking_status.hpp`。算法帧结果 `TrackState` 与接口 `ITargetTracker` 在 `track/target_tracker.hpp`。`src/track/target_motion.hpp` 是内部实现，不随公共头文件安装。
+面板状态序列化在 `track/tracking_status.hpp`。算法帧结果 `TrackState` 与接口 `ITargetTracker` 在 `track/target_tracker.hpp`。`src/track/target_motion.hpp` 和 `src/track/reid_encoder.hpp` 是内部实现，不随公共头文件安装。轻量档启动时不创建 ReID 编码器。其他档位通过 `ReidEncoder` 裁剪目标并提取 L2 归一化外观向量。检测、分割和 ReID 共用 `yolo::Session` 的 ONNX 推理和 RGB 输入转换，检测与分割等比补边，ReID 直接缩放裁块。
 
 ## 6. SITL 链路与端口分配
 

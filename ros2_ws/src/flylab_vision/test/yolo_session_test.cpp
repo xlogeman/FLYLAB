@@ -85,6 +85,10 @@ int main()
   check(input.pad_x == 2 && input.pad_y == 0, "tall geometry");
   check(canvas == input.canvas.data && blob == input.blob.ptr<float>(), "buffer reuse");
   check(blob[2] == 1.f && blob[16] == blob[0], "previous content cleared");
+  input.prepare(wide, 8, ResizeMode::Stretch);
+  check(input.pad_x == 0 && input.pad_y == 0 && canvas == input.canvas.data &&
+    blob == input.blob.ptr<float>() && blob[0] == 1.f && blob[63] == 1.f &&
+    blob[128] == 0.f, "ReID stretches non-square crops without padding");
   input.prepare(storage, 7);
   check(input.blob.total() == 147 && input.pad_y == 1, "input resize");
 }

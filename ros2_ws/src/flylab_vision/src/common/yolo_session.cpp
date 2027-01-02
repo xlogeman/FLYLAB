@@ -75,15 +75,23 @@ Layout layout_of(const std::vector<int64_t> & shape)
   return lay;
 }
 
-void Input::prepare(const cv::Mat & bgr, int size)
+void Input::prepare(const cv::Mat & bgr, int size, ResizeMode mode)
 {
-  letterbox_into(bgr, canvas, size, scale, pad_x, pad_y);
+  if (mode == ResizeMode::Stretch) {
+    // ReID has no boxes to map back. Do not retain geometry from a previous letterbox.
+    scale = 1.f;
+    pad_x = pad_y = 0;
+    cv::resize(bgr, canvas, cv::Size(size, size), 0, 0, cv::INTER_LINEAR);
+  } else {
+    letterbox_into(bgr, canvas, size, scale, pad_x, pad_y);
+  }
   make_blob_into(canvas, blob);
 }
 
 Session::Session(
-  const char * name, const std::string & path, int size, bool cuda, size_t outputs)
-: env_(ORT_LOGGING_LEVEL_WARNING, name), outputs_(outputs), size_(size)
+  const char * name, const std::string & path, int size, bool cuda, size_t outputs,
+  ResizeMode mode)
+: env_(ORT_LOGGING_LEVEL_WARNING, name), outputs_(outputs), size_(size), mode_(mode)
 {
   if (path.empty() || size <= 0 || outputs == 0 || outputs > output_names_.size()) {
     throw std::invalid_argument(std::string(name) + ": invalid model path, size or output count");
@@ -108,7 +116,7 @@ Session::Session(
 
 std::vector<Ort::Value> Session::run(const cv::Mat & bgr)
 {
-  input_.prepare(bgr, size_);
+  input_.prepare(bgr, size_, mode_);
   const std::array<int64_t, 4> shape{1, 3, size_, size_};
   auto tensor = Ort::Value::CreateTensor<float>(
     mem_, input_.blob.ptr<float>(), input_.blob.total(), shape.data(), shape.size());

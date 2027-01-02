@@ -90,7 +90,9 @@ flylab_algo(yolo_obb src/obb/yolo_obb.cpp ${ORT_LIB})
 flylab_algo(yolo_pose src/pose/yolo_pose.cpp ${ORT_LIB})
 flylab_algo(yolo_semantic src/semantic/yolo_semantic.cpp ${ORT_LIB})
 # 目标追踪任务 (src/track/, 对应 models/track/): ReID 单目标跟踪
-flylab_algo(yolo_tracker src/track/yolo_tracker.cpp ${ORT_LIB})
+flylab_algo(yolo_tracker src/track/yolo_tracker.cpp yolo_common)
+target_sources(yolo_tracker PRIVATE src/track/reid_encoder.cpp)
+target_include_directories(yolo_tracker PRIVATE src)
 # 目标追踪: ORTrack 模板匹配式单目标跟踪 (CVPR 2025, 纯模板+搜索区前向)
 flylab_algo(ortrack src/track/ortrack.cpp ${ORT_LIB})
 # 手部姿态: WiLoR (CVPR 2025) 两级管线 —— YOLO 手部检测 + 逐手 MANO
@@ -216,6 +218,7 @@ if(BUILD_TESTING)
   add_test(NAME target_lock COMMAND target_lock_test)
   add_executable(reid_target_lock_test test/tracking_session_test.cpp)
   target_include_directories(reid_target_lock_test PRIVATE include src)
+  target_include_directories(reid_target_lock_test SYSTEM PRIVATE ${ORT_ROOT}/include)
   target_link_libraries(reid_target_lock_test yolo_tracker ortrack)
   add_test(NAME reid_target_lock COMMAND reid_target_lock_test
     ${CMAKE_CURRENT_SOURCE_DIR}/models/track/yolo26s-reid.onnx

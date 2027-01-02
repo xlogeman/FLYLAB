@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <type_traits>
 #include "track/target_motion.hpp"
+#include "track/reid_encoder.hpp"
+#include <numeric>
 
 using namespace flylab_vision;
 
@@ -186,6 +188,70 @@ void recovery_test(const ReidConfig & cfg)
   check(!st.has && !st.lost && !st.searching, "idle");
 }
 
+void encoder_test(const ReidConfig & cfg)
+{
+  ReidEncoder encoder(cfg);
+  cv::Mat frame(80, 140, CV_8UC3);
+  cv::RNG rng(42);
+  rng.fill(frame, cv::RNG::UNIFORM, 0, 256);
+  const auto clipped = encoder.encode(frame, {-20, 10, 60, 64});
+  const auto exact = encoder.encode(frame, {0, 10, 40, 64});
+  check(!clipped.empty() && clipped.size() == exact.size(), "clipped embedding size");
+  const float norm = std::inner_product(exact.begin(), exact.end(), exact.begin(), 0.f);
+  const float cosine = std::inner_product(exact.begin(), exact.end(), clipped.begin(), 0.f);
+  check(std::abs(norm - 1.f) < 1e-4f && std::abs(cosine - 1.f) < 1e-4f,
+    "clipped crop preserves normalized identity");
+  check(encoder.encode(frame, {141, 0, 40, 64}).empty() &&
+    encoder.encode(frame, {0, 0, 1, 20}).empty(), "invalid crops rejected");
+}
+
+void crossing_test(const ReidConfig & cfg)
+{
+  // Same class, higher-confidence distractor. The two swap sides behind an occluder.
+  TrackParams params;
+  params.camera_motion = false;
+  params.search_after = 2;
+  params.match_thres = params.recovery_thres = 0.995f;
+  YoloTracker tracker(cfg, params);
+  cv::Mat frame(96, 320, CV_8UC3, cv::Scalar::all(0));
+  cv::Mat texture(96, 64, CV_8UC3);
+  cv::RNG rng(123);
+  rng.fill(texture, cv::RNG::UNIFORM, 0, 256);
+  YoloDetection target{{0, 0, 64, 96}, 0, "person", 0.75f};
+  YoloDetection other{{256, 0, 64, 96}, 0, "person", 0.99f};
+  auto draw = [&](int x) {
+      frame.setTo(0);
+      target.box.x = static_cast<float>(x);
+      texture.copyTo(frame(cv::Rect(x, 0, 64, 96)));
+    };
+  auto step = [&](const std::vector<YoloDetection> & choices) {
+      tracker.begin_frame();
+      return tracker.update(frame, choices);
+    };
+  draw(0);
+  check(tracker.select_detection(frame, target), "crossing init");
+  draw(32);
+  other.box.x = 128;
+  const auto before = step({other, target});
+  check(before.has && before.detection_index == 1, "approach keeps identity");
+  frame.setTo(0);
+  other.box = before.box;
+  const auto hidden = step({other});
+  check(hidden.lost && !hidden.has && !hidden.searching && hidden.box == before.box &&
+    hidden.missed == 1 && tracker.tracking(), "occluder must not replace target");
+  const auto search = step({});
+  check(search.searching && search.missed == 2 && search.box == before.box &&
+    tracker.metrics().crops == 0, "occlusion enters search");
+  check(step({other}).searching && tracker.metrics().gallery == 0,
+    "distractor alone cannot end search");
+  draw(224);
+  const auto after = step({target, other});
+  check(after.has && !after.missed && !after.searching && after.detection_index == 0 &&
+    after.box == target.box && tracker.metrics().crops == 2, "reacquire across crossing");
+  draw(240);
+  check(step({other, target}).detection_index == 1, "resume local tracking after recovery");
+}
+
 void association_test()
 {
   cv::Mat frame(128, 160, CV_8UC3, cv::Scalar::all(0));
@@ -344,6 +410,8 @@ int main(int argc, char ** argv)
   motion_test();
   light_paths_test<YoloDetection>();
   light_paths_test<YoloSegmentDetection>();
+  encoder_test(cfg);
+  crossing_test(cfg);
   recovery_test(cfg);
   profile_test(cfg);
   association_test();
