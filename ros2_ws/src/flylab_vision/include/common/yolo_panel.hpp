@@ -38,6 +38,9 @@ void write_panel_box(std::ostream & os, const Detection &, const cv::RotatedRect
 }
 
 template<class Detection>
+void write_panel_details(std::ostream &, const Detection &) {}
+
+template<class Detection>
 std::string yolo_panel_json(
   const char * source, const std::vector<Detection> & visible, size_t total,
   double frame_area, const std::string & performance, TrackingStatus status)
@@ -45,7 +48,7 @@ std::string yolo_panel_json(
   std::vector<const Detection *> sorted;
   sorted.reserve(visible.size());
   for (const auto & item : visible) {sorted.push_back(&item);}
-  std::sort(sorted.begin(), sorted.end(),
+  std::stable_sort(sorted.begin(), sorted.end(),
     [](const auto * a, const auto * b) {return a->conf > b->conf;});
 
   std::ostringstream os;
@@ -58,6 +61,7 @@ std::string yolo_panel_json(
     if (i) {os << ',';}
     os << "{\"cls\":\"" << item.name << "\",\"conf\":" << std::setprecision(2) << item.conf;
     write_panel_box(os, item, box, frame_area);
+    write_panel_details(os, item);
     os << "}";
   }
   os << "]}";

@@ -25,6 +25,7 @@ struct YoloPoseConfig
 /// 单个人体姿态检测结果 (一帧可含多个)
 struct YoloPoseDetection
 {
+  static constexpr int class_id = 0;  // person
   cv::Rect2f box;                        // 水平框, 原图像素坐标
   std::string name;                      // 类别名 (COCO-pose 为 "person")
   float conf = 0.f;                      // 置信度 0~1

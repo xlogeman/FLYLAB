@@ -23,8 +23,12 @@ def fixture(path, kind):
     if kind == "obb":
         channels = [64, 64, 64, 24, 0.785398, 0.95, 0]
         edge = [14, 14, 20, 16, 0, 0, 0.90]
-    outputs = [("boxes", [1, len(channels), 16],
-                [v for c, e in zip(channels, edge) for v in [c, e] + [0] * 14])]
+    if kind == "pose":
+        channels = [64, 64, 64, 64, 0.95] + [64, 64, 0.9] * 17
+        edge = [14, 14, 20, 20, 0.9] + [14, 14, 0.9] * 16 + [14, 14, 0.1]
+    anchors = max(16, len(channels) + 1)
+    outputs = [("boxes", [1, len(channels), anchors],
+                [v for c, e in zip(channels, edge) for v in [c, e] + [0] * (anchors - 2)])]
     if segment:
         outputs.append(("proto", [1, 2, 32, 32],
                         [1] * 1024 + [1 if x < 2 else -1 for _ in range(32) for x in range(32)]))
@@ -93,7 +97,21 @@ def exercise(node, proc, kind, missing, log, recovery_model):
         perf = report["perf"]
         assert perf["fps"] >= 0 and perf["infer_ms"] >= 0, report
         # Segmentation reports the full detection count even when showing one mask.
-        if kind == "obb":
+        if kind == "pose":
+            expected_people = [14] if event == edge_click else [64] if locked else [64, 14]
+            assert report["count"] == len(expected_people), report
+            assert [i["x"] for i in report["items"]] == expected_people, report
+            wait(lambda: annotations, "pose overlay")
+            shapes = annotations[-1]["items"]
+            points = [i["point"][0] for i in shapes if i["type"] == "point"]
+            assert set(points) == set(expected_people), shapes
+            for item in report["items"]:
+                expected = 17 if item["x"] == 64 else 16
+                assert item["kpts_total"] == 17 and item["kpts"] == expected, item
+                assert points.count(item["x"]) == expected, shapes
+            assert [i["text"] for i in shapes if i["type"] == "text"] == (
+                ["1"] if locked else ["1", "2"])
+        elif kind == "obb":
             assert report["count"] == len(report["items"]) == (1 if locked else 2), report
             wait(lambda: annotations, "OBB overlay")
             shapes = annotations[-1]["items"]
@@ -133,7 +151,7 @@ def exercise(node, proc, kind, missing, log, recovery_model):
     if kind == "obb":
         # Inside the axis-aligned envelope, outside the rotated polygon.
         step("standard", False, {"point": [40, 88]})
-    elif kind != "track":
+    elif kind not in ("track", "pose"):
         wait(lambda: annotations, "first annotations")
         items = annotations[0]["items"]
         label = next(i for i in items if i.get("label", i.get("text", "")).startswith("person "))
@@ -160,8 +178,8 @@ def exercise(node, proc, kind, missing, log, recovery_model):
         step("enhanced", True)
         step("light", False)
     step("light", True, click, 0)
-    if kind in ("seg", "obb"):
-        if kind == "obb":
+    if kind in ("seg", "obb", "pose"):
+        if kind in ("obb", "pose"):
             edge_click = {"point": [14, 14]}
         step("light", True, edge_click, 0)
     step("light", False, reset)

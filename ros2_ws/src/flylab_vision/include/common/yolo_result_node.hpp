@@ -18,7 +18,7 @@
 
 namespace flylab_vision
 {
-// Shared frame pipeline for detection and instance segmentation only.
+// 检测、姿态估计和实例分割共用的帧处理管线 (点选锁定 + ReID 档位)。
 template<class Detection>
 class YoloResultNode : public DisplayVisionNode
 {
@@ -33,13 +33,20 @@ protected:
   }
 
   template<class Config>
+  Config tracking_model_config(const char * folder, const char * filename)
+  {
+    auto cfg = declare_yolo_config<Config>(*this, default_model_path(folder, filename));
+    configure_selection(
+      *this, session_, default_model_path("track", "yolo26s-reid.onnx"), cfg.use_cuda);
+    return cfg;
+  }
+
+  template<class Config>
   Config model_config(const char * folder, const char * filename,
     const std::vector<std::string> & names = coco_names())
   {
-    auto cfg = declare_yolo_config<Config>(*this, default_model_path(folder, filename));
+    auto cfg = tracking_model_config<Config>(folder, filename);
     const auto classes = declare_parameter<std::string>("classes", "");
-    configure_selection(
-      *this, session_, default_model_path("track", "yolo26s-reid.onnx"), cfg.use_cuda);
     if (!classes.empty()) {
       std::stringstream ss(classes);
       std::string name;
@@ -68,7 +75,7 @@ private:
   std::string process(const cv::Mat & bgr, int) final
   {
     const auto results = frame_metrics_.measure([&]() {return infer(bgr);});
-    if (!profile_.ready()) {return to_annotations_json(results, algo_group());}
+    if (!profile_.ready()) {return annotations(results);}
     if (const auto next = profile_.consume()) {session_.set_profile(*next);}
     const auto request = consume_selection();
     if (!request) {return {};}
@@ -94,6 +101,11 @@ private:
         session_.performance(frame_metrics_), session_.status());
       info_pub_->publish(out);
     }
+    return annotations(visible);
+  }
+
+  virtual std::string annotations(const std::vector<Detection> & visible) const
+  {
     return to_annotations_json(visible, algo_group());
   }
 

@@ -92,12 +92,12 @@ LATCHED_PARAMS = [
     LatchedParam(
         'track_profile', config.TRACK_PROFILE_TOPIC, String,
         kind='combo', title='追踪策略',
-        tooltip='检测、旋转框、实例分割和 YOLO 追踪共用，ORTrack 不受影响。\n'
+        tooltip='检测、旋转框、姿态估计、实例分割和 YOLO 追踪共用，ORTrack 不受影响。\n'
                 '轻量仅用运动和位置，切入或离开需重选目标。\n'
                 '标准档稳定时每 4 帧验证外观，增强档逐帧验证并补偿相机运动。',
         choices=config.TRACK_PROFILE_CHOICES,
         default=config.TRACK_PROFILE_DEFAULT,
-        groups=[('detect', None), ('seg', None), ('obb', None), ('track', None)]),
+        groups=[('detect', None), ('seg', None), ('obb', None), ('pose', None), ('track', None)]),
     # ArUco 码边长: 场景含多种尺寸码时运行中同步 aruco_node /
     # marker_landing_node 的 marker_length (位姿解算尺度); 未拖动过
     # 不发布, 节点用 aruco.yaml 的值

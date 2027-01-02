@@ -361,6 +361,8 @@ SECTIONS = {
     },
     'pose': {
         'title': '姿态估计',
+        'title_fn': lambda d: (
+            '姿态估计 · ' + _track_state_text(d)) if d else '姿态估计',
         # 表格模式: 前 3 个人体并列成列 (节点端按置信度降序), 目标数不足整列
         # 隐藏; 检出数为汇总行置于表格上方跨全部列 (单类 person 无类别行)
         'table': 3,
