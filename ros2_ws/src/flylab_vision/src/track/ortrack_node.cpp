@@ -160,8 +160,9 @@ private:
   /// 未追踪标注: 框选区域 (黄色折线框), 与 yolo_track_node 浏览态一致
   std::string browse_annotations() const
   {
-    return "{\"algo\":\"" + std::string(algo_group()) + "\",\"items\":[" +
-      roi_polyline_item() + "]}";
+    AnnotationBuilder out(algo_group());
+    out.roi(roi_);
+    return out.serialize();
   }
 
   std::vector<YoloDetection> click_candidates(const cv::Mat & frame)

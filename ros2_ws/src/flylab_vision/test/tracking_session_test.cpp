@@ -155,6 +155,15 @@ void recovery_test(const ReidConfig & cfg)
   YoloDetection left{{0, 0, 96, 96}, 1, "a", 0.9f};
   YoloDetection right{{192, 0, 96, 96}, 1, "b", 0.8f};
   const std::vector<YoloDetection> both{left, right}, duplicates{right, right}, single{right};
+  TrackingSession session;
+  session.configure_yolo(cfg, params, TrackingSession::LoadFailure::RejectSelection, {});
+  const auto click = session.select_at(frame, duplicates, {220, 50});
+  check(click.outcome == TrackingSession::Click::Selected, "duplicate click");
+  auto initial = TrackingSession::initial_observation(duplicates, click.index);
+  check(initial.has && initial.detection_index == 0 && initial.box == right.box &&
+    initial.name == right.name && initial.conf == right.conf, "initial observation");
+  session.begin_frame();
+  check(session.update(frame, duplicates).lost, "ambiguity applies on next frame");
   check(tracker.set_target(frame, left.box, 1), "initialize");
   frame(cv::Rect(0, 0, 96, 96)).copyTo(frame(cv::Rect(192, 0, 96, 96)));
   frame(cv::Rect(0, 0, 96, 96)).setTo(0);

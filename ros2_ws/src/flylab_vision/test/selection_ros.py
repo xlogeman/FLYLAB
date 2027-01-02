@@ -16,12 +16,14 @@ from std_msgs.msg import String
 
 
 def fixture(path, segment):
-    # One box centered at (64,64). Extra zero-score anchors disambiguate layout.
+    # A central box and, for segmentation, a second box clipped at the top left.
     channels = [64, 64, 64, 64, 0.95, 0] + ([1, 0] if segment else [])
+    edge = [4, 4, 24, 24, 0, 0.9, 0, 1] if segment else [0] * len(channels)
     outputs = [("boxes", [1, len(channels), 16],
-                [v for c in channels for v in [c] + [0] * 15])]
+                [v for c, e in zip(channels, edge) for v in [c, e] + [0] * 14])]
     if segment:
-        outputs.append(("proto", [1, 2, 32, 32], [1] * 2048))
+        outputs.append(("proto", [1, 2, 32, 32],
+                        [1] * 1024 + [1 if x < 2 else -1 for _ in range(32) for x in range(32)]))
     nodes, results = [], []
     for name, shape, values in outputs:
         tensor = h.make_tensor(name, TensorProto.FLOAT, shape, values)
@@ -83,7 +85,12 @@ def exercise(node, proc, kind, missing, log, recovery_model):
         if kind == "seg" and locked:
             wait(lambda: masks, "selected mask")
             assert masks[0].header.stamp == frame.header.stamp
-            assert masks[0].data[64 * 128 + 64] == 255 and masks[0].data[0] == 0
+            pixels = masks[0].data
+            if event == edge_click:
+                assert pixels[0] == 255 and pixels[7] == 255 and pixels[8] == 0
+                assert pixels[15 * 128] == 255 and pixels[16 * 128] == 0
+            else:
+                assert pixels[64 * 128 + 64] == 255 and pixels[0] == 0
         elif kind == "seg":
             # Current contract: unlocked frames do not publish even an empty mask.
             deadline = time.monotonic() + 0.1
@@ -91,6 +98,7 @@ def exercise(node, proc, kind, missing, log, recovery_model):
                 rclpy.spin_once(node, timeout_sec=0.02)
             assert not masks, f"unexpected mask on idle frame {frame.header.stamp.sec}"
 
+    edge_click = {"point": [2, 2]}
     click = {"point": [64, 64]}
     reset = {"reset": True}
     step("standard", False)
@@ -103,17 +111,19 @@ def exercise(node, proc, kind, missing, log, recovery_model):
         step("standard", kind != "track", active=fallback)
         if recovery_model:
             (log.parent / "missing.onnx").symlink_to(Path(recovery_model).resolve())
-            step("standard", True, click, 2 if kind == "track" else 1)
+            step("standard", True, click, 1)
             step("light", False)
         else:
             step("light", kind != "track")
     else:
-        # Current baseline: track re-matches on the click frame, detect/seg return the hit.
-        step("standard", True, click, 2 if kind == "track" else 1)
+        # A YOLO click initializes once without re-matching the same frame.
+        step("standard", True, click, 1)
         step("stabilized", True)
         step("enhanced", True)
         step("light", False)
     step("light", True, click, 0)
+    if kind == "seg":
+        step("light", True, edge_click, 0)
     step("light", False, reset)
     step("light", False)
     # Let the valid click reach the pending slot before sending a bad second coordinate.

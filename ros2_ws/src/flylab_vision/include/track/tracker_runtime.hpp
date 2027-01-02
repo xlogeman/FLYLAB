@@ -1,0 +1,117 @@
+#pragma once
+
+#include <exception>
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include "track/tracker_factory.hpp"
+
+namespace flylab_vision
+{
+// 单帧线程独占。固定模板追踪器立即注入，YOLO 在首次选定时加载。
+class TrackerRuntime
+{
+public:
+  enum class LoadFailure {FallBackToLight, RejectSelection};
+  using Report = std::function<void(const std::string &)>;
+
+  void configure_yolo(
+    const ReidConfig & cfg, TrackParams params, LoadFailure failure,
+    Report warning, Report error = {}, bool allow_reid = true)
+  {
+    *this = TrackerRuntime{};
+    requested_profile_ = params.profile;
+    retry_on_select_ = false;
+    allow_reid_ = allow_reid;
+    if (!allow_reid_) {params.profile = TrackProfile::Light;}
+    active_profile_ = params.profile;
+    failure_ = failure;
+    warning_ = std::move(warning);
+    error_ = std::move(error);
+    // 延迟构造也让仅使用模板追踪的节点不必链接 YOLO 追踪库。
+    create_ = [cfg, params](TrackProfile profile) mutable {
+        params.profile = profile;
+        return make_tracker(cfg, params);
+      };
+    cuda_requested_ = cfg.use_cuda;
+  }
+
+  void configure_fixed(std::unique_ptr<ITargetTracker> tracker)
+  {
+    *this = TrackerRuntime{};
+    tracker_ = std::move(tracker);
+  }
+
+  // 返回 true 表示切换跨越了 ReID 边界，调用方也需清除显示缓存。
+  bool set_profile(TrackProfile next)
+  {
+    if (!create_) {return false;}
+    const auto previous = requested_profile_;
+    requested_profile_ = next;
+    retry_on_select_ = false;
+    if (!allow_reid_ || next == active_profile_) {return false;}
+    // 降级后重发同档位不打断存活的轻量追踪, 记一次重试等下次点选时执行
+    if (previous == next) {
+      retry_on_select_ = true;
+      return false;
+    }
+    const bool reselect = requires_reselection(active_profile_, next);
+    if (reselect) {
+      tracker_.reset();
+    } else if (tracker_) {
+      tracker_->set_profile(next);
+    }
+    active_profile_ = next;
+    return reselect;
+  }
+
+  bool prepare_selection()
+  {
+    if (retry_on_select_) {
+      retry_on_select_ = false;
+      tracker_.reset();
+      active_profile_ = requested_profile_;
+    }
+    if (tracker_) {return true;}
+    if (!create_) {return false;}
+    try {
+      tracker_ = create_(active_profile_);
+    } catch (const std::exception & e) {
+      if (failure_ == LoadFailure::RejectSelection) {
+        if (error_) {error_(e.what());}
+        return false;
+      }
+      if (active_profile_ == TrackProfile::Light) {throw;}
+      tracker_ = create_(TrackProfile::Light);
+      active_profile_ = TrackProfile::Light;
+      if (warning_) {warning_(std::string("ReID 加载失败，已切换轻量档: ") + e.what());}
+    }
+    if (active_profile_ != TrackProfile::Light && cuda_requested_ &&
+      !tracker_->cuda_active() && warning_)
+    {
+      warning_("ReID 已回退 CPU: " + tracker_->cuda_error());
+    }
+    return true;
+  }
+
+  ITargetTracker * get() const {return tracker_.get();}
+
+  std::string performance(const FrameMetrics & frame) const
+  {
+    return frame.json(tracker_ ? tracker_->metrics() : TrackMetrics{},
+      active_profile_, requested_profile_);
+  }
+
+private:
+  std::unique_ptr<ITargetTracker> tracker_;
+  std::function<std::unique_ptr<ITargetTracker>(TrackProfile)> create_;
+  Report warning_, error_;
+  LoadFailure failure_ = LoadFailure::RejectSelection;
+  bool retry_on_select_ = false;
+  TrackProfile requested_profile_ = TrackProfile::Light;
+  TrackProfile active_profile_ = TrackProfile::Light;
+  bool allow_reid_ = false;
+  bool cuda_requested_ = false;
+};
+}  // namespace flylab_vision

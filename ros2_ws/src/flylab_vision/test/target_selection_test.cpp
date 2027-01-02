@@ -1,4 +1,5 @@
 #include <stdexcept>
+#include "common/annotation_builder.hpp"
 #include "detect/yolo_detector.hpp"
 #include "segment/mask_hit.hpp"
 #include "common/yolo_panel.hpp"
@@ -108,6 +109,15 @@ void panel_test()
 
 int main()
 {
+  flylab_vision::AnnotationBuilder out("track");
+  if (out.serialize() != R"({"algo":"track","items":[]})") {
+    throw std::runtime_error("empty annotations");
+  }
+  out.box({1, 2, 3, 4}, "a", {0, 255, 255});
+  out.roi({5, 6, 7, 8});
+  if (out.serialize().find(R"(]},{"type":"polyline")") == std::string::npos) {
+    throw std::runtime_error("ROI after box");
+  }
   panel_test();
   request_test();
   track_panel_test();

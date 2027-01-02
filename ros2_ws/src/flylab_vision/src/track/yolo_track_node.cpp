@@ -40,15 +40,10 @@ public:
     // ---------- 参数 ----------
     const auto cfg = declare_yolo_config<YoloConfig>(
       *this, default_model_path("detect", "yolo26s.onnx"));
-    const auto reid_model = declare_parameter<std::string>(
-      "reid_model", default_model_path("track", "yolo26s-reid.onnx"));
+    const auto [reid, params] = declare_tracking_config(
+      *this, default_model_path("track", "yolo26s-reid.onnx"), cfg.use_cuda);
     detector_ = std::make_unique<YoloDetector>(cfg);
-    ReidConfig reid;
-    reid.model_path = reid_model;
-    reid.use_cuda = cfg.use_cuda;
     profile_.subscribe(*this);
-    TrackParams params;
-    configure_tracking(*this, params);
     session_.configure_yolo(
       reid, params, TrackingSession::LoadFailure::RejectSelection,
       [logger = get_logger()](const std::string & msg) {
@@ -159,15 +154,7 @@ private:
   /// 未追踪标注: 全部检测 (类别色) + 框选区域 (黄色折线框)
   std::string browse_annotations(const std::vector<YoloDetection> & dets) const
   {
-    std::string base = to_annotations_json(dets, algo_group());
-    if (!has_roi_) {
-      return base;
-    }
-    // items 空时无逗号 (to_annotations_json 输出 "items":[] 或 "...item]")
-    const std::string item = roi_polyline_item();
-    const bool empty_items = base.substr(base.size() - 3) == "[]}";
-    base.insert(base.size() - 2, (empty_items ? "" : ",") + item);
-    return base;
+    return to_annotations_json(dets, algo_group(), has_roi_ ? &roi_ : nullptr);
   }
 
   std::unique_ptr<YoloDetector> detector_;

@@ -8,6 +8,7 @@
 
 #include <opencv2/core.hpp>
 
+#include "common/annotation_builder.hpp"
 #include "common/display_vision_node.hpp"
 #include "track/tracking_session.hpp"
 #include "track/track_control_bridge.hpp"
@@ -68,6 +69,7 @@ protected:
   {
     session_.begin_frame();
     consume_begin(bgr);
+    TrackState st;
     bool reset = false;
     int u = 0, v = 0;
     if (consume_selection(reset, u, v)) {
@@ -75,18 +77,22 @@ protected:
         stop_tracking();
         clear_roi();
       } else {
-        const auto result = session_.select_at(bgr, candidates(), {u, v}).outcome;
-        if (result != TrackingSession::Click::Blank) {
+        const auto result = session_.select_at(bgr, candidates(), {u, v});
+        // Only YOLO supplies frame detections. Template trackers still run update().
+        if (result.outcome == TrackingSession::Click::Selected && result.index < dets.size()) {
+          st = TrackingSession::initial_observation(dets, result.index);
+        }
+        if (result.outcome != TrackingSession::Click::Blank) {
           clear_display_cache();
           clear_roi();
-          if (result == TrackingSession::Click::Failed) {
+          if (result.outcome == TrackingSession::Click::Failed) {
             RCLCPP_WARN(get_logger(), "点选目标初始化失败");
           }
         }
       }
     }
     // 锁定帧也送一帧观测给控制桥, 保证初始化当帧就有跟随输出
-    const auto st = session_.update(bgr, dets);
+    if (!st.has) {st = session_.update(bgr, dets);}
     control_.follow(st.box, bgr, st.has);
     return st;
   }
@@ -114,11 +120,11 @@ protected:
       if (is_tracking()) {
         stop_tracking();
       }
-      if (!session_.prepare()) {
-        clear_roi();
-      } else if (begin_tracking(bgr)) {
+      if (begin_tracking(bgr)) {
         clear_roi();
         publish_info(true);
+      } else if (!session_.loaded()) {
+        clear_roi();
       } else {
         RCLCPP_WARN(get_logger(), "Invalid tracking ROI");
       }
@@ -137,27 +143,9 @@ protected:
   std::string target_box_json(
     const cv::Rect2f & box, const std::string & label, bool lost) const
   {
-    std::ostringstream os;
-    os << "{\"algo\":\"" << algo_group() << "\",\"items\":["
-       << "{\"type\":\"bbox\",\"box\":[" << num(box.x) << ","
-       << num(box.y) << "," << num(box.width) << ","
-       << num(box.height) << "],"
-       << "\"label\":\"" << label << "\","
-       << (lost ? "\"color\":[255,0,0]}" : "\"color\":[0,255,255]}")
-       << "]}";
-    return os.str();
-  }
-
-  /// 框选区域标注图元 (黄色折线框, 未追踪浏览态回显)
-  std::string roi_polyline_item() const
-  {
-    std::ostringstream os;
-    os << "{\"type\":\"polyline\",\"close\":true,\"color\":[255,255,0],"
-       << "\"points\":[[" << num(roi_.x) << "," << num(roi_.y) << "],"
-       << "[" << num(roi_.x + roi_.width) << "," << num(roi_.y) << "],"
-       << "[" << num(roi_.x + roi_.width) << "," << num(roi_.y + roi_.height) << "],"
-       << "[" << num(roi_.x) << "," << num(roi_.y + roi_.height) << "]]}";
-    return os.str();
+    AnnotationBuilder out(algo_group());
+    out.box(box, label, lost ? cv::Scalar(255, 0, 0) : cv::Scalar(0, 255, 255));
+    return out.serialize();
   }
 
   // ---------- 面板数据 ----------

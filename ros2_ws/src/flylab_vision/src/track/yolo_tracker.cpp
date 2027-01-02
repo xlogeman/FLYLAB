@@ -247,6 +247,19 @@ Candidates collect_candidates(
   return groups;
 }
 
+// 内部关联策略。ROS 可调阈值由 TrackParams 提供。
+namespace policy
+{
+constexpr float light_iou = 0.1f, recovery_iou = 0.3f;
+constexpr float min_confidence = 0.6f, isolated_iou = 0.65f;
+constexpr int verification_frames = 3, max_skips = 3;
+constexpr float anchor_weight = 0.4f, peak_weight = 0.6f;
+constexpr float appearance_weight = 0.72f, overlap_weight = 0.20f, shape_weight = 0.08f;
+constexpr float stable_margin = 0.12f, min_anchor = 0.7f, redundant_similarity = 0.99f;
+constexpr int gallery_interval = 5;
+constexpr std::size_t gallery_capacity = 5;
+}  // namespace policy
+
 bool isolated_target(
   const Candidates & groups, TrackCandidates dets,
   const cv::Rect2f & prediction)
@@ -255,7 +268,7 @@ bool isolated_target(
   const auto & d = dets[groups.local.front()];
   const cv::Rect2f guard(prediction.x - prediction.width / 2,
     prediction.y - prediction.height / 2, prediction.width * 2, prediction.height * 2);
-  return d.conf >= 0.6f && box_iou(prediction, d.box) >= 0.65f &&
+  return d.conf >= policy::min_confidence && box_iou(prediction, d.box) >= policy::isolated_iou &&
     std::none_of(groups.remote.begin(), groups.remote.end(), [&](int i) {
       return (guard & dets[i].box).area() > 0;
     });
@@ -323,7 +336,8 @@ YoloTracker::Association YoloTracker::associate(
   // 标准档连续三帧通过外观验证后，最多跳过三帧 (isolated_target: 邻近无干扰、
   // 高置信度且紧贴预测)。邻近干扰、低置信度和丢失均强制验证。
   best.skip = !light && params_.profile != TrackProfile::Enhanced &&
-    !t.misses && t.verified >= 3 && t.skipped < 3 && isolated_target(groups, dets, prediction);
+    !t.misses && t.verified >= policy::verification_frames && t.skipped < policy::max_skips &&
+    isolated_target(groups, dets, prediction);
   const float recovery = std::max(params_.match_thres, params_.recovery_thres);
   auto scan = [&](std::vector<int> & ids, bool global) {
     limit_candidates(ids, dets, params_.max_scan);
@@ -331,7 +345,7 @@ YoloTracker::Association YoloTracker::associate(
       const auto & box = dets[i].box;
       if (light || best.skip) {
         const float overlap = box_iou(prediction, box);
-        if (overlap < (t.misses ? 0.3f : 0.1f)) {continue;}
+        if (overlap < (t.misses ? policy::recovery_iou : policy::light_iou)) {continue;}
         best.consider(i, overlap);
         continue;
       }
@@ -348,13 +362,14 @@ YoloTracker::Association YoloTracker::associate(
       for (const auto & ref : t.gallery) {
         peak = std::max(peak, cosine(ref));
       }
-      const float sim = 0.4f * anchor + 0.6f * peak;
+      const float sim = policy::anchor_weight * anchor + policy::peak_weight * peak;
       if (sim < ((global || t.misses) ? recovery : params_.match_thres)) {continue;}
       const float shape = std::min(box.width, prediction.width) /
         std::max(box.width, prediction.width) * std::min(box.height, prediction.height) /
         std::max(box.height, prediction.height);
       const float score = global ? sim :
-        0.72f * sim + 0.20f * box_iou(prediction, box) + 0.08f * shape;
+        policy::appearance_weight * sim + policy::overlap_weight * box_iou(prediction, box) +
+        policy::shape_weight * shape;
       best.consider(i, score, sim, anchor, std::move(feature));
     }
   };
@@ -393,7 +408,7 @@ TrackState YoloTracker::accept_match(
   } else {
     t.skipped = 0;
     t.verified = !light && !best.global && !t.misses && best.sim >= recovery &&
-      best.margin() >= 0.12f ? std::min(3, t.verified + 1) : 0;
+      best.margin() >= policy::stable_margin ? std::min(policy::verification_frames, t.verified + 1) : 0;
   }
   if (best.global || t.misses) {
     t.motion.start(bgr, d.box, params_.use_camera_motion());
@@ -401,10 +416,11 @@ TrackState YoloTracker::accept_match(
   } else {
     t.motion.correct(d.box);
     // 始终保留初始模板，只吸收稳定且无明显竞争的高质量样本。
-    if (!light && !best.skip && ++t.stable >= 5 && d.conf >= 0.6f && best.anchor >= 0.7f &&
-      best.margin() >= 0.12f && best.sim < 0.99f)
+    if (!light && !best.skip && ++t.stable >= policy::gallery_interval &&
+      d.conf >= policy::min_confidence && best.anchor >= policy::min_anchor &&
+      best.margin() >= policy::stable_margin && best.sim < policy::redundant_similarity)
     {
-      if (t.gallery.size() >= 5) {t.gallery.pop_front();}
+      if (t.gallery.size() >= policy::gallery_capacity) {t.gallery.pop_front();}
       t.gallery.push_back(std::move(best.feature));
       t.stable = 0;
     }
