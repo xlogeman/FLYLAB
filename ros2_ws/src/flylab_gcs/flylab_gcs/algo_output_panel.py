@@ -420,7 +420,7 @@ class AlgoOutputPanel(QGroupBox):
         self._update_top_visibility([])   # 初始无分组, 整行隐藏
 
         # 底部"取消选定"按钮 (画面点选的取消入口, 见 video_label 点选):
-        # 常驻面板底部右对齐。状态跟随节点的真实锁定态 (seg 算法信息里的
+        # 仅检测、分割、追踪时显示。状态跟随节点的真实锁定态 (seg 算法信息里的
         # sel 字段, 见 refresh): 未选定显示"暂未选定"置灰不可点, 选定后
         # 变"取消选定"可点击; 点击即广播 vision_select reset 并本地立即
         # 复位 (节点随后上报 sel=0 确认)。未接回调时永远置灰
@@ -440,6 +440,7 @@ class AlgoOutputPanel(QGroupBox):
         foot_lay.addStretch(1)
         foot_lay.addWidget(self._cancel_btn)
         self._foot_row = foot
+        self._foot_row.hide()
 
     def _on_cancel_clicked(self):
         """点击"取消选定": 先复位按钮 (本地动作即时生效, 避免等节点下一条
@@ -500,6 +501,7 @@ class AlgoOutputPanel(QGroupBox):
             if key not in self._sections and key in SECTIONS:
                 self._add(key)
         self._update_top_visibility(keys)
+        self._foot_row.setVisible(bool({'detect', 'seg', 'track'} & self._sections.keys()))
 
     def _update_top_visibility(self, keys):
         """顶部调节行随激活分组显隐: 每个参数控件的归属由声明表 groups
@@ -567,7 +569,7 @@ class AlgoOutputPanel(QGroupBox):
             self._lay.addWidget(self._top_row, 0, 0, 1, span)
         for col, key in enumerate(self._order):
             self._lay.addWidget(self._sections[key], 1, col)
-        # 底部"取消选定"按钮行, 横跨全部分组列 (常驻)
+        # 底部"取消选定"按钮行, 横跨全部分组列
         self._lay.addWidget(self._foot_row, 2, 0, 1, span)
         for col in range(self._lay.columnCount()):
             self._lay.setColumnStretch(col, 1 if col < len(self._order) else 0)

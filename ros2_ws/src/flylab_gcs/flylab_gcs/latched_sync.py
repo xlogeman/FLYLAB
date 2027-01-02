@@ -91,7 +91,7 @@ class LatchedParam:
 LATCHED_PARAMS = [
     LatchedParam(
         'track_profile', config.TRACK_PROFILE_TOPIC, String,
-        kind='combo', title='YOLO 追踪策略',
+        kind='combo', title='追踪策略',
         tooltip='检测、实例分割和 YOLO 追踪共用，ORTrack 不受影响。\n'
                 '轻量仅用运动和位置，切入或离开需重选目标。\n'
                 '标准档稳定时每 4 帧验证外观，增强档逐帧验证并补偿相机运动。',

@@ -76,3 +76,19 @@ def test_bbox_publishes_only_roi():
     MainWindow._on_cancel_select(window)
     assert window.node.method_calls[1:] == [
         call.publish_vision_select_reset(), call.publish_track_roi_reset()]
+
+
+def test_cancel_visibility():
+    from flylab_gcs.algo_output_panel import AlgoOutputPanel
+    app = QApplication.instance() or QApplication([])
+    panel = AlgoOutputPanel(lambda: {}, lambda k, v: None)
+    assert panel._foot_row.isHidden()
+    for key in ('detect', 'seg', 'track'):
+        panel.set_active(['face', key])
+        assert not panel._foot_row.isHidden()
+        panel.set_active(['face'])
+        assert panel._foot_row.isHidden()
+    panel.set_active([])
+    assert panel._foot_row.isHidden()
+    panel.deleteLater()
+    app.processEvents()
