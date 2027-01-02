@@ -11,6 +11,7 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(jsoncpp CONFIG REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(px4_msgs REQUIRED)
@@ -37,11 +38,11 @@ set(ARUCO3_LIB ${ARUCO3_ROOT}/build/libaruco.so)
 
 # ---------- 节点层公共工具 (to_bgr / 默认模型路径解析) ----------
 # 仅供 ROS 节点链接; 算法库保持无 ROS 依赖, 不链接本目标
-add_library(vision_common src/common/image_utils.cpp)
+add_library(vision_common src/common/image_utils.cpp src/common/selection_message.cpp)
 target_include_directories(vision_common PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
-target_link_libraries(vision_common ${OpenCV_LIBS} flylab_control::flylab_control)
+target_link_libraries(vision_common jsoncpp_lib ${OpenCV_LIBS} flylab_control::flylab_control)
 # flylab_control 随 vision_common 传递 (gcs_topics.hpp 引用 cbf_topics.hpp,
 # 仅引头文件常量; 各节点统一经 flylab_node 链 vision_common 获得该 include 路径)
 ament_target_dependencies(vision_common sensor_msgs ament_index_cpp)
@@ -199,7 +200,7 @@ if(BUILD_TESTING)
 
   add_executable(target_lock_test test/target_lock_test.cpp)
   target_include_directories(target_lock_test PRIVATE include)
-  target_link_libraries(target_lock_test ${OpenCV_LIBS})
+  target_link_libraries(target_lock_test vision_common)
   add_executable(yolo_session_test test/yolo_session_test.cpp)
   target_include_directories(yolo_session_test PRIVATE src)
   target_include_directories(yolo_session_test SYSTEM PRIVATE ${ORT_ROOT}/include)

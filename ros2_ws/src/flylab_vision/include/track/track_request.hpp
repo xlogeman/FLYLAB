@@ -1,11 +1,9 @@
 #pragma once
 
-#include <cmath>
 #include <mutex>
 #include <optional>
-#include <sstream>
 #include <string>
-#include <opencv2/core.hpp>
+#include "common/selection_message.hpp"
 
 namespace flylab_vision
 {
@@ -21,27 +19,19 @@ public:
 
   bool submit(const std::string & data, double min_side)
   {
-    if (data.find("\"reset\"") != std::string::npos) {
-      std::lock_guard<std::mutex> guard(mutex_);
-      pending_ = {cv::Rect2f{}, false};
-      return true;
-    }
-    const auto key = data.find("\"roi\"");
-    if (key == std::string::npos) {return false;}
-    std::istringstream input(data.substr(key + 5));
-    cv::Rect2f box;
-    char colon, open, a, b, c, close;
-    if (!(input >> colon >> open >> box.x >> a >> box.y >> b >> box.width >> c >>
-      box.height >> close) || colon != ':' || open != '[' || close != ']' ||
-      a != ',' || b != ',' || c != ',' ||
-      !std::isfinite(box.x) || !std::isfinite(box.y) ||
-      !std::isfinite(box.width) || !std::isfinite(box.height) ||
-      box.width < min_side || box.height < min_side)
-    {
+    const auto msg = parse_selection(data);
+    if (!msg) {return false;}
+    Pending next;
+    if (const auto * box = std::get_if<cv::Rect2f>(&*msg)) {
+      if (box->width < min_side || box->height < min_side) {return false;}
+      next = {*box, true};
+    } else if (std::holds_alternative<SelectionReset>(*msg)) {
+      next = {cv::Rect2f{}, false};
+    } else {
       return false;
     }
     std::lock_guard<std::mutex> guard(mutex_);
-    pending_ = {box, true};
+    pending_ = next;
     return true;
   }
 

@@ -108,7 +108,11 @@ def exercise(node, proc, kind, missing, log):
     step("light", True, click, 0)
     step("light", False, reset)
     step("light", False)
-    step("light", True, click)
+    # Let the valid click reach the pending slot before sending a bad second coordinate.
+    select.publish(String(data=json.dumps(click)))
+    time.sleep(0.15)
+    step("light", True, {"point": [0, "bad"]})
+    step("light", True, {"reset": False})
     step("standard", False)
 
 

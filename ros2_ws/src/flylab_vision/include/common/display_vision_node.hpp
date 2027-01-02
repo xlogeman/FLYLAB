@@ -15,6 +15,7 @@
 #include <std_msgs/msg/string.hpp>
 
 #include "common/image_utils.hpp"
+#include "common/selection_message.hpp"
 #include <flylab_control/common/gcs_topics.hpp>
 
 namespace flylab_vision
@@ -164,38 +165,18 @@ private:
     }
   }
 
-  /// 点选消息解析 (手写提取, 不引 JSON 依赖, schema 由地面站保证):
-  /// {"reset":true} / {"point":[u,v]} (显示帧像素, 与转发帧同一坐标系);
-  /// 缓存最新一条, 两条连发 (先点后取消) 时后到覆盖先到
+  /// 点选消息解析收敛到 parse_selection (schema 与 TrackRequest 同源);
+  /// 本节点只关心点选与取消, roi 由追踪请求通道处理
   void on_select(const std_msgs::msg::String & msg)
   {
+    const auto event = parse_selection(msg.data);
+    if (!event || std::holds_alternative<cv::Rect2f>(*event)) {return;}
+    const auto * point = std::get_if<cv::Point>(&*event);
     std::lock_guard<std::mutex> lk(sel_mutex_);
-    if (msg.data.find("\"reset\"") != std::string::npos) {
-      sel_pending_ = true;
-      sel_reset_ = true;
-      return;
-    }
-    const auto pos = msg.data.find("\"point\"");
-    if (pos == std::string::npos) {
-      return;
-    }
-    const size_t i = msg.data.find('[', pos);
-    if (i == std::string::npos) {
-      return;
-    }
-    const size_t comma = msg.data.find(',', i);
-    const size_t end = msg.data.find(']', comma);
-    if (comma == std::string::npos || end == std::string::npos) {
-      return;
-    }
-    try {
-      sel_u_ = std::stoi(msg.data.substr(i + 1, comma - i - 1));
-      sel_v_ = std::stoi(msg.data.substr(comma + 1, end - comma - 1));
-    } catch (const std::exception &) {
-      return;
-    }
     sel_pending_ = true;
-    sel_reset_ = false;
+    sel_reset_ = !point;
+    sel_u_ = point ? point->x : 0;
+    sel_v_ = point ? point->y : 0;
   }
 
   void on_image(const sensor_msgs::msg::Image::SharedPtr msg)

@@ -18,6 +18,7 @@
   <depend>nav_msgs</depend>
   <depend>composite_cbf</depend>
   <depend>flylab_control</depend>
+  <depend>libjsoncpp-dev</depend>
   <depend>libopencv-dev</depend>
   <depend>ament_index_cpp</depend>
   <test_depend>rclpy</test_depend>

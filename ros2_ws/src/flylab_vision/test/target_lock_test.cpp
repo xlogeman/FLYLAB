@@ -8,10 +8,24 @@
 void request_test()
 {
   using namespace flylab_vision;
+  const auto click = parse_selection(R"({ "point": [12, 34] })");
+  if (!click || std::get<cv::Point>(*click) != cv::Point(12, 34)) {
+    throw std::runtime_error("valid point rejected");
+  }
+  for (const auto * bad : {
+    R"({"reset":false})", R"({"reset":1})", R"({"reset":"true"})",
+    R"({"point":[1,2],"reset":true})", R"({"point":[1,2],"point":[3,4]})",
+    R"({"point":[1,"bad"]})", R"({"point":[1,2.5]})", R"({"point":[1,2,3]})",
+    R"({"point":[1,2147483648]})", R"({"point":[1,2]}junk)", R"({"point":[1,2])",
+    R"({"roi":[1e50,0,2,3]})", R"({"roi":[0,0,2,-1]})", R"({"roi":[0,0,2,true]})"})
+  {
+    if (parse_selection(bad)) {throw std::runtime_error(std::string("accepted: ") + bad);}
+  }
   TrackRequest requests;
   requests.submit(R"({"roi":[1,2,3,4]})", 1);
   requests.submit(R"({"roi": [5.5,6,7,8]})", 2);
-  for (const auto * bad : {R"({"roi":[0,0,1,2]})", R"({"roi":[0,0,3,4,5]})",
+  for (const auto * bad : {R"({"reset":false})", R"({"point":[12,34]})",
+    R"({"roi":[0,0,1,2]})", R"({"roi":[0,0,3,4,5]})",
     R"({"roi":[0,0,3]})", R"({"roi":[nan,0,3,4]})"})
   {
     if (requests.submit(bad, 2)) {throw std::runtime_error("invalid ROI accepted");}
