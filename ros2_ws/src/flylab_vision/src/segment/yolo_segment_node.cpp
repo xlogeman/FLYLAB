@@ -38,7 +38,7 @@ public:
   {
     auto cfg = model_config<YoloSegmentConfig>("segment", "yolo26s-seg.onnx");
     cfg.mask_thres = static_cast<float>(declare_parameter<double>("mask_thres", 0.5));
-    detector_ = load_model<YoloSegmentDetector>(cfg);
+    detector_ = load_yolo_model<YoloSegmentDetector>(get_logger(), cfg);
     const auto mask_topic =
       declare_parameter<std::string>("mask_topic", flylab_control::topics::SEG_TARGET_MASK_TOPIC);
 

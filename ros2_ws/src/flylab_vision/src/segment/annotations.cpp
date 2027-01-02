@@ -12,7 +12,7 @@ std::string to_annotations_json(
   AnnotationBuilder out(algo);
   constexpr double eps = 2.0;
   for (const auto & d : results) {
-    const auto color = AnnotationBuilder::rgb(yolo::class_color(d.class_id));
+    const auto color = yolo::class_color(d.class_id);
 
     // 掩码轮廓: 取最大的 3 个轮廓, 多边形简化控制点数, 闭合 polyline
     std::vector<std::vector<cv::Point>> contours;
@@ -40,16 +40,7 @@ std::string to_annotations_json(
           }
         }
       }
-      auto & os = out.item();
-      os << "{\"type\":\"polyline\",\"points\":[";
-      for (size_t k = 0; k < poly.size(); ++k) {
-        if (k > 0) {
-          os << ",";
-        }
-        os << "[" << AnnotationBuilder::num(poly[k].x) << "," << AnnotationBuilder::num(poly[k].y) << "]";
-      }
-      os << "],\"close\":true,\"fill\":true,\"fill_alpha\":0.45,\"color\":"
-         << color << "}";
+      out.polygon(poly, color, 0.45);
       ++emitted;
     }
 
@@ -57,10 +48,7 @@ std::string to_annotations_json(
     const double tx = label_anchor.x >= 0 ? label_anchor.x : d.box.x;
     const double ty =
       (label_anchor.y >= 0 ? label_anchor.y : d.box.y) - 4.0;
-    auto & os = out.item();
-    os << "{\"type\":\"text\",\"pos\":[" << AnnotationBuilder::num(tx) << "," << AnnotationBuilder::num(ty)
-       << "],\"text\":\"" << d.name << " "
-       << AnnotationBuilder::num(d.conf, 2) << "\",\"color\":" << color << "}";
+    out.text({tx, ty}, d.name + " " + AnnotationBuilder::num(d.conf, 2), color);
   }
   return out.serialize();
 }

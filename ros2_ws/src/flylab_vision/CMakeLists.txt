@@ -78,7 +78,7 @@ target_include_directories(fractal_detector SYSTEM PUBLIC ${ARUCO3_ROOT}/src)
 
 # 任务一个子目录: src/<task>/ (命名与 models/<task>/ 对齐, 同一任务可挂
 # 多种算法/模型变体), 算法库 + 展示节点成对放置
-flylab_algo(yolo_common src/common/yolo_session.cpp ${ORT_LIB})
+flylab_algo(yolo_common src/common/yolo_session.cpp ${ORT_LIB} jsoncpp_lib)
 target_sources(yolo_common PRIVATE src/common/yolo_decode.cpp src/common/yolo_labels.cpp)
 flylab_algo(yolo_detector src/detect/yolo_detector.cpp yolo_common)
 target_sources(yolo_detector PRIVATE src/detect/annotations.cpp)

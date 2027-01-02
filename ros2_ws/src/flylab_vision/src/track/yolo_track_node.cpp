@@ -17,8 +17,10 @@
 ///   ros2 run flylab_vision yolo_track_node
 ///   ros2 run flylab_vision yolo_track_node --ros-args
 ///       -p model:=/path/to/xx.onnx -p device:=cuda -p match_thres:=0.35
-#include "track/selection_params.hpp"
+#include "track/profile_control.hpp"
+#include "track/tracking_config.hpp"
 #include "common/yolo_params.hpp"
+#include "common/yolo_model.hpp"
 #include <memory>
 #include <string>
 #include <vector>
@@ -42,7 +44,7 @@ public:
       *this, default_model_path("detect", "yolo26s.onnx"));
     const auto [reid, params] = declare_tracking_config(
       *this, default_model_path("track", "yolo26s-reid.onnx"), cfg.use_cuda);
-    detector_ = std::make_unique<YoloDetector>(cfg);
+    detector_ = load_yolo_model<YoloDetector>(get_logger(), cfg);
     profile_.subscribe(*this);
     session_.configure_yolo(
       reid, params, TrackingSession::LoadFailure::RejectSelection,
@@ -52,11 +54,6 @@ public:
       [logger = get_logger()](const std::string & msg) {
         RCLCPP_ERROR(logger, "Tracker initialization failed: %s", msg.c_str());
       });
-    if (cfg.use_cuda && !detector_->cuda_active()) {
-      RCLCPP_WARN(
-        get_logger(), "检测 CUDA EP 注册失败, 已回退 CPU: %s",
-        detector_->cuda_error().c_str());
-    }
     log_ready("目标追踪");
   }
 
@@ -104,7 +101,7 @@ protected:
        << "\"conf\":" << num(last_conf_, 2) << ","
        << "\"sim\":" << num(last_sim_, 2) << ","
        // force 上屏 = 状态切换 (非逐帧), 检出行归零
-       << "\"count\":" << (force ? 0 : static_cast<int>(last_count_));
+       << "\"count\":" << (force ? 0 : static_cast<int>(frame_metrics_.count()));
     if (!force) {
       os << session_.performance(frame_metrics_);
     }
@@ -113,17 +110,14 @@ protected:
   void log_first_infer(long ms) override
   {
     RCLCPP_INFO(
-      get_logger(), "首帧推理耗时 %ldms, 检出 %zu 个目标", ms, last_count_);
+      get_logger(), "首帧推理耗时 %ldms, 检出 %zu 个目标", ms, frame_metrics_.count());
   }
 
   std::string process(const cv::Mat & bgr, int /*frame_width*/) override
   {
     control_.notify_frame();   // 反控图像断流看门狗喂狗
-    frame_metrics_.begin();
-    frame_detections_ = detector_->detect(bgr);
-    frame_metrics_.detected();
+    frame_detections_ = frame_metrics_.measure([&]() {return detector_->detect(bgr);});
     const auto & dets = frame_detections_;
-    last_count_ = frame_detections_.size();
     if (!profile_.ready()) {return browse_annotations(frame_detections_);}
     if (const auto next = profile_.consume(); next && session_.set_profile(*next)) {
       stop_tracking();
@@ -141,12 +135,11 @@ protected:
         target_box_json(
         st.box, std::string(st.name) + " " + num(st.conf, 2), false) :
         target_box_json(st.box, st.searching ? "重新搜索" : "目标丢失", true);
-      publish_info();
     } else {
       // 未追踪: 显示全部检测 + 框选区域, 供用户核对框选
       json = browse_annotations(dets);
-      publish_info();
     }
+    publish_info();
     return json;
   }
 
@@ -165,7 +158,6 @@ private:
   ProfileControl profile_;
   FrameMetrics frame_metrics_;
   std::vector<YoloDetection> frame_detections_;
-  size_t last_count_ = 0;
 };
 
 }  // namespace flylab_vision

@@ -1,5 +1,6 @@
 #pragma once
 #include <chrono>
+#include <cstddef>
 #include <cmath>
 #include <sstream>
 #include <string>
@@ -24,19 +25,18 @@ struct TrackMetrics
 class FrameMetrics
 {
 public:
-  void begin()
+  // Count all model results before target selection filters the visible set.
+  template<class Infer>
+  auto measure(Infer infer)
   {
-    const auto now = TrackClock::now();
-    const double dt = std::chrono::duration<double>(now - start_).count();
-    if (start_ == TrackClock::time_point{} || dt > 2) {
-      interval_ = 0;
-    } else if (dt > 0) {
-      interval_ = interval_ > 0 ? 0.85 * interval_ + 0.15 * dt : dt;
-    }
-    start_ = now;
+    begin();
+    auto results = infer();
+    inference_ = elapsed_ms(start_);
+    count_ = results.size();
+    return results;
   }
 
-  void detected() {inference_ = elapsed_ms(start_);}
+  std::size_t count() const {return count_;}
 
   std::string json(
     const TrackMetrics & m, TrackProfile profile, TrackProfile requested) const
@@ -59,6 +59,19 @@ public:
   }
 
 private:
+  void begin()
+  {
+    const auto now = TrackClock::now();
+    const double dt = std::chrono::duration<double>(now - start_).count();
+    if (start_ == TrackClock::time_point{} || dt > 2) {
+      interval_ = 0;
+    } else if (dt > 0) {
+      interval_ = interval_ > 0 ? 0.85 * interval_ + 0.15 * dt : dt;
+    }
+    start_ = now;
+  }
+
+  std::size_t count_ = 0;
   TrackClock::time_point start_{};
   double interval_ = 0, inference_ = 0;
 };

@@ -113,6 +113,8 @@ usbipd attach --busid 1-8 --wsl ubuntu-22.04
 ```
 flylab_vision/
 ├── include/common/               # DisplayVisionNode 基类 + 公共工具
+│   ├── annotation_builder.hpp    # 框、掩膜轮廓、文字与 ROI 标注
+│   ├── yolo_model.hpp            # YOLO 检测与分割模型加载和设备日志
 │   └── selection_request.hpp     # 点选、取消、框选与兼容重试请求
 ├── include/marker/                # ArUco 检测 + IPPE_SQUARE 位姿
 ├── include/detect/               # 检测接口与 COCO 类别表
@@ -160,7 +162,7 @@ flylab_vision/
 | `segment/seg_target_lock.hpp` | `segment/mask_hit.hpp` |
 | `common/reid_target_lock.hpp` | `track/target_selection.hpp` |
 | `track/track_request.hpp` | `common/selection_request.hpp`（由节点生命周期锁保护） |
-| `common/reid_selection.hpp` | `track/selection_params.hpp` |
+| `common/reid_selection.hpp`、`track/selection_params.hpp` | `track/tracking_config.hpp`（参数）、`track/profile_control.hpp`（档位订阅） |
 | `common/track_node_base.hpp` | `track/track_node_base.hpp` |
 
 面板状态序列化在 `track/tracking_status.hpp`。算法帧结果 `TrackState` 与接口 `ITargetTracker` 在 `track/target_tracker.hpp`。`src/track/target_motion.hpp` 是内部实现，不随公共头文件安装。

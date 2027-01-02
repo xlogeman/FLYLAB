@@ -29,7 +29,7 @@ public:
       {"detect_start", "detect_stop", "yolo", "检测"}, "detect")
   {
     auto cfg = model_config<YoloConfig>("detect", "yolo26s.onnx");
-    detector_ = load_model<YoloDetector>(cfg);
+    detector_ = load_yolo_model<YoloDetector>(get_logger(), cfg);
     log_ready("YOLO 检测");
   }
 

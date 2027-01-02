@@ -138,10 +138,25 @@ int main()
   if (out.serialize() != R"({"algo":"track","items":[]})") {
     throw std::runtime_error("empty annotations");
   }
-  out.box({1, 2, 3, 4}, "a", {0, 255, 255});
+  const std::string label = "目标 \"A\"\\B\n\t";
+  out.box({1, 2, 3, 4}, label, {0, 255, 255});
   out.roi({5, 6, 7, 8});
-  if (out.serialize().find(R"(]},{"type":"polyline")") == std::string::npos) {
-    throw std::runtime_error("ROI after box");
+  out.polygon({{0, 0}, {4, 0}}, {1, 2, 3}, 0.45);  // degenerate
+  out.polygon({{0, 0}, {4, 0}, {2, 5}}, {1, 2, 3}, 0.45);
+  out.text({2.5, -4}, label, {1, 2, 3});
+  Json::Value document;
+  std::istringstream json(out.serialize());
+  json >> document;
+  const auto & items = document["items"];
+  if (items.size() != 4 || items[0]["label"].asString() != label ||
+    items[1]["points"].size() != 4 || items[1]["points"][2][0].asDouble() != 12 ||
+    items[1].isMember("fill") || !items[1]["close"].asBool() ||
+    items[2]["points"].size() != 3 || !items[2]["fill"].asBool() ||
+    items[2]["fill_alpha"].asDouble() != 0.45 || items[2]["color"][0].asInt() != 3 ||
+    items[3]["color"] != items[2]["color"] || items[3]["text"].asString() != label ||
+    items[3]["pos"][0].asDouble() != 2.5)
+  {
+    throw std::runtime_error("annotation protocol");
   }
   panel_test();
   request_test();

@@ -8,11 +8,13 @@
 #include <string>
 #include <vector>
 #include "common/display_vision_node.hpp"
-#include "track/selection_params.hpp"
+#include "track/profile_control.hpp"
+#include "track/tracking_config.hpp"
 #include "track/target_selection.hpp"
 #include "common/yolo_labels.hpp"
 #include "common/yolo_panel.hpp"
 #include "common/yolo_params.hpp"
+#include "common/yolo_model.hpp"
 
 namespace flylab_vision
 {
@@ -52,24 +54,6 @@ protected:
     return cfg;
   }
 
-  template<class Detector, class Config>
-  std::unique_ptr<Detector> load_model(const Config & cfg)
-  {
-    auto detector = std::make_unique<Detector>(cfg);
-    RCLCPP_INFO(
-      get_logger(),
-      "模型加载完成: %s [%s, input %d, conf %.2f, iou %.2f]",
-      cfg.model_path.c_str(), detector->cuda_active() ? "cuda" : "cpu",
-      cfg.input_size, cfg.conf_thres, cfg.iou_thres);
-    if (cfg.use_cuda && !detector->cuda_active()) {
-      RCLCPP_WARN(
-        get_logger(), "CUDA EP 注册失败, 已回退 CPU: %s",
-        detector->cuda_error().c_str());
-    }
-
-    return detector;
-  }
-
 private:
   void reset_session() override
   {
@@ -83,10 +67,7 @@ private:
 
   std::string process(const cv::Mat & bgr, int) final
   {
-    frame_metrics_.begin();
-    const auto results = infer(bgr);
-    frame_metrics_.detected();
-    last_count_ = results.size();
+    const auto results = frame_metrics_.measure([&]() {return infer(bgr);});
     if (!profile_.ready()) {return to_annotations_json(results, algo_group());}
     if (const auto next = profile_.consume()) {session_.set_profile(*next);}
     const auto request = consume_selection();
@@ -109,7 +90,7 @@ private:
       info_last_ = now;
       std_msgs::msg::String out;
       out.data = yolo_panel_json(
-        source_, visible, last_count_, static_cast<double>(bgr.cols) * bgr.rows,
+        source_, visible, frame_metrics_.count(), static_cast<double>(bgr.cols) * bgr.rows,
         session_.performance(frame_metrics_), session_.status());
       info_pub_->publish(out);
     }
@@ -124,14 +105,13 @@ private:
   void log_first_infer(long ms) override
   {
     RCLCPP_INFO(
-      get_logger(), "首帧推理耗时 %ldms, 检出 %zu 个目标", ms, last_count_);
+      get_logger(), "首帧推理耗时 %ldms, 检出 %zu 个目标", ms, frame_metrics_.count());
   }
 
   const char * source_;
   ProfileControl profile_;
   FrameMetrics frame_metrics_;
   TrackingSession session_;
-  size_t last_count_ = 0;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr info_pub_;
   std::chrono::steady_clock::time_point info_last_;
 };

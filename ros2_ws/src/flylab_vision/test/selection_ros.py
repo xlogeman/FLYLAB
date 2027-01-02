@@ -86,6 +86,9 @@ def exercise(node, proc, kind, missing, log, recovery_model):
             assert report["count"] == 0 and "perf" not in report, report
             return
         perf = report["perf"]
+        assert perf["fps"] >= 0 and perf["infer_ms"] >= 0, report
+        # Segmentation reports the full detection count even when showing one mask.
+        assert report["count"] == (2 if kind == "seg" else 1), report
         assert perf["requested_profile"] == mode, report
         expected = active or mode
         assert perf["profile"] == expected, report

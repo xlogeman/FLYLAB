@@ -22,6 +22,9 @@ ROS 测试串行运行，限定本机并使用 ROS 域 103。运行时请确保�
 分割按置信度降序输出，保留浮点框和等于阈值的候选，按原始 anchor 索引读取掩膜系数。
 单独运行可用 `ctest --test-dir build/flylab_vision -R '^yolo_session$' --output-on-failure`。
 
+标注测试解析生成的 JSON，检查四角 ROI、填充轮廓、文字位置、颜色和特殊字符转义。
+节点测试检查逐帧推理耗时、FPS 和检出数。分割锁定单个实例后，检出数仍为本帧全部实例数。
+
 ## 框选与追踪面板
 
 `target_lock` 中的 `request_test` 检查 `SelectionRequest` 如何处理点选与连续框选、无效输入、

@@ -26,6 +26,7 @@
 #include <string>
 
 #include "classify/yolo_classifier.hpp"
+#include "common/yolo_model.hpp"
 #include "detect/yolo_detector.hpp"
 #include "track/track_node_base.hpp"
 #include "track/tracker_factory.hpp"
@@ -169,7 +170,9 @@ private:
   {
     if (click_cfg_.model_path.empty()) {return {};}
     try {
-      if (!click_detector_) {click_detector_ = std::make_unique<YoloDetector>(click_cfg_);}
+      if (!click_detector_) {
+        click_detector_ = load_yolo_model<YoloDetector>(get_logger(), click_cfg_);
+      }
       return click_detector_->detect(frame);
     } catch (const std::exception & ex) {
       RCLCPP_WARN(get_logger(), "点选检测不可用，请拖框选定: %s", ex.what());
