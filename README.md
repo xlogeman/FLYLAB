@@ -144,7 +144,8 @@ flylab_vision/
 
 - `sel` 表示是否仍有选定目标，不能据此判断当前帧是否命中。目标暂时丢失时仍可为 1。
 - `track_state` 使用 `IDLE`、`SELECTED`、`TRACK`、`LOST`、`SEARCH`。其中 `SELECTED` 表示框选待处理。追踪节点保留同值的旧字段 `state`，地面站优先读取 `track_state`。
-- `perf` 是可选字段。`perf.profile` 表示实际生效的档位，可能与地面站请求不同。地面站默认发布 `standard`，独立运行默认使用 `enhanced`。ORTrack 不使用 YOLO 档位。
+- `perf` 是可选字段。`perf.requested_profile` 表示请求档位，`perf.profile` 表示当前生效档位。地面站默认发布 `standard`，独立运行默认使用 `enhanced`。ORTrack 不使用 YOLO 档位。
+- 检测和分割因 ReID 加载失败降至轻量档后，重发原档位会保留当前目标，下一次点中目标时重试一次。改选轻量档会取消重试。独立 YOLO 追踪节点加载失败时保持空闲，再次选定时重新加载。
 
 ### 5.2 头文件迁移
 

@@ -82,7 +82,7 @@ private:
     frame_metrics_.detected();
     last_count_ = results.size();
     if (!profile_.ready()) {return to_annotations_json(results, algo_group());}
-    if (profile_.changed()) {selection_.set_profile(profile_.current);}
+    if (const auto next = profile_.consume()) {selection_.set_profile(*next);}
     bool reset = false;
     cv::Point point;
     const bool event = consume_selection(reset, point.x, point.y);

@@ -38,7 +38,8 @@ public:
 
   void detected() {inference_ = elapsed_ms(start_);}
 
-  std::string json(const TrackMetrics & m, TrackProfile profile) const
+  std::string json(
+    const TrackMetrics & m, TrackProfile profile, TrackProfile requested) const
   {
     const auto & spec = profile_spec(profile);
     std::ostringstream out;
@@ -46,6 +47,7 @@ public:
     out << ",\"perf\":{\"fps\":" << (interval_ > 0 ? 1 / interval_ : 0)
         << ",\"infer_ms\":" << inference_ << ",\"reid\":" << spec.reid
         << ",\"profile\":\"" << spec.name << "\""
+        << ",\"requested_profile\":\"" << profile_name(requested) << "\""
         << ",\"reid_ms\":" << m.reid_ms << ",\"motion_ms\":" << m.motion_ms
         << ",\"crops\":" << m.crops << ",\"missed\":" << m.missed
         << ",\"gallery\":" << m.gallery;

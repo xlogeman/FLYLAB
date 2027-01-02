@@ -137,7 +137,9 @@ protected:
     const auto & dets = frame_detections_;
     last_count_ = frame_detections_.size();
     if (!profile_.ready()) {return browse_annotations(frame_detections_);}
-    if (profile_.changed() && session_.set_profile(profile_.current)) {stop_tracking();}
+    if (const auto next = profile_.consume(); next && session_.set_profile(*next)) {
+      stop_tracking();
+    }
     const auto st = track_frame(bgr, dets, [&]() -> const auto & {return dets;});
     std::string json;
     if (is_tracking()) {

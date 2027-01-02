@@ -32,7 +32,7 @@ def fixture(path, segment):
     onnx.save(h.make_model(graph, ir_version=7, opset_imports=[h.make_opsetid("", 13)]), str(path))
 
 
-def exercise(node, proc, kind, missing, log):
+def exercise(node, proc, kind, missing, log, recovery_model):
     retained = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
     profile = node.create_publisher(String, "/flylab/track_profile", retained)
     select = node.create_publisher(String, "/flylab/vision_select", 1)
@@ -58,7 +58,7 @@ def exercise(node, proc, kind, missing, log):
     cmd.publish(String(data=kind + "_start"))
     frame = Image(width=128, height=128, encoding="bgr8", step=384, data=bytes(128*384))
 
-    def step(mode, locked, event=None, crops=None):
+    def step(mode, locked, event=None, crops=None, active=None):
         profile.publish(String(data=mode))
         if event:
             select.publish(String(data=json.dumps(event)))
@@ -75,7 +75,8 @@ def exercise(node, proc, kind, missing, log):
         if kind == "track":
             assert report["state"] == phase, report
         perf = report["perf"]
-        expected = "light" if missing and locked and kind != "track" else mode
+        assert perf["requested_profile"] == mode, report
+        expected = active or mode
         assert perf["profile"] == expected, report
         if crops is not None:
             assert perf["crops"] == crops, report
@@ -95,10 +96,17 @@ def exercise(node, proc, kind, missing, log):
     step("standard", False)
     if missing:
         # A real click forces lazy initialization, unlike a profile change alone.
-        step("standard", kind != "track", click, 0)
+        fallback = "light" if kind != "track" else "standard"
+        step("standard", kind != "track", click, 0, fallback)
         if kind == "track":
             wait(lambda: "missing.onnx" in log.read_text(), "missing ReID diagnostic")
-        step("light", kind != "track")
+        step("standard", kind != "track", active=fallback)
+        if recovery_model:
+            (log.parent / "missing.onnx").symlink_to(Path(recovery_model).resolve())
+            step("standard", True, click, 2 if kind == "track" else 1)
+            step("light", False)
+        else:
+            step("light", kind != "track")
     else:
         # Current baseline: track re-matches on the click frame, detect/seg return the hit.
         step("standard", True, click, 2 if kind == "track" else 1)
@@ -117,7 +125,7 @@ def exercise(node, proc, kind, missing, log):
 
 
 def main():
-    executable, kind, model = sys.argv[1:]
+    executable, kind, model, *extra = sys.argv[1:]
     with tempfile.TemporaryDirectory() as tmp:
         detector = Path(tmp) / "fixture.onnx"
         fixture(detector, kind == "seg")
@@ -135,7 +143,7 @@ def main():
         with log.open("w") as output, subprocess.Popen(
                 args, stdout=output, stderr=subprocess.STDOUT) as proc:
             try:
-                exercise(node, proc, kind, model == "missing", log)
+                exercise(node, proc, kind, model == "missing", log, extra[0] if extra else None)
             except Exception:
                 print(log.read_text(), file=sys.stderr)
                 raise

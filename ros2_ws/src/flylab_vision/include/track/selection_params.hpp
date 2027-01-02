@@ -1,6 +1,8 @@
 #pragma once
 
-#include <atomic>
+#include <mutex>
+#include <optional>
+#include <utility>
 #include <chrono>
 #include <string>
 #include "track/track_profile.hpp"
@@ -20,8 +22,8 @@ public:
       "/flylab/track_profile", rclcpp::QoS(1).reliable().transient_local(),
       [this](const std_msgs::msg::String & msg) {
         if (const auto profile = parse_profile(msg.data)) {
-          requested_.store(*profile);
-          received_.store(true);
+          std::lock_guard<std::mutex> guard(mutex_);
+          pending_ = *profile;
         }
       });
   }
@@ -30,25 +32,26 @@ public:
   // until the first profile arrives, with a bounded grace period for standalone use.
   bool ready()
   {
-    if (received_.load()) {return true;}
+    std::lock_guard<std::mutex> guard(mutex_);
+    if (received_ || pending_) {return true;}
     const auto now = TrackClock::now();
     if (first_frame_ == TrackClock::time_point{}) {first_frame_ = now;}
     return now - first_frame_ >= std::chrono::milliseconds(500);
   }
 
-  bool changed()
+  // 降级后的重发请求不能被同值去重吞掉, 只在一帧内合并
+  std::optional<TrackProfile> consume()
   {
-    const auto next = requested_.load();
-    if (next == current) {return false;}
-    current = next;
-    return true;
+    std::lock_guard<std::mutex> guard(mutex_);
+    if (pending_) {received_ = true;}
+    return std::exchange(pending_, std::nullopt);
   }
-  TrackProfile current = standalone_profile;
 
 private:
   TrackClock::time_point first_frame_{};
-  std::atomic<bool> received_{false};
-  std::atomic<TrackProfile> requested_{standalone_profile};
+  std::mutex mutex_;
+  bool received_ = false;
+  std::optional<TrackProfile> pending_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr sub_;
 };
 

@@ -90,10 +90,16 @@ void light_paths_test()
     check(!lock.locked() && !lock.update(frame, dets), "light reset");
     check(lock.update(frame, dets, &click) && warnings == (path == LoadFailure ? 1 : 0),
       "no repeated model load");
+    if (path == LoadFailure) {
+      lock.set_profile(standalone_profile);
+      check(lock.locked() && lock.update(frame, dets) && warnings == 1, "retry keeps target");
+      check(lock.update(frame, dets, &click) && warnings == 2, "retry once on hit");
+      check(lock.update(frame, dets, &click) && warnings == 2, "retry consumed");
+    }
     lock.set_profile(TrackProfile::Standard);
     check(lock.locked() == (path == Disabled), "disabled stays light");
     if (path == LoadFailure) {
-      check(lock.update(frame, dets, &click) && warnings == 2, "explicit profile retry");
+      check(lock.update(frame, dets, &click) && warnings == 3, "explicit profile retry");
     }
   }
 }
@@ -104,7 +110,7 @@ void profile_contract_test()
   check(TrackParams{}.profile == TrackProfile::Enhanced, "standalone default");
   for (const auto & from : profile_specs) {
     check(parse_profile(profile_name(from.profile)) == from.profile, "profile round trip");
-    const auto json = FrameMetrics{}.json({}, from.profile);
+    const auto json = FrameMetrics{}.json({}, from.profile, from.profile);
     check(json.find(from.reid ? R"("reid":1)" : R"("reid":0)") != std::string::npos,
       "effective ReID flag");
     for (const auto & to : profile_specs) {

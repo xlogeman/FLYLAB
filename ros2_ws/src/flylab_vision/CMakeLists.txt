@@ -192,7 +192,8 @@ if(BUILD_TESTING)
   function(selection_tests kind node)
     vision_ros_test(selection_${kind} selection_ros.py ${node} ${kind}
       ${CMAKE_CURRENT_SOURCE_DIR}/models/track/yolo26s-reid.onnx)
-    vision_ros_test(missing_reid_${kind} selection_ros.py ${node} ${kind} missing)
+    vision_ros_test(missing_reid_${kind} selection_ros.py ${node} ${kind} missing
+      ${CMAKE_CURRENT_SOURCE_DIR}/models/track/yolo26s-reid.onnx)
   endfunction()
   selection_tests(detect yolo_detector_node)
   selection_tests(seg yolo_segment_node)
