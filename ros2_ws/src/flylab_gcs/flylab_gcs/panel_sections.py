@@ -53,7 +53,7 @@ _TRACK_STATE_TEXT = {
 }
 
 def _track_state(data):
-    """三个分组统一读取 track_state，兼容旧版追踪节点。"""
+    """各分组统一读取 track_state，兼容旧版追踪节点。"""
     return data.get('track_state', data.get('state', 'IDLE'))
 
 
@@ -424,6 +424,8 @@ SECTIONS = {
     },
     'obb': {
         'title': '旋转框检测',
+        'title_fn': lambda d: (
+            '旋转框检测 · ' + _track_state_text(d)) if d else '旋转框检测',
         # 表格模式: 前 3 个旋转框并列成列 (节点端按置信度降序), 目标数不足
         # 整列隐藏; 检出数为汇总行置于表格上方跨全部列 (多类别, 有类别行);
         # 角度 = RotatedRect::angle (度, 画面坐标系下相对水平的倾斜角)

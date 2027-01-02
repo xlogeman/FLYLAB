@@ -76,7 +76,7 @@ public:
   {
     const auto * hit = target_at(choices, point.x, point.y);
     if (!hit) {return {Click::Blank};}
-    if (!select(frame, hit->box, hit->class_id)) {return {Click::Failed};}
+    if (!select(frame, tracking_box(*hit), hit->class_id)) {return {Click::Failed};}
     return {Click::Selected, static_cast<std::size_t>(hit - choices.data())};
   }
 

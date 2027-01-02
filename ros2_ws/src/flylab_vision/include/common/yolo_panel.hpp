@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <opencv2/core.hpp>
 #include <iomanip>
 #include <sstream>
 #include <vector>
@@ -16,6 +17,25 @@ size_t panel_count(const std::vector<Detection> & visible, size_t)
 
 template<class Detection>
 double panel_area(const Detection & d) {return d.box.area();}
+
+template<class Detection>
+void write_panel_box(std::ostream & os, const Detection & item, const cv::Rect2f & box,
+  double frame_area)
+{
+  const double area = frame_area > 0 ? 100.0 * panel_area(item) / frame_area : 0.;
+  os << std::setprecision(0) << ",\"x\":" << box.x + box.width / 2.f
+     << ",\"y\":" << box.y + box.height / 2.f
+     << ",\"w\":" << box.width << ",\"h\":" << box.height
+     << ",\"area\":" << std::setprecision(1) << area;
+}
+
+template<class Detection>
+void write_panel_box(std::ostream & os, const Detection &, const cv::RotatedRect & box, double)
+{
+  os << std::setprecision(0) << ",\"x\":" << box.center.x << ",\"y\":" << box.center.y
+     << ",\"w\":" << box.size.width << ",\"h\":" << box.size.height
+     << ",\"angle\":" << std::setprecision(1) << box.angle;
+}
 
 template<class Detection>
 std::string yolo_panel_json(
@@ -35,14 +55,10 @@ std::string yolo_panel_json(
   for (size_t i = 0; i < n; ++i) {
     const auto & item = *sorted[i];
     const auto & box = item.box;
-    const float area = frame_area > 0 ?
-      static_cast<float>(100.0 * panel_area(item) / frame_area) : 0.f;
     if (i) {os << ',';}
-    os << "{\"cls\":\"" << item.name << "\",\"conf\":" << std::setprecision(2) << item.conf
-       << std::setprecision(0) << ",\"x\":" << box.x + box.width / 2.f
-       << ",\"y\":" << box.y + box.height / 2.f
-       << ",\"w\":" << box.width << ",\"h\":" << box.height
-       << ",\"area\":" << std::setprecision(1) << area << "}";
+    os << "{\"cls\":\"" << item.name << "\",\"conf\":" << std::setprecision(2) << item.conf;
+    write_panel_box(os, item, box, frame_area);
+    os << "}";
   }
   os << "]}";
   return os.str();

@@ -420,7 +420,7 @@ class AlgoOutputPanel(QGroupBox):
         self._update_top_visibility([])   # 初始无分组, 整行隐藏
 
         # 底部"取消选定"按钮 (画面点选的取消入口, 见 video_label 点选):
-        # 仅检测、分割、追踪时显示。状态跟随节点的真实锁定态 (seg 算法信息里的
+        # 仅检测、旋转框、分割、追踪时显示。状态跟随节点的真实锁定态 (seg 算法信息里的
         # sel 字段, 见 refresh): 未选定显示"暂未选定"置灰不可点, 选定后
         # 变"取消选定"可点击; 点击即广播 vision_select reset 并本地立即
         # 复位 (节点随后上报 sel=0 确认)。未接回调时永远置灰
@@ -431,7 +431,7 @@ class AlgoOutputPanel(QGroupBox):
         # Qt 按钮默认启用, 必须显式禁用: _set_selected(False) 会被
         # _selected 去重跳过, 不禁用则启动即"暂未选定"却可点击
         self._cancel_btn.setEnabled(False)
-        self._cancel_btn.setToolTip('未选定目标 (在画面中单击分割目标后可选定)')
+        self._cancel_btn.setToolTip('未选定目标 (在画面中单击目标后可选定)')
         if on_cancel_select is not None:
             self._cancel_btn.clicked.connect(self._on_cancel_clicked)
         foot = QWidget()
@@ -457,8 +457,8 @@ class AlgoOutputPanel(QGroupBox):
         self._cancel_btn.setText('取消选定' if selected else '暂未选定')
         self._cancel_btn.setEnabled(selected and self._cancel_select_cb is not None)
         self._cancel_btn.setToolTip(
-            '清除画面点选的目标 (检测、分割、YOLO 追踪)' if selected
-            else '未选定目标 (在画面中单击分割目标后可选定)')
+            '清除画面点选的目标 (检测、旋转框、分割、YOLO 追踪)' if selected
+            else '未选定目标 (在画面中单击目标后可选定)')
 
     def _sync_auto_controls(self):
         """auto_sync 参数 (追踪俯视角度) 同步为云台当前俯角 (限幅):
@@ -501,7 +501,7 @@ class AlgoOutputPanel(QGroupBox):
             if key not in self._sections and key in SECTIONS:
                 self._add(key)
         self._update_top_visibility(keys)
-        self._foot_row.setVisible(bool({'detect', 'seg', 'track'} & self._sections.keys()))
+        self._foot_row.setVisible(bool({'detect', 'seg', 'obb', 'track'} & self._sections.keys()))
 
     def _update_top_visibility(self, keys):
         """顶部调节行随激活分组显隐: 每个参数控件的归属由声明表 groups

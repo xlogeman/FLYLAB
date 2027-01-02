@@ -9,7 +9,7 @@ from flylab_gcs.panel_sections import SECTIONS
 
 def test_tracking_metrics():
     app = QApplication.instance() or QApplication([])
-    for src in ('seg', 'detect', 'track'):
+    for src in ('seg', 'detect', 'obb', 'track'):
         section = _Section(SECTIONS[src])
         data = dict(src=src, sel=1, state='SEARCH', track_state='SEARCH', items=[], count=0)
         entry = dict(t=1, data=data)
@@ -36,7 +36,7 @@ def test_profile_control():
     ctrl = panel._controls['track_profile']
     combo = ctrl.box.findChild(QComboBox)
     assert combo.currentText() == '标准'
-    for src in ('detect', 'seg', 'track'):
+    for src in ('detect', 'seg', 'obb', 'track'):
         panel.set_active([src])
         assert not ctrl.box.isHidden()
     for value, label in ctrl.param.choices.items():
@@ -49,7 +49,7 @@ def test_profile_control():
 
 
 def test_shared_tracking_status():
-    for src in ('detect', 'seg', 'track'):
+    for src in ('detect', 'seg', 'obb', 'track'):
         title = SECTIONS[src]['title_fn']
         assert '目标丢失' in title(dict(src=src, track_state='LOST', state='TRACK'))
         assert '重新搜索' in title(dict(src=src, track_state='SEARCH'))
@@ -83,7 +83,7 @@ def test_cancel_visibility():
     app = QApplication.instance() or QApplication([])
     panel = AlgoOutputPanel(lambda: {}, lambda k, v: None)
     assert panel._foot_row.isHidden()
-    for key in ('detect', 'seg', 'track'):
+    for key in ('detect', 'seg', 'obb', 'track'):
         panel.set_active(['face', key])
         assert not panel._foot_row.isHidden()
         panel.set_active(['face'])

@@ -15,10 +15,14 @@ from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
 
-def fixture(path, segment):
+def fixture(path, kind):
+    segment = kind == "seg"
     # A central box and, for segmentation, a second box clipped at the top left.
     channels = [64, 64, 64, 64, 0.95, 0] + ([1, 0] if segment else [])
     edge = [4, 4, 24, 24, 0, 0.9, 0, 1] if segment else [0] * len(channels)
+    if kind == "obb":
+        channels = [64, 64, 64, 24, 0.785398, 0.95, 0]
+        edge = [14, 14, 20, 16, 0, 0, 0.90]
     outputs = [("boxes", [1, len(channels), 16],
                 [v for c, e in zip(channels, edge) for v in [c, e] + [0] * 14])]
     if segment:
@@ -72,6 +76,7 @@ def exercise(node, proc, kind, missing, log, recovery_model):
         # Allow separate command callbacks to run and clear the 33 ms panel throttle.
         time.sleep(0.15)
         reports.clear()
+        annotations.clear()
         masks.clear()
         frame.header.stamp.sec += 1
         image.publish(frame)
@@ -88,7 +93,18 @@ def exercise(node, proc, kind, missing, log, recovery_model):
         perf = report["perf"]
         assert perf["fps"] >= 0 and perf["infer_ms"] >= 0, report
         # Segmentation reports the full detection count even when showing one mask.
-        assert report["count"] == (2 if kind == "seg" else 1), report
+        if kind == "obb":
+            assert report["count"] == len(report["items"]) == (1 if locked else 2), report
+            wait(lambda: annotations, "OBB overlay")
+            shapes = annotations[-1]["items"]
+            assert sum(i["type"] == "polyline" for i in shapes) == report["count"], shapes
+            item = report["items"][0]
+            if event == edge_click:
+                assert item["x"] == 14 and item["angle"] == 0, item
+            else:
+                assert (item["w"], item["h"], item["angle"]) == (64, 24, 45), item
+        else:
+            assert report["count"] == (2 if kind == "seg" else 1), report
         assert perf["requested_profile"] == mode, report
         expected = active or mode
         assert perf["profile"] == expected, report
@@ -114,7 +130,10 @@ def exercise(node, proc, kind, missing, log, recovery_model):
     click = {"point": [64, 64]}
     reset = {"reset": True}
     step("standard", False)
-    if kind != "track":
+    if kind == "obb":
+        # Inside the axis-aligned envelope, outside the rotated polygon.
+        step("standard", False, {"point": [40, 88]})
+    elif kind != "track":
         wait(lambda: annotations, "first annotations")
         items = annotations[0]["items"]
         label = next(i for i in items if i.get("label", i.get("text", "")).startswith("person "))
@@ -141,7 +160,9 @@ def exercise(node, proc, kind, missing, log, recovery_model):
         step("enhanced", True)
         step("light", False)
     step("light", True, click, 0)
-    if kind == "seg":
+    if kind in ("seg", "obb"):
+        if kind == "obb":
+            edge_click = {"point": [14, 14]}
         step("light", True, edge_click, 0)
     step("light", False, reset)
     step("light", False)
@@ -173,7 +194,7 @@ def main():
     executable, kind, model, *extra = sys.argv[1:]
     with tempfile.TemporaryDirectory() as tmp:
         detector = Path(tmp) / "fixture.onnx"
-        fixture(detector, kind == "seg")
+        fixture(detector, kind)
         log = Path(tmp) / "node.log"
         params = dict(model=detector, input_size=128, image_topic="/test_image",
                       cmd_topic="/test_cmd", annotation_topic="/test_anno", info_topic="/test_info",

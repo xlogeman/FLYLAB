@@ -32,7 +32,11 @@ struct YoloObbDetection
   int class_id = -1;     // 类别下标 (DOTA 15 类)
   std::string name;      // 类别名
   float conf = 0.f;      // 置信度 0~1
+  // Cache once per detection so TrackCandidates can borrow a stable rectangle.
+  cv::Rect2f envelope = box.boundingRect2f();
 };
+
+inline const cv::Rect2f & tracking_box(const YoloObbDetection & d) {return d.envelope;}
 
 /// YOLO OBB (旋转框) 检测器 —— 纯算法, 不含 ROS / 窗口显示。
 /// 推理后端为 onnxruntime (选型原因见 yolo_detector.hpp)。

@@ -33,7 +33,8 @@ protected:
   }
 
   template<class Config>
-  Config model_config(const char * folder, const char * filename)
+  Config model_config(const char * folder, const char * filename,
+    const std::vector<std::string> & names = coco_names())
   {
     auto cfg = declare_yolo_config<Config>(*this, default_model_path(folder, filename));
     const auto classes = declare_parameter<std::string>("classes", "");
@@ -43,7 +44,6 @@ protected:
       std::stringstream ss(classes);
       std::string name;
       while (std::getline(ss, name, ',')) {
-        const auto & names = coco_names();
         const auto it = std::find(names.begin(), names.end(), name);
         if (it == names.end()) {
           throw std::invalid_argument("未知类别名: " + name);

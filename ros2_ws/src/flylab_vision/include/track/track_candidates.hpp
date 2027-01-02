@@ -7,6 +7,9 @@
 
 namespace flylab_vision
 {
+template<class Detection>
+const cv::Rect2f & tracking_box(const Detection & d) {return d.box;}
+
 // 只借用当前帧的候选字段。掩膜等附加数据留在源数组中。
 struct TrackCandidate
 {
@@ -27,7 +30,7 @@ public:
   : data_(source.data()), size_(source.size()),
     read_([](const void * data, std::size_t index) -> TrackCandidate {
       const auto & d = static_cast<const Detection *>(data)[index];
-      return {d.box, d.class_id, d.name, d.conf};
+      return {tracking_box(d), d.class_id, d.name, d.conf};
     }) {}
 
   template<class Detection>
