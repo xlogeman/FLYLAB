@@ -105,7 +105,7 @@ private:
       std_msgs::msg::String out;
       out.data = yolo_panel_json(
         source_, visible, last_count_, static_cast<double>(bgr.cols) * bgr.rows,
-        selection_.performance(frame_metrics_), {selection_.locked(), selection_.phase()});
+        selection_.performance(frame_metrics_), selection_.status());
       info_pub_->publish(out);
     }
     return to_annotations_json(visible, algo_group());

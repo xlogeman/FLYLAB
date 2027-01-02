@@ -3,7 +3,6 @@
 #include <string>
 #include <vector>
 #include <utility>
-#include "common/target_hit.hpp"
 #include "track/tracking_session.hpp"
 
 namespace flylab_vision
@@ -26,6 +25,7 @@ public:
 
   void set_profile(TrackProfile profile) {session_.set_profile(profile);}
   bool locked() const {return session_.locked();}
+  TrackingStatus status() const {return session_.status();}
   const char * phase() const {return session_.phase();}
   void reset() {session_.reset();}
   std::string performance(const FrameMetrics & frame) const {return session_.performance(frame);}
@@ -36,13 +36,13 @@ public:
     const cv::Point * click = nullptr)
   {
     session_.begin_frame();
-    const auto * hit = click ? target_at(dets, click->x, click->y) : nullptr;
-    if (hit) {
-      if (!session_.select(bgr, hit->box, hit->class_id)) {
-        if (warn_) {warn_("目标裁块无效，已取消选定");}
-        return nullptr;
+    if (click) {
+      const auto result = session_.select_at(bgr, dets, *click);
+      if (result.outcome == TrackingSession::Click::Selected) {return &dets.at(result.index);}
+      if (result.outcome == TrackingSession::Click::Failed && warn_) {
+        warn_("目标裁块无效，已取消选定");
       }
-      return hit;
+      if (result.outcome == TrackingSession::Click::Failed) {return nullptr;}
     }
     if (!locked()) {return nullptr;}
 

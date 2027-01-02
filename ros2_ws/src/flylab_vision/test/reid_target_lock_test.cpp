@@ -284,7 +284,20 @@ void session_test(const ORTrackConfig & config)
   const cv::Rect2f left(20, 40, 60, 80), right(200, 40, 60, 80);
   TrackingSession session;
   session.configure_fixed(make_tracker(config));
-  check(session.select(frame, left) && session.locked(), "template session select");
+  check(!session.status(true).selected && session.status(true).phase == "SELECTED",
+    "pending ROI is not a target");
+  std::vector<YoloDetection> choices(2);
+  choices[0].box = left;
+  choices[1].box = right;
+  using Click = TrackingSession::Click;
+  check(session.select_at(frame, choices, {30, 50}).outcome == Click::Selected &&
+    session.status().selected && session.status().phase == "TRACK" &&
+    session.last_box() == left, "template click");
+  check(session.select_at(frame, choices, {0, 0}).outcome == Click::Blank &&
+    session.locked() && session.last_box() == left, "blank keeps template");
+  const auto replacement = session.select_at(frame, choices, {220, 50});
+  check(replacement.outcome == Click::Selected && replacement.index == 1 &&
+    session.last_box() == right, "replace template without stale box");
   check(!session.set_profile(TrackProfile::Enhanced) && session.locked(),
     "YOLO profiles must not reset template tracking");
   session.reset();
@@ -302,7 +315,13 @@ void session_test(const ORTrackConfig & config)
     "reject missing ReID without fallback");
   check(session.set_profile(TrackProfile::Light) && session.select(frame, right),
     "light selection after rejection");
-  check(!session.select(frame, {}) && !session.locked(), "invalid replacement clears target");
+  session.update(frame, {});
+  check(session.status().phase == "LOST" && session.status().selected &&
+    session.last_box() == right, "lost retains last observation");
+  choices[0].box = {0, 0, 1, 1};
+  check(session.select_at(frame, choices, {0, 0}).outcome == Click::Failed &&
+    !session.locked() && session.last_box().empty() && session.status().phase == "IDLE",
+    "invalid replacement clears target");
 }
 
 int main(int argc, char ** argv)

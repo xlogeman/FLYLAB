@@ -5,6 +5,9 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
+#include "common/target_hit.hpp"
+#include "track/tracking_status.hpp"
 #include "track/tracker_factory.hpp"
 
 namespace flylab_vision
@@ -20,7 +23,7 @@ public:
     const ReidConfig & cfg, TrackParams params, LoadFailure failure,
     Report warning, Report error = {}, bool allow_reid = true)
   {
-    tracker_.reset();
+    *this = TrackingSession{};
     requested_profile_ = params.profile;
     retry_on_select_ = false;
     allow_reid_ = allow_reid;
@@ -59,6 +62,7 @@ public:
     const bool reselect = requires_reselection(active_profile_, next);
     if (reselect) {
       tracker_.reset();
+      last_box_ = {};
     } else if (tracker_) {
       tracker_->set_profile(next);
     }
@@ -93,7 +97,36 @@ public:
   bool locked() const {return tracker_ && tracker_->tracking();}
   const char * phase() const {return locked() ? phase_ : "IDLE";}
   void begin_frame() {if (tracker_) {tracker_->begin_frame();}}
-  void reset() {if (tracker_) {tracker_->reset();}}
+  TrackingStatus status(bool pending_roi = false) const
+  {
+    if (!locked()) {return {false, pending_roi ? "SELECTED" : "IDLE"};}
+    return {true, phase_};
+  }
+  const cv::Rect2f & last_box() const {return last_box_;}
+  void reset()
+  {
+    if (tracker_) {tracker_->reset();}
+    last_box_ = {};
+    phase_ = "IDLE";
+  }
+
+  enum class Click {Blank, Selected, Failed};
+
+  struct ClickResult
+  {
+    Click outcome;
+    std::size_t index = 0;  // 仅 Selected 时有效, 为候选数组原顺序下标
+  };
+
+  template<class Detection>
+  ClickResult select_at(
+    const cv::Mat & frame, const std::vector<Detection> & choices, cv::Point point)
+  {
+    const auto * hit = target_at(choices, point.x, point.y);
+    if (!hit) {return {Click::Blank};}
+    if (!select(frame, hit->box, hit->class_id)) {return {Click::Failed};}
+    return {Click::Selected, static_cast<std::size_t>(hit - choices.data())};
+  }
 
   bool select(const cv::Mat & frame, const cv::Rect2f & box, int class_id = -1)
   {
@@ -107,6 +140,7 @@ public:
       reset();
       return false;
     }
+    last_box_ = box;
     phase_ = "TRACK";
     return true;
   }
@@ -114,6 +148,7 @@ public:
   TrackState update(const cv::Mat & frame, TrackCandidates candidates)
   {
     const auto state = tracker_ ? tracker_->update(frame, candidates) : TrackState{};
+    if (state.has) {last_box_ = state.box;}
     phase_ = state.phase();
     return state;
   }
@@ -134,6 +169,7 @@ private:
   TrackProfile active_profile_ = TrackProfile::Light;
   bool allow_reid_ = false;
   bool cuda_requested_ = false;
+  cv::Rect2f last_box_;
   const char * phase_ = "IDLE";
 };
 }  // namespace flylab_vision

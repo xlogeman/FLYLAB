@@ -90,32 +90,21 @@ public:
   }
 
 protected:
-  void stop_tracking() override
+  void clear_display_cache() override
   {
-    TrackNodeBase::stop_tracking();
     cls_name_.clear();
     cls_conf_ = last_score_ = 0.f;
     cls_last_ = {};
   }
 
   /// 框选区域即目标, 当前帧裁模板锁定
-  void begin_tracking(const cv::Mat & bgr) override
+  bool begin_tracking(const cv::Mat & bgr) override
   {
-    if (session_.select(bgr, roi_)) {
-      // 换目标清类别快照, 立即重分类新目标
-      cls_name_.clear();
-      cls_conf_ = 0.f;
-      cls_last_ = {};
-      const cv::Rect2f locked = roi_;
-      clear_roi();
-      track_state_ = "TRACK";
-      publish_info(true);
-      RCLCPP_INFO(
-        get_logger(), "目标已锁定: (%.0f, %.0f, %.0fx%.0f), 逐帧模板匹配追踪中",
-        locked.x, locked.y, locked.width, locked.height);
-    } else {
-      RCLCPP_WARN(get_logger(), "开始追踪失败: 框选区域无效或过小");
-    }
+    if (!session_.select(bgr, roi_)) {return false;}
+    RCLCPP_INFO(
+      get_logger(), "ORTrack ROI: (%.0f, %.0f, %.0fx%.0f)",
+      roi_.x, roi_.y, roi_.width, roi_.height);
+    return true;
   }
 
   void append_info_fields(std::ostringstream & os, bool /*force*/) override

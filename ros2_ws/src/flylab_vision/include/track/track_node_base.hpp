@@ -9,7 +9,6 @@
 #include <opencv2/core.hpp>
 
 #include "common/display_vision_node.hpp"
-#include "common/target_hit.hpp"
 #include "track/tracking_session.hpp"
 #include "track/track_control_bridge.hpp"
 #include "track/track_request.hpp"
@@ -54,12 +53,12 @@ protected:
   // ---------- 子类差异点 ----------
   TrackingSession session_;
   bool is_tracking() const {return session_.locked();}
-  /// 复位内部追踪器与追踪标志 (consume_begin 换目标时调用)
-  virtual void stop_tracking()
+  virtual void clear_display_cache() = 0;
+
+  void stop_tracking()
   {
     session_.reset();
-    track_box_ = {};
-    track_state_ = "IDLE";
+    clear_display_cache();
   }
 
   // 只有收到点击才请求候选，允许模板追踪器按需加载检测器。
@@ -76,24 +75,23 @@ protected:
         stop_tracking();
         clear_roi();
       } else {
-        const auto & choices = candidates();
-        if (const auto * hit = target_at(choices, u, v)) {
-          stop_tracking();
+        const auto result = session_.select_at(bgr, candidates(), {u, v}).outcome;
+        if (result != TrackingSession::Click::Blank) {
+          clear_display_cache();
           clear_roi();
-          if (!session_.select(bgr, hit->box, hit->class_id)) {
+          if (result == TrackingSession::Click::Failed) {
             RCLCPP_WARN(get_logger(), "点选目标初始化失败");
           }
         }
       }
     }
+    // 锁定帧也送一帧观测给控制桥, 保证初始化当帧就有跟随输出
     const auto st = session_.update(bgr, dets);
-    track_state_ = !is_tracking() && has_roi_ ? "SELECTED" : st.phase();
-    if (st.has) {track_box_ = st.box;}
     control_.follow(st.box, bgr, st.has);
     return st;
   }
   /// 开始追踪 (调用方保证 has_roi_): 用当前帧锁定框选区域内的目标
-  virtual void begin_tracking(const cv::Mat & bgr) = 0;
+  virtual bool begin_tracking(const cv::Mat & bgr) = 0;
   /// 面板差异字段 (cls/conf/sim[/count]); 前后无逗号要求:
   /// 基类在 "state", 之后与 ,"w" 之前留空位
   virtual void append_info_fields(std::ostringstream & os, bool force) = 0;
@@ -116,7 +114,14 @@ protected:
       if (is_tracking()) {
         stop_tracking();
       }
-      if (session_.prepare()) {begin_tracking(bgr);} else {clear_roi();}
+      if (!session_.prepare()) {
+        clear_roi();
+      } else if (begin_tracking(bgr)) {
+        clear_roi();
+        publish_info(true);
+      } else {
+        RCLCPP_WARN(get_logger(), "Invalid tracking ROI");
+      }
     }
   }
 
@@ -161,8 +166,9 @@ protected:
   {
     if (!panel_.due(force)) {return;}
     std_msgs::msg::String out;
+    const auto & box = session_.last_box();
     out.data = TrackPanel::json(
-      algo_group(), {is_tracking(), track_state_}, track_box_.width, track_box_.height,
+      algo_group(), session_.status(has_roi_), box.width, box.height,
       control_.measurements(),
       [this, force](std::ostringstream & os) {append_info_fields(os, force);});
     info_pub_->publish(out);
@@ -181,8 +187,6 @@ protected:
   TrackControlBridge control_;
   cv::Rect2f roi_;
   bool has_roi_ = false;
-  std::string track_state_ = "IDLE";
-  cv::Rect2f track_box_;   // 最近目标框 (面板宽高 + 丢失时最后已知位置)
 
 private:
   TrackRequest requests_;

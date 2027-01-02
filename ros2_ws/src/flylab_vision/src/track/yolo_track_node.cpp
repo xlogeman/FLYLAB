@@ -66,16 +66,15 @@ public:
   }
 
 protected:
-  void stop_tracking() override
+  void clear_display_cache() override
   {
-    TrackNodeBase::stop_tracking();
     last_name_.clear();
     last_conf_ = last_sim_ = 0;
   }
 
   /// 框选区内 IoU 最大的检测作目标裁块出外观向量; 区内无检测时直接
   /// 用框选区域兜底 (漏检目标也能跟)
-  void begin_tracking(const cv::Mat & bgr) override
+  bool begin_tracking(const cv::Mat & bgr) override
   {
     const auto & dets = frame_detections_;
     const YoloDetection * best = nullptr;
@@ -101,13 +100,7 @@ protected:
         RCLCPP_INFO(get_logger(), "框选区内无检测, 以框选区域外观直接锁定");
       }
     }
-    if (ok) {
-      clear_roi();
-      track_state_ = "TRACK";
-      publish_info(true);
-    } else {
-      RCLCPP_WARN(get_logger(), "开始追踪失败: 框选区域无效或过小");
-    }
+    return ok;
   }
 
   void append_info_fields(std::ostringstream & os, bool force) override
