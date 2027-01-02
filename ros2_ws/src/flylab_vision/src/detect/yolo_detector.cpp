@@ -19,29 +19,13 @@
 #include <stdexcept>
 #include <vector>
 
-#include <opencv2/imgproc.hpp>
+#include "common/yolo_labels.hpp"
 
 namespace flylab_vision
 {
 
 namespace
 {
-
-/// COCO 80 类
-const std::vector<std::string> kCocoNames = {
-  "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train",
-  "truck", "boat", "traffic light", "fire hydrant", "stop sign",
-  "parking meter", "bench", "bird", "cat", "dog", "horse", "sheep", "cow",
-  "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella", "handbag",
-  "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball", "kite",
-  "baseball bat", "baseball glove", "skateboard", "surfboard",
-  "tennis racket", "bottle", "wine glass", "cup", "fork", "knife", "spoon",
-  "bowl", "banana", "apple", "sandwich", "orange", "broccoli", "carrot",
-  "hot dog", "pizza", "donut", "cake", "chair", "couch", "potted plant",
-  "bed", "dining table", "toilet", "tv", "laptop", "mouse", "remote",
-  "keyboard", "cell phone", "microwave", "oven", "toaster", "sink",
-  "refrigerator", "book", "clock", "vase", "scissors", "teddy bear",
-  "hair drier", "toothbrush"};
 
 std::string num(double v, int prec = 1)
 {
@@ -51,22 +35,6 @@ std::string num(double v, int prec = 1)
 }
 
 }  // namespace
-
-const std::vector<std::string> & coco_names()
-{
-  return kCocoNames;
-}
-
-cv::Scalar class_color(int class_id)
-{
-  // 色环按 37 取模错开相邻类别, HSV->BGR 得到饱和度较高的可辨识颜色
-  const int hue = (class_id * 37) % 180;
-  cv::Mat hsv(1, 1, CV_8UC3), bgr;
-  hsv.at<cv::Vec3b>(0, 0) = cv::Vec3b(static_cast<uchar>(hue), 235, 255);
-  cv::cvtColor(hsv, bgr, cv::COLOR_HSV2BGR);
-  const cv::Vec3b v = bgr.at<cv::Vec3b>(0, 0);
-  return cv::Scalar(v[0], v[1], v[2]);
-}
 
 /// pimpl: onnxruntime 对象全部藏在实现里, 头文件不暴露其依赖
 struct YoloDetector::Impl
@@ -114,9 +82,7 @@ std::vector<YoloDetection> YoloDetector::detect(const cv::Mat & bgr)
   std::vector<YoloDetection> results;
   results.reserve(kept.size());
   for (const auto & c : kept) {
-    const auto name = static_cast<size_t>(c.cls) < kCocoNames.size() ?
-      kCocoNames[c.cls] : std::to_string(c.cls);
-    results.push_back({c.box, c.cls, name, c.conf});
+    results.push_back({c.box, c.cls, yolo::class_name(c.cls), c.conf});
   }
   return results;
 }
@@ -131,7 +97,7 @@ std::string to_annotations_json(
     if (i > 0) {
       os << ",";
     }
-    const cv::Scalar c = class_color(d.class_id);
+    const cv::Scalar c = yolo::class_color(d.class_id);
     os << "{\"type\":\"bbox\",\"box\":[" << num(d.box.x) << ","
        << num(d.box.y) << "," << num(d.box.width) << ","
        << num(d.box.height) << "],"

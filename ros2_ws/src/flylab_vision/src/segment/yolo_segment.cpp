@@ -27,7 +27,7 @@
 
 #include <opencv2/imgproc.hpp>
 
-#include "detect/yolo_detector.hpp"   // coco_names() (分割同为 COCO 80 类)
+#include "common/yolo_labels.hpp"
 
 namespace flylab_vision
 {
@@ -40,17 +40,6 @@ std::string num(double v, int prec = 1)
   std::ostringstream os;
   os << std::fixed << std::setprecision(prec) << v;
   return os.str();
-}
-
-/// 按类别 id 生成稳定 BGR 颜色 (与 yolo_detector::class_color 同算法, HSV 色环取色)
-cv::Scalar seg_class_color(int class_id)
-{
-  const int hue = (class_id * 37) % 180;
-  cv::Mat hsv(1, 1, CV_8UC3), bgr;
-  hsv.at<cv::Vec3b>(0, 0) = cv::Vec3b(static_cast<uchar>(hue), 235, 255);
-  cv::cvtColor(hsv, bgr, cv::COLOR_HSV2BGR);
-  const cv::Vec3b v = bgr.at<cv::Vec3b>(0, 0);
-  return cv::Scalar(v[0], v[1], v[2]);
 }
 
 }  // namespace
@@ -159,8 +148,7 @@ std::vector<YoloSegmentDetection> YoloSegmentDetector::segment(const cv::Mat & b
     bin.convertTo(roi, CV_8UC1);
 
     results.push_back({c.box, mask, c.cls,
-        static_cast<int>(c.cls) < static_cast<int>(coco_names().size()) ?
-        coco_names()[c.cls] : "class_" + std::to_string(c.cls), c.conf});
+        yolo::class_name(c.cls, "class_"), c.conf});
   }
   return results;
 }
@@ -179,7 +167,7 @@ std::string to_annotations_json(
       first = false;
     };
   for (const auto & d : results) {
-    const cv::Scalar c = seg_class_color(d.class_id);
+    const cv::Scalar c = yolo::class_color(d.class_id);
     const int r = static_cast<int>(c[2]);   // BGR -> RGB 给前端
     const int g = static_cast<int>(c[1]);
     const int b = static_cast<int>(c[0]);

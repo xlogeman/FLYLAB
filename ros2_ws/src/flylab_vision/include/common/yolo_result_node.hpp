@@ -10,6 +10,7 @@
 #include "segment/mask_hit.hpp"
 #include "common/display_vision_node.hpp"
 #include "track/selection_params.hpp"
+#include "common/yolo_labels.hpp"
 #include "common/yolo_panel.hpp"
 #include "common/yolo_params.hpp"
 

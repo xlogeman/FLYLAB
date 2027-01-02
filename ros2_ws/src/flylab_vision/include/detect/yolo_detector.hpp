@@ -7,12 +7,10 @@
 #include <vector>
 
 #include <opencv2/core.hpp>
+#include "common/yolo_labels.hpp"
 
 namespace flylab_vision
 {
-
-/// COCO 80 类类别名 (yolo26s 默认训练集), 下标即类别 id
-const std::vector<std::string> & coco_names();
 
 /// 检测器配置
 struct YoloConfig

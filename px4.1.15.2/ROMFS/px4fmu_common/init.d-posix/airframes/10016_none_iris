@@ -8,6 +8,12 @@
 . ${R}etc/init.d/rc.mc_defaults
 
 
+# Match X100 horizontal and vertical speed limits (m/s).
+param set MPC_VEL_MANUAL 14.0
+param set MPC_XY_VEL_MAX 14.0
+param set MPC_Z_VEL_MAX_UP 3.0
+param set MPC_Z_VEL_MAX_DN 2.5
+
 param set-default CA_AIRFRAME 0
 
 param set-default CA_ROTOR_COUNT 4

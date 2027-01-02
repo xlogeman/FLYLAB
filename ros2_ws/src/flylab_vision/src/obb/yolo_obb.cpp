@@ -125,7 +125,7 @@ std::string num(double v, int prec = 1)
   return os.str();
 }
 
-/// 按类别 id 生成稳定 BGR 颜色 (与 yolo_detector::class_color 同算法, HSV 色环取色)
+/// 按类别 id 生成稳定 BGR 颜色 (与 yolo::class_color 同算法, HSV 色环取色)
 cv::Scalar obb_class_color(int class_id)
 {
   const int hue = (class_id * 37) % 180;

@@ -1,3 +1,4 @@
+#include "common/yolo_labels.hpp"
 #include "common/yolo_decode.hpp"
 
 #include <cmath>
@@ -43,6 +44,11 @@ void decode_test(bool channel_major, int masks)
 int main()
 {
   using namespace flylab_vision::yolo;
+  check(flylab_vision::coco_names().size() == 80 && class_name(0) == "person" &&
+    class_name(79) == "toothbrush", "COCO labels");
+  check(class_name(80) == "80" && class_name(80, "class_") == "class_80", "unknown labels");
+  check(class_color(0) == cv::Scalar(20, 20, 255) &&
+    class_color(1) == class_color(181), "BGR class colors");
   for (bool major : {true, false}) {
     decode_test(major, 0);
     decode_test(major, 2);

@@ -77,14 +77,14 @@ target_include_directories(fractal_detector SYSTEM PUBLIC ${ARUCO3_ROOT}/src)
 
 # 任务一个子目录: src/<task>/ (命名与 models/<task>/ 对齐, 同一任务可挂
 # 多种算法/模型变体), 算法库 + 展示节点成对放置
-flylab_algo(yolo_detector src/detect/yolo_detector.cpp ${ORT_LIB})
-target_sources(yolo_detector PRIVATE src/common/yolo_session.cpp src/common/yolo_decode.cpp)
+flylab_algo(yolo_common src/common/yolo_session.cpp ${ORT_LIB})
+target_sources(yolo_common PRIVATE src/common/yolo_decode.cpp src/common/yolo_labels.cpp)
+flylab_algo(yolo_detector src/detect/yolo_detector.cpp yolo_common)
+flylab_algo(yolo_segment src/segment/yolo_segment.cpp yolo_common)
 flylab_algo(yolo_classifier src/classify/yolo_classifier.cpp ${ORT_LIB})
 flylab_algo(yolo_depth src/depth/yolo_depth.cpp ${ORT_LIB})
 flylab_algo(yolo_obb src/obb/yolo_obb.cpp ${ORT_LIB})
 flylab_algo(yolo_pose src/pose/yolo_pose.cpp ${ORT_LIB})
-# 链接 yolo_detector 复用 coco_names() (分割同为 COCO 80 类)
-flylab_algo(yolo_segment src/segment/yolo_segment.cpp yolo_detector ${ORT_LIB})
 flylab_algo(yolo_semantic src/semantic/yolo_semantic.cpp ${ORT_LIB})
 # 目标追踪任务 (src/track/, 对应 models/track/): ReID 单目标跟踪
 flylab_algo(yolo_tracker src/track/yolo_tracker.cpp ${ORT_LIB})
@@ -170,7 +170,7 @@ install(DIRECTORY ${ARUCO3_ROOT}/build/
   FILES_MATCHING PATTERN "libaruco*")
 
 install(TARGETS vision_common
-  aruco_detector fractal_detector yolo_detector yolo_classifier yolo_depth yolo_obb yolo_pose yolo_segment yolo_semantic yolo_tracker ortrack wilor scrfd_detector facexformer
+  aruco_detector fractal_detector yolo_common yolo_detector yolo_classifier yolo_depth yolo_obb yolo_pose yolo_segment yolo_semantic yolo_tracker ortrack wilor scrfd_detector facexformer
   aruco_node fractal_node yolo_detector_node yolo_cls_node yolo_depth_node yolo_obb_node yolo_pose_node yolo_segment_node yolo_semantic_node yolo_track_node ortrack_node wilor_node face_detect_node marker_landing_node teleop_node route_node
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -203,7 +203,7 @@ if(BUILD_TESTING)
   add_executable(yolo_session_test test/yolo_session_test.cpp)
   target_include_directories(yolo_session_test PRIVATE src)
   target_include_directories(yolo_session_test SYSTEM PRIVATE ${ORT_ROOT}/include)
-  target_link_libraries(yolo_session_test yolo_detector)
+  target_link_libraries(yolo_session_test yolo_common)
   add_test(NAME yolo_session COMMAND yolo_session_test)
   add_test(NAME target_lock COMMAND target_lock_test)
   add_executable(reid_target_lock_test test/reid_target_lock_test.cpp)
